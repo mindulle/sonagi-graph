@@ -149,6 +149,7 @@ def plan_variants(
     themes=("light",),
     seed=None,
     style_ids=None,
+    layouts=(None,),
 ):
     """IR과 명부로 렌더 후보를 만든다. 스타일마다 (스타일, 브레이크포인트, 테마) 조합.
 
@@ -177,20 +178,28 @@ def plan_variants(
         chosen = [s for s in ranked if score_style(s, tones, text) > 0][:limit]
         if not chosen:  # 톤이 하나도 안 맞으면 이름순 상위로 폴백
             chosen = ranked[:limit]
+    layout_list = tuple(layouts) if layouts else (None,)
     variants = []
     for style in chosen:
-        for breakpoint in breakpoints:
-            for theme in themes:
-                variants.append(
-                    {
-                        "id": f"{style['name']}-{breakpoint}-{theme}",
+        for layout in layout_list:
+            for breakpoint in breakpoints:
+                for theme in themes:
+                    vid = (
+                        f"{style['name']}-{layout}-{breakpoint}-{theme}"
+                        if layout
+                        else f"{style['name']}-{breakpoint}-{theme}"
+                    )
+                    row = {
+                        "id": vid,
                         "style": style["name"],
                         "style_id": style["id"],
                         "breakpoint": breakpoint,
                         "theme": theme,
                         "score": score_style(style, tones, text),
                     }
-                )
+                    if layout:
+                        row["layout"] = layout
+                    variants.append(row)
     return variants
 
 

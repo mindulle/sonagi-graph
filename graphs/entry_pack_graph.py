@@ -356,6 +356,9 @@ def render_node(state: EntryState) -> Dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     ctx = _profile_context(run_dir)
     ctx.extra["content"] = state.get("content") or state.get("brief") or ""
+    content_slots = spec.get("content_slots") or state.get("content_slots")
+    if isinstance(content_slots, dict):
+        ctx.extra["content_slots"] = dict(content_slots)
     profile = profiles_base.profile_for_spec(spec)
 
     render_started = time.perf_counter()

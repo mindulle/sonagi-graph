@@ -256,6 +256,7 @@ def render(
     style: str,
     breakpoint: str,
     dark: bool = False,
+    layout: Optional[str] = None,
     out_dir: Optional[Path] = None,
     *,
     paths: Optional[RemotePaths] = None,
@@ -354,6 +355,8 @@ def render(
             _remote_arg(paths, breakpoint),
         ]
     )
+    if layout:
+        remote_cmd += f" --layout {_remote_arg(paths, layout)}"
     if dark:
         remote_cmd += " --dark"
     _execute([*ssh_argv(paths), remote_cmd], paths=paths, run=run)

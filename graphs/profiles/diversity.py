@@ -183,11 +183,26 @@ def select_diverse_variants(
         )
         if style_meta and "axes" not in cand and isinstance(style_meta.get("axes"), Mapping):
             cand["axes"] = dict(style_meta["axes"])
+        if cand.get("layout"):
+            axes = dict(cand.get("axes") or {})
+            axes["layout"] = cand["layout"]
+            cand["axes"] = axes
         return cand, style_meta
+
+    def _is_exempt_pair(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+        if a.get("style") != b.get("style") or a.get("breakpoint") != b.get("breakpoint"):
+            return False
+        la, lb = a.get("layout") or "", b.get("layout") or ""
+        if la and lb and la != lb:
+            return True
+        if la == lb and a.get("theme") != b.get("theme"):
+            return True
+        return False
 
     def _passes(
         cand: Dict[str, Any],
         style_meta: Optional[Mapping[str, Any]],
+        selected_items: Sequence[Mapping[str, Any]],
         selected_vecs: Sequence[Dict[str, Any]],
         asset_counts: Counter,
     ) -> Tuple[bool, Dict[str, Any], str]:
@@ -203,8 +218,12 @@ def select_diverse_variants(
                 return False, variant_feature_vector(cand, style_meta), asset_key
         vec = variant_feature_vector(cand, style_meta)
         if selected_vecs and min_distance > 0:
-            nearest = min(feature_distance(vec, sv) for sv in selected_vecs)
-            if nearest < min_distance:
+            dists = [
+                feature_distance(vec, sv)
+                for sc, sv in zip(selected_items, selected_vecs)
+                if not _is_exempt_pair(cand, sc)
+            ]
+            if dists and min(dists) < min_distance:
                 return False, vec, asset_key
         return True, vec, asset_key
 
@@ -217,20 +236,20 @@ def select_diverse_variants(
 
     for raw in candidates:
         cand, style_meta = _prepare(raw)
-        key = (cand.get("style"), cand.get("breakpoint"), cand.get("theme"))
+        key = (cand.get("style"), cand.get("layout") or "", cand.get("breakpoint"), cand.get("theme"))
         if key in selected_keys:
             continue
 
-        ok, vec, asset_key = _passes(cand, style_meta, selected_vecs, asset_counts)
+        ok, vec, asset_key = _passes(cand, style_meta, selected, selected_vecs, asset_counts)
         if not ok:
             # 대체 후보 풀에서 조건을 만족하는 첫 후보를 찾는다.
             replaced = False
             for r_idx, r_raw in enumerate(extra_pool):
                 r_cand, r_meta = _prepare(r_raw)
-                r_key = (r_cand.get("style"), r_cand.get("breakpoint"), r_cand.get("theme"))
+                r_key = (r_cand.get("style"), r_cand.get("layout") or "", r_cand.get("breakpoint"), r_cand.get("theme"))
                 if r_key in selected_keys:
                     continue
-                r_ok, r_vec, r_asset = _passes(r_cand, r_meta, selected_vecs, asset_counts)
+                r_ok, r_vec, r_asset = _passes(r_cand, r_meta, selected, selected_vecs, asset_counts)
                 if r_ok:
                     if "direction" in cand and "direction" not in r_cand:
                         r_cand["direction"] = cand["direction"]
@@ -264,7 +283,7 @@ def select_diverse_variants(
     for cand, vec, asset_key in deferred:
         if len(selected) >= cap:
             break
-        key = (cand.get("style"), cand.get("breakpoint"), cand.get("theme"))
+        key = (cand.get("style"), cand.get("layout") or "", cand.get("breakpoint"), cand.get("theme"))
         if key in selected_keys:
             continue
         if asset_key and max_asset_reuse > 0 and asset_counts[asset_key] >= max_asset_reuse:
