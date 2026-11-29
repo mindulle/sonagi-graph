@@ -485,6 +485,16 @@ class WebProfile:
 
         out = run_dir / variant["id"]
         layout = variant.get("layout")
+        palette = ctx.extra.get("palette")
+        if isinstance(palette, Mapping):
+            themed = palette.get(variant.get("theme"))
+            if isinstance(themed, Mapping):
+                palette = themed
+        palette_override = (
+            json.dumps(palette, ensure_ascii=False, separators=(",", ":"))
+            if isinstance(palette, Mapping) and palette
+            else None
+        )
         if remote_assets.enabled():
             rendered = remote_assets.render(
                 recipe,
@@ -492,6 +502,7 @@ class WebProfile:
                 variant["breakpoint"],
                 dark=variant.get("theme") == "dark",
                 layout=layout,
+                palette=palette_override,
                 out_dir=out,
                 paths=remote_assets.RemotePaths.from_env(assets_dir=ctx.assets_dir),
                 run=ctx.run,
@@ -516,6 +527,8 @@ class WebProfile:
         ]
         if layout:
             cmd.extend(["--layout", str(layout)])
+        if palette_override:
+            cmd.extend(["--palette-override", palette_override])
         if variant.get("theme") == "dark":
             cmd.append("--dark")
         ctx.run(cmd)
