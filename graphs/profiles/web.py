@@ -195,6 +195,32 @@ def _recipe_from_slots(slots: Mapping[str, Any], run_dir: Path) -> Path:
     return recipe
 
 
+def _content_path(content: str, run_dir: Path) -> Path:
+    """content가 파일 경로인지 본문인지 안전하게 판별한다.
+
+    본문을 그대로 `Path(...).is_file()`에 넘기면 경로 길이 상한을 넘어
+    `OSError: [Errno 36] File name too long`이 난다(GRAPH-57). 줄바꿈이
+    없고 1,024자 미만일 때만 경로 후보로 보고, 아니면 `brief.md`에 쓴다.
+    """
+    candidate = content.strip()
+    looks_like_path = (
+        bool(candidate)
+        and "\n" not in candidate
+        and "\r" not in candidate
+        and len(candidate) < 1024
+    )
+    if looks_like_path:
+        try:
+            path = Path(candidate)
+            if path.is_file():
+                return path
+        except OSError:
+            pass
+    brief = run_dir / "brief.md"
+    brief.write_text(content, encoding="utf-8")
+    return brief
+
+
 def _ensure_recipe(ctx: base.ProfileContext, run_dir: Path) -> Path:
     """브리프 → recipe.json. 한 실행 안에서 한 번만 만든다."""
     cached = ctx.extra.get("recipe")
@@ -208,10 +234,7 @@ def _ensure_recipe(ctx: base.ProfileContext, run_dir: Path) -> Path:
         return recipe
 
     content = str(ctx.extra.get("content") or "")
-    content_path = Path(content)
-    if not content_path.is_file():
-        content_path = run_dir / "brief.md"
-        content_path.write_text(content, encoding="utf-8")
+    content_path = _content_path(content, run_dir)
 
     recipe = run_dir / "recipe.json"
     ctx.run(
