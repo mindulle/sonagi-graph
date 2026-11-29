@@ -149,11 +149,63 @@ def direction_text(direction: Mapping[str, Any]) -> str:
     return " ".join(p for p in parts if p)
 
 
+def _recipe_from_slots(slots: Mapping[str, Any], run_dir: Path) -> Path:
+    """content_slots(리드·목록·사이드 노트·아카이브 등)를 정본 recipe.json으로 변환한다."""
+    blocks: List[Dict[str, Any]] = []
+    if isinstance(slots.get("blocks"), list) and slots["blocks"]:
+        blocks = [dict(b) for b in slots["blocks"] if isinstance(b, Mapping)]
+    else:
+        masthead = slots.get("masthead") or slots.get("header")
+        if isinstance(masthead, Mapping):
+            blocks.append({"type": "header", "brand": masthead.get("brand", "blog"), "nav": list(masthead.get("nav") or [])})
+        lead = slots.get("lead") or slots.get("hero")
+        if isinstance(lead, Mapping):
+            blocks.append({"type": "hero", "title": lead.get("title", "제목"), "cta": lead.get("cta", "읽기"), **{k: v for k, v in lead.items() if k not in ("type", "title", "cta")}})
+        feed = slots.get("feed") or slots.get("features")
+        if isinstance(feed, Mapping):
+            blocks.append({"type": "features", "title": feed.get("title", "글 목록"), "items": list(feed.get("items") or [])})
+        elif isinstance(feed, list):
+            blocks.append({"type": "features", "title": "글 목록", "items": list(feed)})
+        side = slots.get("side_notes")
+        if isinstance(side, str) and side.strip():
+            blocks.append({"type": "quote", "text": side.strip()})
+        elif isinstance(side, Mapping):
+            if side.get("items"):
+                blocks.append({"type": "stats", "items": list(side["items"])})
+            elif side.get("text"):
+                blocks.append({"type": "quote", "text": side["text"], **({"author": side["author"]} if side.get("author") else {})})
+        archive = slots.get("archive")
+        if isinstance(archive, Mapping):
+            if archive.get("title") and archive.get("cta"):
+                blocks.append({"type": "cta", "title": archive["title"], "cta": archive["cta"], **{k: v for k, v in archive.items() if k not in ("type", "title", "cta")}})
+            elif archive.get("left"):
+                blocks.append({"type": "footer", "left": archive["left"], **({"right": archive["right"]} if archive.get("right") else {})})
+        footer = slots.get("footer")
+        if isinstance(footer, Mapping) and footer.get("left"):
+            blocks.append({"type": "footer", "left": footer["left"], **({"right": footer["right"]} if footer.get("right") else {})})
+
+    recipe_obj = {
+        "name": str(slots.get("name") or run_dir.name or "entry"),
+        "theme": str(slots.get("theme") or "editorial"),
+        "canvas": dict(slots.get("canvas") or {"width": 1200, "height": "auto"}),
+        "blocks": blocks,
+    }
+    recipe = run_dir / "recipe.json"
+    recipe.write_text(json.dumps(recipe_obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return recipe
+
+
 def _ensure_recipe(ctx: base.ProfileContext, run_dir: Path) -> Path:
     """브리프 → recipe.json. 한 실행 안에서 한 번만 만든다."""
     cached = ctx.extra.get("recipe")
     if cached:
         return Path(cached)
+
+    slots = ctx.extra.get("content_slots")
+    if isinstance(slots, Mapping) and slots:
+        recipe = _recipe_from_slots(slots, run_dir)
+        ctx.extra["recipe"] = str(recipe)
+        return recipe
 
     content = str(ctx.extra.get("content") or "")
     content_path = Path(content)
@@ -317,10 +369,11 @@ class WebProfile:
         cap, _ = clamp_variant_cap(spec.get("variant_cap"))
         breakpoints = tuple(spec.get("breakpoints") or ("desktop",))
         themes = tuple(spec.get("themes") or ("light",))
+        layouts = tuple(spec.get("layouts") or (None,))
         per_dir_limit = diversity_module.resolve_styles_per_direction(
             cap,
             len(directions),
-            combos_per_style=max(1, len(breakpoints) * len(themes)),
+            combos_per_style=max(1, len(layouts) * len(breakpoints) * len(themes)),
             explicit=spec.get("styles_per_direction"),
         )
         per_direction: List[Dict[str, Any]] = []
@@ -337,6 +390,7 @@ class WebProfile:
                 limit=per_dir_limit,
                 breakpoints=breakpoints,
                 themes=themes,
+                layouts=layouts,
                 seed=f"{spec.get('seed')}-{index}",
             )
             used_names = {v["style"] for v in plan}
@@ -364,6 +418,7 @@ class WebProfile:
                 limit=len(remaining),
                 breakpoints=breakpoints,
                 themes=themes,
+                layouts=layouts,
                 seed=f"{spec.get('seed')}-extra",
             )
 
@@ -398,12 +453,14 @@ class WebProfile:
         recipe = _ensure_recipe(ctx, run_dir)
 
         out = run_dir / variant["id"]
+        layout = variant.get("layout")
         if remote_assets.enabled():
             rendered = remote_assets.render(
                 recipe,
                 variant["style"],
                 variant["breakpoint"],
                 dark=variant.get("theme") == "dark",
+                layout=layout,
                 out_dir=out,
                 paths=remote_assets.RemotePaths.from_env(assets_dir=ctx.assets_dir),
                 run=ctx.run,
@@ -426,6 +483,8 @@ class WebProfile:
             "--breakpoint",
             variant["breakpoint"],
         ]
+        if layout:
+            cmd.extend(["--layout", str(layout)])
         if variant.get("theme") == "dark":
             cmd.append("--dark")
         ctx.run(cmd)
@@ -471,6 +530,7 @@ class WebProfile:
                     "id": variant_id,
                     "png": str(png) if png.is_file() else None,
                     "style": render.get("style"),
+                    "layout": render.get("layout"),
                     "theme": render.get("theme"),
                     "breakpoint": render.get("breakpoint"),
                     "direction": render.get("direction"),
