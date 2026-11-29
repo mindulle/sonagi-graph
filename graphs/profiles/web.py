@@ -393,10 +393,18 @@ class WebProfile:
         breakpoints = tuple(spec.get("breakpoints") or ("desktop",))
         themes = tuple(spec.get("themes") or ("light",))
         layouts = tuple(spec.get("layouts") or (None,))
+        # 레이아웃 아키타입은 데스크톱에서만 적용된다(GRAPH-58). 모바일·태블릿은
+        # 스타일·테마당 1개로 수렴하므로 조합 수 계산에서도 layouts를 곱하지 않는다.
+        desktop_bps = 1 if "desktop" in breakpoints else 0
+        combos_per_style = max(
+            1,
+            len(themes)
+            * (len(layouts) * desktop_bps + len(breakpoints) - desktop_bps),
+        )
         per_dir_limit = diversity_module.resolve_styles_per_direction(
             cap,
             len(directions),
-            combos_per_style=max(1, len(layouts) * len(breakpoints) * len(themes)),
+            combos_per_style=combos_per_style,
             explicit=spec.get("styles_per_direction"),
         )
         per_direction: List[Dict[str, Any]] = []

@@ -54,6 +54,31 @@ def test_plan_variants_with_layouts_and_backward_compat():
     assert [v["layout"] for v in multi] == list(layouts)
 
 
+def test_layouts_only_apply_at_desktop_breakpoint():
+    """모바일·태블릿은 레이아웃 아키타입을 적용하지 않는다 (GRAPH-58)."""
+    styles = [_make_style(1)]
+    brief = {"purpose": "편집 블로그", "tones": ["편집"]}
+    variants = craft.plan_variants(
+        brief,
+        styles,
+        limit=1,
+        breakpoints=("desktop", "mobile"),
+        themes=("light", "dark"),
+        layouts=("editorial-3col", "asymmetric-2col"),
+    )
+    desktop = [v for v in variants if v["breakpoint"] == "desktop"]
+    mobile = [v for v in variants if v["breakpoint"] == "mobile"]
+    assert len(desktop) == 4
+    assert {v["layout"] for v in desktop} == {"editorial-3col", "asymmetric-2col"}
+    assert len(mobile) == 2
+    assert all("layout" not in v for v in mobile)
+    assert [v["id"] for v in mobile] == [
+        "style-1-mobile-light",
+        "style-1-mobile-dark",
+    ]
+    assert len({v["id"] for v in variants}) == len(variants)
+
+
 def test_diversity_keeps_same_style_with_different_layouts():
     styles = [_make_style(1, layout="split-cards", palette="warm")]
     layouts = [
