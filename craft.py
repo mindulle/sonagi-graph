@@ -150,11 +150,15 @@ def plan_variants(
     seed=None,
     style_ids=None,
     layouts=(None,),
+    layout_breakpoints=("desktop",),
 ):
     """IR과 명부로 렌더 후보를 만든다. 스타일마다 (스타일, 브레이크포인트, 테마) 조합.
 
     style_ids를 주면 그 스타일만, 없으면 톤 점수 상위 limit개를 쓴다.
     seed는 동점 스타일의 순서만 바꾼다(점수 우선순위는 유지, 결과는 재현 가능).
+
+    `layouts`는 `layout_breakpoints`(기본 desktop)에서만 적용한다. 모바일·태블릿은
+    렌더러가 단일 컬럼으로 수렴하므로 같은 후보를 중복 생성하지 않는다(GRAPH-58).
     """
     text = brief.get("purpose", "")
     tones = brief.get("tones") or ["편집"]
@@ -179,10 +183,12 @@ def plan_variants(
         if not chosen:  # 톤이 하나도 안 맞으면 이름순 상위로 폴백
             chosen = ranked[:limit]
     layout_list = tuple(layouts) if layouts else (None,)
+    layout_bps = set(layout_breakpoints or ())
     variants = []
     for style in chosen:
-        for layout in layout_list:
-            for breakpoint in breakpoints:
+        for breakpoint in breakpoints:
+            b_layouts = layout_list if breakpoint in layout_bps else (None,)
+            for layout in b_layouts:
                 for theme in themes:
                     vid = (
                         f"{style['name']}-{layout}-{breakpoint}-{theme}"
