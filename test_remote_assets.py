@@ -196,6 +196,62 @@ def test_healthcheck_reads_remote_catalog(tmp_path, render_repo):
     assert paths.catalog in joined
 
 
+def test_render_passes_palette_override(tmp_path, render_repo):
+    root, recipe = render_repo
+    paths = _paths(tmp_path, root)
+    run = Recorder(write_outputs=True)
+    remote_assets.render(
+        recipe,
+        "editorial",
+        "desktop",
+        palette='{"accent":"#b86a04"}',
+        out_dir=tmp_path / "out",
+        paths=paths,
+        run=run,
+        check_assets=False,
+        sync=False,
+    )
+    joined = " ".join(" ".join(call) for call in run.calls)
+    assert "--palette-override" in joined
+    assert "#b86a04" in joined
+
+
+def test_web_profile_picks_palette_by_theme(tmp_path, monkeypatch, render_repo):
+    root, recipe = render_repo
+    monkeypatch.setenv("SONAGI_REMOTE_RENDER", "1")
+    seen = {}
+
+    def fake_render(recipe_path, style, breakpoint, dark, out_dir, **kwargs):
+        seen.update(kwargs)
+        out = Path(out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        svg = out / "hero.svg"
+        svg.write_text("<svg/>", encoding="utf-8")
+        return {"svg": str(svg), "manifest": None}
+
+    monkeypatch.setattr(web, "_ensure_recipe", lambda ctx, run_dir: recipe)
+    monkeypatch.setattr(remote_assets, "render", fake_render)
+
+    ctx = base.ProfileContext(
+        run=lambda *a, **k: "",
+        out_root=tmp_path,
+        assets_dir=root,
+        run_dir=tmp_path / "run",
+    )
+    ctx.extra["palette"] = {
+        "light": {"accent": "#b86a04"},
+        "dark": {"accent": "#ffc837"},
+    }
+    variant = {
+        "id": "v1",
+        "style": "editorial",
+        "breakpoint": "desktop",
+        "theme": "dark",
+    }
+    web.WebProfile().render(variant, ctx)
+    assert json.loads(seen["palette"]) == {"accent": "#ffc837"}
+
+
 def test_web_profile_delegates_to_remote_when_enabled(
     tmp_path, monkeypatch, render_repo
 ):

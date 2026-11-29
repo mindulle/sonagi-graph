@@ -356,6 +356,9 @@ def render_node(state: EntryState) -> Dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     ctx = _profile_context(run_dir)
     ctx.extra["content"] = state.get("content") or state.get("brief") or ""
+    palette = spec.get("palette")
+    if isinstance(palette, dict) and palette:
+        ctx.extra["palette"] = dict(palette)
     content_slots = spec.get("content_slots") or state.get("content_slots")
     if isinstance(content_slots, dict):
         ctx.extra["content_slots"] = dict(content_slots)

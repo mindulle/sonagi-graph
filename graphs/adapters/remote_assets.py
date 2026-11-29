@@ -257,6 +257,7 @@ def render(
     breakpoint: str,
     dark: bool = False,
     layout: Optional[str] = None,
+    palette: Optional[str] = None,
     out_dir: Optional[Path] = None,
     *,
     paths: Optional[RemotePaths] = None,
@@ -357,6 +358,8 @@ def render(
     )
     if layout:
         remote_cmd += f" --layout {_remote_arg(paths, layout)}"
+    if palette:
+        remote_cmd += f" --palette-override {_remote_arg(paths, palette)}"
     if dark:
         remote_cmd += " --dark"
     _execute([*ssh_argv(paths), remote_cmd], paths=paths, run=run)
