@@ -57,6 +57,34 @@ def test_feature_distance_distinguishes_near_duplicates():
     assert diversity.feature_distance(a, c_diff) >= 0.75
 
 
+def test_theme_pairs_are_not_treated_as_duplicates():
+    """같은 스타일의 라이트/다크는 둘 다 남는다 (GRAPH-55)."""
+    style = _make_style(1, layout="grid", palette="orange", ornament="line", typ="sans")
+    candidates = [
+        {
+            "id": "style-1-desktop-light",
+            "style": "style-1",
+            "style_id": "s1",
+            "breakpoint": "desktop",
+            "theme": "light",
+        },
+        {
+            "id": "style-1-desktop-dark",
+            "style": "style-1",
+            "style_id": "s1",
+            "breakpoint": "desktop",
+            "theme": "dark",
+        },
+    ]
+    picked = diversity.select_diverse_variants(
+        candidates,
+        cap=2,
+        style_lookup={"s1": style},
+        min_distance=0.25,
+    )
+    assert [p["theme"] for p in picked] == ["light", "dark"]
+
+
 def test_select_diverse_variants_replaces_duplicates_and_caps_assets():
     # 앞 3개는 같은 레이아웃·색·자산(seal-orange)인 중복 후보, 뒤 3개는 서로 다른 후보
     styles = [
