@@ -6,14 +6,19 @@
 
 ## 프리셋 표
 
-| platform | image_width | max_height | formats | jpg_quality | board | naming |
-| --- | --- | --- | --- | --- | --- | --- |
-| `99designs` | 2000 | 3000 | png, jpg | 90 | ✅ | `99designs-{index:02d}-{id}` |
-| `loudsourcing` | 1600 | 2400 | png, jpg | 88 | ✅ | `loudsourcing-{index:02d}-{id}` |
-| `generic` | 2000 | 3000 | png, jpg | 90 | ❌ | `{id}` |
+| platform       | image_width | max_height | formats  | jpg_quality | board | naming                          |
+| -------------- | ----------- | ---------- | -------- | ----------- | ----- | ------------------------------- |
+| `99designs`    | 2000        | 3000       | png, jpg | 90          | ✅    | `99designs-{index:02d}-{id}`    |
+| `loudsourcing` | 1600        | 2400       | png, jpg | 88          | ✅    | `loudsourcing-{index:02d}-{id}` |
+| `self`         | 2000        | 3000       | png, jpg | 90          | ✅    | `self-{index:02d}-{id}`         |
+| `generic`      | 2000        | 3000       | png, jpg | 90          | ❌    | `{id}`                          |
 
 `generic` 값은 기존 `web` profile 기본값과 같다. platform을 지정하지 않은
 spec은 프리셋 병합 자체를 하지 않으므로 기존 동작이 그대로 유지된다.
+
+`self`는 외부 플랫폼이 아니라 우리가 우리 자신에게 내는 self-contest용이다.
+규격은 99designs와 같게 두되, 보드를 항상 만들고 파일 이름에 `self`를 남겨
+플랫폼에 낼 팩과 섞이지 않게 한다.
 
 ## 해석 순서
 

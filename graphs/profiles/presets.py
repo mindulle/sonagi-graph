@@ -82,6 +82,17 @@ PRESETS: Dict[str, PlatformPreset] = {
         board=True,
         naming="loudsourcing-{index:02d}-{id}",
     ),
+    # 내부 자체 콘테스트(self-contest). 외부 플랫폼 규격이 아니라 우리 보관용이라
+    # 보드를 항상 만들고 파일 이름에 회차 플랫폼을 남긴다.
+    "self": PlatformPreset(
+        id="self",
+        image_width=2000,
+        max_height=3000,
+        formats=("png", "jpg"),
+        jpg_quality=90,
+        board=True,
+        naming="self-{index:02d}-{id}",
+    ),
     "generic": PlatformPreset(
         id="generic",
         image_width=2000,

@@ -69,7 +69,7 @@ def _pack(tmp_path, monkeypatch, platform, **spec_overrides):
 
 
 def test_presets_table_covers_required_platforms():
-    assert {"99designs", "loudsourcing", "generic"} <= set(presets.PRESETS)
+    assert {"99designs", "loudsourcing", "self", "generic"} <= set(presets.PRESETS)
     for name, preset in presets.PRESETS.items():
         assert preset.id == name
         assert preset.image_width > 0 and preset.max_height > 0
@@ -77,6 +77,16 @@ def test_presets_table_covers_required_platforms():
         assert 1 <= preset.jpg_quality <= 100
         assert isinstance(preset.board, bool)
         assert preset.naming
+
+
+def test_self_preset_pins_board_and_naming():
+    preset, warnings = presets.resolve("self")
+    assert warnings == []
+    assert preset.board is True
+    assert preset.naming == "self-{index:02d}-{id}"
+    assert presets.filename(preset.naming, "style-1-desktop-light", 1) == (
+        "self-01-style-1-desktop-light"
+    )
 
 
 def test_spec_values_override_preset_and_missing_keys_are_filled():
