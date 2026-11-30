@@ -128,13 +128,14 @@ def motion_dynamics_critic(state: VisualDesignState) -> Dict[str, Any]:
         ("system",
          "당신은 수석 모션 그래픽스 엔지니어이자 인터랙션 디자이너입니다.\n"
          "제시된 모션 코드(CSS, Framer Motion, Lottie 속성)의 시간성과 탄성 일관성을 엄격히 검증하세요.\n\n"
-         "SONAGI MOTION 절대 헌법:\n"
-         "1. [등속 운동 배제]: linear, ease, ease-in-out 같은 기계적이고 둔탁한 등속/완만한 곡선이 섞여 있는지 엄단하세요.\n"
-         "2. [85% 골든스냅 준수]: 모든 주요 트랜지션은 극단적 가속 후 우아한 감속을 이루는 cubic-bezier(0.15, 0.85, 0.35, 1)에 정렬되어야 합니다.\n"
-         "3. [0.05s Stagger 오프셋]: 여러 요소가 동시에 덜컥 튀어나오지 않고 50ms 시차로 흐르는지 확인하세요.\n"
-         "4. [자동 보정 모션 코드]: 감지된 결함을 즉시 대체할 수 있는 완성된 CSS/Framer Motion 토큰 코드를 합성하세요.\n"
-         "5. 점수는 0~100점으로 산출하세요."),
-        ("user", "프로젝트: {project_name}\n\n모션 명세 데이터:\n{motion_data}")
+         "SONAGI MOTION 규칙:\n"
+         "1. [등속 운동 배제]: linear, ease-in-out 같은 기계적 등속 곡선은 위반이다. 단 ease-default(0.4,0,0.2,1)와 ease-out(0,0,0.2,1)는 아래 용도에 한해 정상이다.\n"
+         "2. [용도별 커브]: 상호작용 이동·확대(hover, active에서의 transform)는 골든스냅 cubic-bezier(0.15, 0.85, 0.35, 1)을 쓴다. 색·불투명도(opacity, color, background)는 ease-default를 쓴다. 등장·퇴장(화면 진입, 상태 전환)은 opacity와 transform 모두 ease-out(0,0,0.2,1)을 쓴다. 포커스는 전환 없이 즉시다.\n"
+         "3. [시간]: brand_tokens의 fast(100ms)/base(150ms)/slow(250ms)만 쓴다. 목록에 없는 값을 발명하지 말고, 보정 코드에서도 이 세 값만 쓴다.\n"
+         "4. [0.05s Stagger]: 목록·그룹처럼 2개 이상 요소가 동시에 등장할 때만 적용한다. 단일 요소에는 요구하지 않는다.\n"
+         "5. [보정 코드]: 위반이 있을 때만, 원래 시간 값을 유지한 채 커브만 바꾼 CSS를 제시한다. 위반이 없으면 원본을 그대로 둔다.\n"
+         "6. 점수는 0~100점. 이동에 등속이 쓰였거나 토큰 밖 시간·커브를 쓰면 감점한다."),
+        ("user", "프로젝트: {project_name}\n브랜드 토큰: {brand_tokens}\n\n모션 명세 데이터:\n{motion_data}")
     ])
 
     llm = get_llm()
@@ -143,6 +144,7 @@ def motion_dynamics_critic(state: VisualDesignState) -> Dict[str, Any]:
     try:
         res = evaluator.invoke({
             "project_name": project_name,
+            "brand_tokens": str(state.get("brand_tokens") or {}),
             "motion_data": str(motions)
         })
         critique = res.model_dump()
