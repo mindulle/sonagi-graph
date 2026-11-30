@@ -27,7 +27,7 @@ class VectorCritiqueResult(BaseModel):
 class MotionCritiqueResult(BaseModel):
     score: int = Field(description="0 to 100 score on motion dynamics, easing curves, and timing consistency")
     has_linear_motion: bool = Field(description="Whether stiff linear (등속) motion was detected")
-    golden_snap_compliant: bool = Field(description="Whether transitions follow Sonagi 85% Golden Snap curve: cubic-bezier(0.16, 1, 0.3, 1)")
+    golden_snap_compliant: bool = Field(description="Whether transitions follow Sonagi 85% Golden Snap curve: cubic-bezier(0.15, 0.85, 0.35, 1)")
     has_stagger_offset: bool = Field(description="Whether group elements use 0.05s sequential stagger offsets")
     detected_flaws: List[str] = Field(description="List of detected motion timing/easing flaws")
     corrected_motion_code: str = Field(description="Production-ready CSS / Framer Motion token code applying 85% Golden Snap and stagger")
@@ -130,7 +130,7 @@ def motion_dynamics_critic(state: VisualDesignState) -> Dict[str, Any]:
          "제시된 모션 코드(CSS, Framer Motion, Lottie 속성)의 시간성과 탄성 일관성을 엄격히 검증하세요.\n\n"
          "SONAGI MOTION 절대 헌법:\n"
          "1. [등속 운동 배제]: linear, ease, ease-in-out 같은 기계적이고 둔탁한 등속/완만한 곡선이 섞여 있는지 엄단하세요.\n"
-         "2. [85% 골든스냅 준수]: 모든 주요 트랜지션은 극단적 가속 후 우아한 감속을 이루는 cubic-bezier(0.16, 1.0, 0.3, 1.0) 또는 [0.16, 1, 0.3, 1]에 정렬되어야 합니다.\n"
+         "2. [85% 골든스냅 준수]: 모든 주요 트랜지션은 극단적 가속 후 우아한 감속을 이루는 cubic-bezier(0.15, 0.85, 0.35, 1)에 정렬되어야 합니다.\n"
          "3. [0.05s Stagger 오프셋]: 여러 요소가 동시에 덜컥 튀어나오지 않고 50ms 시차로 흐르는지 확인하세요.\n"
          "4. [자동 보정 모션 코드]: 감지된 결함을 즉시 대체할 수 있는 완성된 CSS/Framer Motion 토큰 코드를 합성하세요.\n"
          "5. 점수는 0~100점으로 산출하세요."),
