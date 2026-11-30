@@ -134,7 +134,8 @@ def motion_dynamics_critic(state: VisualDesignState) -> Dict[str, Any]:
          "3. [시간]: brand_tokens의 fast(100ms)/base(150ms)/slow(250ms)만 쓴다. 목록에 없는 값을 발명하지 말고, 보정 코드에서도 이 세 값만 쓴다.\n"
          "4. [0.05s Stagger]: 목록·그룹처럼 2개 이상 요소가 동시에 등장할 때만 적용한다. 단일 요소에는 요구하지 않는다.\n"
          "5. [보정 코드]: 위반이 있을 때만, 원래 시간 값을 유지한 채 커브만 바꾼 CSS를 제시한다. 위반이 없으면 원본을 그대로 둔다.\n"
-         "6. 점수는 0~100점. 이동에 등속이 쓰였거나 토큰 밖 시간·커브를 쓰면 감점한다."),
+         "6. [크기 변경 금지]: hover·active에서 scale로 크기를 바꾸는 것은 레이아웃을 흔들므로 위반이다. 위치 이동(translate)으로 대체해야 한다.\n"
+         "7. 점수는 0~100점. 이동에 등속이 쓰였거나, 토큰 밖 시간·커브를 쓰거나, hover에서 scale을 쓰면 감점한다."),
         ("user", "프로젝트: {project_name}\n브랜드 토큰: {brand_tokens}\n\n모션 명세 데이터:\n{motion_data}")
     ])
 
