@@ -18,6 +18,7 @@
 | `design_ops` | 벡터 아트워크 생성 → PDF/PNG → asset_hub | 4 | 4 | ✅ | **KEEP (1순위)** | core 이관 + publish 하드코딩 제거 |
 | `editorial_verification` | 글 4대 검증 | 6 | 0 | ✅ | KEEP | core 계약 적용 |
 | `visual_consistency` | 벡터·모션·이미지 일관성 | 5 | 0 | ✅ | KEEP | core 계약 적용 |
+| `motion_audit` | 모션 감사 결과 → 위키 리포트 | 3 | 0 | ✅ | KEEP | 실행은 MCP, 기록은 그래프 |
 | `copywriting_craft` | 클리셰 필터 → 카피 3안 | 5 | 0 | ✅ | KEEP | core 계약 적용 |
 | `design_token_sync` | 토큰 컴파일 → Figma | 5 | 0 | ❌ | KEEP | 테스트 추가 |
 | `knowledge_harvester` | 공공 아카이브 수집 | 8 | 0 | ✅ | KEEP | core 계약 적용 |
