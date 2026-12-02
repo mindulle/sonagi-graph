@@ -529,6 +529,49 @@ def _match_item(terms, item):
     return matched, sources, score
 
 
+TONE_BONUS = 2
+BRIEF_TONE_TO_AXIS = {
+    "미니멀": "minimal",
+    "스위스": "minimal",
+    "따뜻": "warm",
+    "대담": "bold",
+    "편집": "editorial",
+    "고급": "ornate",
+    "화려": "ornate",
+    "장식": "ornate",
+    "차분": "calm",
+    "minimal": "minimal",
+    "warm": "warm",
+    "bold": "bold",
+    "editorial": "editorial",
+    "ornate": "ornate",
+    "calm": "calm",
+}
+
+
+def _brief_tone_axes(ir):
+    axes = set()
+    for tone in (ir or {}).get("tones") or []:
+        key = BRIEF_TONE_TO_AXIS.get(str(tone).strip().lower())
+        if key:
+            axes.add(key)
+    return axes
+
+
+def _tone_bonus(brief_axes, item):
+    """tone_basis가 있는 tones만 브리프 톤과 교집합 시 +2(최대 1회) 가산한다."""
+    if not brief_axes:
+        return 0, []
+    basis = item.get("tone_basis")
+    if not isinstance(basis, dict) or not basis.get("taxonomy_version") or not basis.get("model"):
+        return 0, []
+    item_tones = {str(t).strip().lower() for t in (item.get("tones") or [])}
+    overlap = sorted(brief_axes & item_tones)
+    if not overlap:
+        return 0, []
+    return TONE_BONUS, overlap
+
+
 def _quota_for(limit):
     """limit에 맞춰 역할 쿼터를 비율 배분한다(최대 나머지). 8이면 3/3/2."""
     base_total = sum(REF_ROLE_QUOTA.values())
@@ -566,6 +609,7 @@ def scout_references(brief, items, limit=REF_LIMIT, quota=None):
     limit = max(0, min(int(limit if limit is not None else REF_LIMIT), REF_LIMIT))
     ir = brief if isinstance(brief, dict) else {"purpose": str(brief or "")}
     terms = extract_topic_terms(ir)
+    brief_axes = _brief_tone_axes(ir)
     want = dict(quota or _quota_for(limit))
 
     rows = []
@@ -585,7 +629,12 @@ def scout_references(brief, items, limit=REF_LIMIT, quota=None):
         for term in matched:
             term_hits[term] += 1
         score += SCOPE_WEIGHT[scope]
+        t_bonus, t_matched = _tone_bonus(brief_axes, item)
+        score += t_bonus
         reason = " · ".join(f"{term}∈{'+'.join(sources[term])}" for term in matched)
+        reason_parts = [reason, f"scope={scope}"]
+        if t_bonus:
+            reason_parts.append(f"tone={'+'.join(t_matched)}+{t_bonus}")
         rows.append(
             {
                 "id": item.get("id"),
@@ -596,7 +645,7 @@ def scout_references(brief, items, limit=REF_LIMIT, quota=None):
                 "scope": scope,
                 "score": score,
                 "matched": matched,
-                "reason": f"{reason} · scope={scope}",
+                "reason": " · ".join(reason_parts),
             }
         )
 

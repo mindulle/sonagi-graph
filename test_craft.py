@@ -337,3 +337,30 @@ def test_scout_decision_without_references_says_why():
     assert key == "scout"
     assert choice == "0건"
     assert "주제어" in reason
+
+
+def test_tone_bonus_is_additive_only_and_requires_tone_basis():
+    basis = {"taxonomy_version": "0.1", "model": "gemini-2.5-flash"}
+    floral_no_tone = _ref("floral-plain", category="painting", ext="jpg", topics=["floral"])
+    floral_unverified_tone = _ref("floral-no-basis", category="painting", ext="jpg", topics=["floral"])
+    floral_unverified_tone["tones"] = ["warm", "editorial"]
+    floral_with_tone = _ref("floral-warm", category="painting", ext="jpg", topics=["floral"])
+    floral_with_tone["tones"] = ["warm", "editorial"]
+    floral_with_tone["tone_basis"] = basis
+    non_floral_with_tone = _ref("robot-warm", category="painting", ext="jpg", topics=["robot"])
+    non_floral_with_tone["tones"] = ["warm", "editorial"]
+    non_floral_with_tone["tone_basis"] = basis
+
+    brief = {"purpose": "floral 카드", "tones": ["따뜻", "편집"]}
+    refs = craft.select_references(
+        brief,
+        [floral_no_tone, floral_unverified_tone, floral_with_tone, non_floral_with_tone],
+        limit=8,
+    )
+    names = [ref["name"] for ref in refs]
+    assert "robot-warm" not in names  # 주제어 매칭 없으면 톤만으로 선택되지 않는다
+    assert names[0] == "floral-warm"
+    by_name = {ref["name"]: ref for ref in refs}
+    assert by_name["floral-warm"]["score"] == by_name["floral-plain"]["score"] + 2  # 최대 1회 +2
+    assert by_name["floral-no-basis"]["score"] == by_name["floral-plain"]["score"]  # tone_basis 없으면 무시
+    assert "tone=" in by_name["floral-warm"]["reason"]
