@@ -276,12 +276,27 @@ def test_references_from_fixture_catalog():
 
 def test_scout_dedupes_same_name_across_sets():
     items = [
-        {"id": "a1", "name": "lighthouse", "kind": "icon", "license_scope": "bundle",
-         "tags": ["kind:icon", "topic:lighthouse"]},
-        {"id": "a2", "name": "lighthouse", "kind": "icon", "license_scope": "bundle",
-         "tags": ["kind:icon", "topic:lighthouse"]},
-        {"id": "b1", "name": "harbor", "kind": "icon", "license_scope": "bundle",
-         "tags": ["kind:icon", "topic:lighthouse"]},
+        {
+            "id": "a1",
+            "name": "lighthouse",
+            "kind": "icon",
+            "license_scope": "bundle",
+            "tags": ["kind:icon", "topic:lighthouse"],
+        },
+        {
+            "id": "a2",
+            "name": "lighthouse",
+            "kind": "icon",
+            "license_scope": "bundle",
+            "tags": ["kind:icon", "topic:lighthouse"],
+        },
+        {
+            "id": "b1",
+            "name": "harbor",
+            "kind": "icon",
+            "license_scope": "bundle",
+            "tags": ["kind:icon", "topic:lighthouse"],
+        },
     ]
     refs = craft.scout_references({"purpose": "등대", "tones": []}, items)["references"]
     names = [r["name"] for r in refs]
@@ -301,7 +316,9 @@ def test_lexicon_covers_illustration_names():
 def test_coffee_brief_finds_real_illustration():
     import json
 
-    path = os.environ.get("SONAGI_CATALOG", os.path.join(ASSETS, "test_data/golden/catalog.json"))
+    path = os.environ.get(
+        "SONAGI_CATALOG", os.path.join(ASSETS, "test_data/golden/catalog.json")
+    )
     items = json.load(open(path))["items"]
     refs = craft.scout_references({"purpose": "커피 일러스트", "tones": []}, items)
     # 픽스처 카탈로그에는 coffee가 없으므로, 실제 카탈로그가 있을 때만 의미가 있다
@@ -337,3 +354,73 @@ def test_scout_decision_without_references_says_why():
     assert key == "scout"
     assert choice == "0건"
     assert "주제어" in reason
+
+
+def test_tone_bonus_is_additive_only_and_requires_tone_basis():
+    basis = {
+        "taxonomy_version": "0.2",
+        "model": "Google Gemini app (exact model version unknown)",
+    }
+    floral_no_tone = _ref(
+        "floral-plain", category="painting", ext="jpg", topics=["floral"]
+    )
+    floral_unverified_tone = _ref(
+        "floral-no-basis", category="painting", ext="jpg", topics=["floral"]
+    )
+    floral_unverified_tone["tones"] = ["warm", "editorial"]
+    floral_with_tone = _ref(
+        "floral-warm", category="painting", ext="jpg", topics=["floral"]
+    )
+    floral_with_tone["tones"] = ["warm", "editorial"]
+    floral_with_tone["tone_basis"] = basis
+    non_floral_with_tone = _ref(
+        "robot-warm", category="painting", ext="jpg", topics=["robot"]
+    )
+    non_floral_with_tone["tones"] = ["warm", "editorial"]
+    non_floral_with_tone["tone_basis"] = basis
+
+    brief = {"purpose": "floral 카드", "tones": ["따뜻", "편집"]}
+    refs = craft.select_references(
+        brief,
+        [
+            floral_no_tone,
+            floral_unverified_tone,
+            floral_with_tone,
+            non_floral_with_tone,
+        ],
+        limit=8,
+    )
+    names = [ref["name"] for ref in refs]
+    assert "robot-warm" not in names  # 주제어 매칭 없으면 톤만으로 선택되지 않는다
+    assert names[0] == "floral-warm"
+    by_name = {ref["name"]: ref for ref in refs}
+    assert (
+        by_name["floral-warm"]["score"] == by_name["floral-plain"]["score"] + 2
+    )  # 최대 1회 +2
+    assert (
+        by_name["floral-no-basis"]["score"] == by_name["floral-plain"]["score"]
+    )  # tone_basis 없으면 무시
+    assert "tone=" in by_name["floral-warm"]["reason"]
+
+
+def test_tone_bonus_uses_only_v02_and_maps_all_v02_tags():
+    assert craft._brief_tone_axes({"tones": ["cool", "vivid", "muted"]}) == {
+        "cool",
+        "vivid",
+        "muted",
+    }
+    assert craft._brief_tone_axes({"tones": ["차분"]}) == {"muted"}
+    assert craft._tone_bonus(
+        {"warm"},
+        {
+            "tones": ["warm"],
+            "tone_basis": {"taxonomy_version": "0.1", "model": "old"},
+        },
+    ) == (0, [])
+    assert craft._tone_bonus(
+        {"warm"},
+        {
+            "tones": ["warm"],
+            "tone_basis": {"taxonomy_version": "0.2", "model": "Gemini app"},
+        },
+    ) == (2, ["warm"])
