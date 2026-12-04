@@ -539,13 +539,18 @@ BRIEF_TONE_TO_AXIS = {
     "고급": "ornate",
     "화려": "ornate",
     "장식": "ornate",
-    "차분": "calm",
+    "차분": "muted",
+    "차가운": "cool",
+    "선명": "vivid",
+    "저채도": "muted",
     "minimal": "minimal",
+    "ornate": "ornate",
     "warm": "warm",
+    "cool": "cool",
+    "vivid": "vivid",
+    "muted": "muted",
     "bold": "bold",
     "editorial": "editorial",
-    "ornate": "ornate",
-    "calm": "calm",
 }
 
 
@@ -563,7 +568,11 @@ def _tone_bonus(brief_axes, item):
     if not brief_axes:
         return 0, []
     basis = item.get("tone_basis")
-    if not isinstance(basis, dict) or not basis.get("taxonomy_version") or not basis.get("model"):
+    if (
+        not isinstance(basis, dict)
+        or basis.get("taxonomy_version") != "0.2"
+        or not basis.get("model")
+    ):
         return 0, []
     item_tones = {str(t).strip().lower() for t in (item.get("tones") or [])}
     overlap = sorted(brief_axes & item_tones)
