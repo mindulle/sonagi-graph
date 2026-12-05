@@ -558,7 +558,7 @@ def generator_node(state: DesignOpsState) -> Dict[str, Any]:
                 f"- **[{d['name']}]**\n"
                 f"  • 조형 설명: {d['description']}\n"
                 f"  • 포맷 규격: SVG({d['file_sizes']['svg_bytes']}B), PDF({d['file_sizes']['pdf_bytes']}B), AST({d['file_sizes']['vectorcraft_bytes']}B), PNG({d['file_sizes']['png_bytes']}B)\n"
-                f"  • 성능: {d['bench'].splitlines()[-1] if d['bench'] else 'N/A'}"
+                f"  • 구조 검사: {d['inspect_ms']}ms · 객체 {d['nodes_count']}개"
                 for d in drafts
             ]
         )

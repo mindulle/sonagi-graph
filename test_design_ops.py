@@ -274,6 +274,72 @@ def test_write_run_manifest_records_artifacts(tmp_path):
     assert design_ops.artifacts.manifest_digest(again) == digest
 
 
+def test_generator_node_reports_drafts_without_bench(monkeypatch, tmp_path):
+    """generator_node는 `bench` 키 없이도 요약을 만든다(회귀: KeyError: 'bench')."""
+    tokens = design_ops.brief_node({"brief": "회귀 테스트", "run_id": "gen-regress"})[
+        "design_tokens"
+    ]
+
+    def fake_run(argv, **kwargs):
+        # `convert`는 출력 파일을, `document.inspect`는 계층 JSON 라인을 흉내 낸다.
+        if len(argv) >= 2 and argv[1] == "convert":
+            Path(argv[3]).write_bytes(b"<converted/>")
+            return design_ops.core_exec.RunResult(
+                argv=tuple(str(a) for a in argv),
+                returncode=0,
+                stdout="",
+                stderr="",
+                duration_ms=1,
+            )
+        payload = json.dumps(
+            {
+                "step": "cmd",
+                "command": "document.inspect",
+                "result": {
+                    "objects": 5,
+                    "layers": [
+                        {"kind": "group", "children": [{"kind": "path"}]},
+                        {"kind": "path"},
+                    ],
+                },
+            }
+        )
+        return design_ops.core_exec.RunResult(
+            argv=tuple(str(a) for a in argv),
+            returncode=0,
+            stdout=payload + "\n",
+            stderr="",
+            duration_ms=4,
+        )
+
+    monkeypatch.setattr(design_ops.core_exec, "run", fake_run)
+    monkeypatch.setattr(design_ops, "OUTPUT_TEMP_ROOT", tmp_path)
+
+    state = {
+        "run_id": "gen-regress",
+        "brief": "회귀 테스트",
+        "design_tokens": tokens,
+        "messages": [],
+    }
+
+    result = design_ops.generator_node(state)
+
+    drafts = result["drafts"]
+    assert len(drafts) == len(tokens["archetypes"]) == 3
+    for draft in drafts:
+        # `bench`는 더 이상 없다 — 요약은 inspect_ms·nodes_count를 쓴다.
+        assert "bench" not in draft
+        assert draft["inspect_ms"] == 4
+        assert draft["nodes_count"] == 5
+        assert draft["kinds"] == {"group": 1, "path": 2}
+        for key in ("svg", "vectorcraft", "pdf", "png"):
+            assert draft["file_sizes"][f"{key}_bytes"] > 0
+
+    summary = result["messages"][0].content
+    assert "구조 검사: 4ms · 객체 5개" in summary
+    assert Path(result["manifest_path"]).is_file()
+
+
 def test_graph_has_no_direct_subprocess():
     """subprocess는 core/exec만 실행한다."""
     source = Path(design_ops.__file__).read_text(encoding="utf-8")
