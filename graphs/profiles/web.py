@@ -132,14 +132,234 @@ def skip_warning_line(skipped: Sequence[Mapping[str, Any]]) -> str:
     return line
 
 
-def fallback_direction(ir: Mapping[str, Any]) -> Dict[str, Any]:
+#: 방향이 고를 수 있는 구도 → `sonagi-assets/styles/axes.json`의 layout 축 키.
+#: LLM은 자연스러운 이름(split·asymmetric)을 쓰고, 계획 단계에서 렌더러가 아는
+#: 정본 키로 정규화한다. 사진 중심 아키타입(full-bleed-scrim 등)은 ASSET-169에서
+#: 렌더러에 추가된 값이다.
+COMPOSITION_LAYOUTS: Dict[str, str] = {
+    "full-bleed-scrim": "full-bleed-scrim",
+    "editorial-overlap": "editorial-overlap",
+    "split-framed": "split-framed",
+    "split": "split-cards",
+    "split-cards": "split-cards",
+    "split-reverse": "split-reverse",
+    "asymmetric": "asymmetric-list",
+    "asymmetric-list": "asymmetric-list",
+    "asymmetric-2col": "asymmetric-2col",
+    "poster-cards": "poster-cards",
+    "poster": "poster-cards",
+    "center-cards": "center-cards",
+    "center": "center-cards",
+}
+
+#: 방향 구도가 비어 있을 때 다방향 계획에서 순환 배정하는 기본값.
+DEFAULT_COMPOSITIONS: Tuple[str, ...] = (
+    "full-bleed-scrim",
+    "editorial-overlap",
+    "split-framed",
+    "split-reverse",
+    "asymmetric",
+    "poster-cards",
+    "center-cards",
+    "split",
+)
+
+VALID_IMAGE_ROLES = ("hero-atmosphere", "focal-subject", "framed-object")
+VALID_SCRIM_MOODS = ("dark-vignette", "soft-gradient", "clean-card", "none")
+
+#: 구도별로 어울리는 이미지 역할·스크림 기본값. 방향이 비워 두면 여기서 채운다.
+COMPOSITION_DEFAULTS: Dict[str, Dict[str, str]] = {
+    "full-bleed-scrim": {
+        "image_role": "hero-atmosphere",
+        "scrim_mood": "dark-vignette",
+    },
+    "editorial-overlap": {"image_role": "focal-subject", "scrim_mood": "clean-card"},
+    "split-framed": {"image_role": "framed-object", "scrim_mood": "clean-card"},
+}
+
+
+def composition_key(value: Any) -> Optional[str]:
+    """LLM/스펙의 구도 이름을 정규화한다. 모르는 값은 None(기존 동작 유지)."""
+    raw = str(value or "").strip().lower().replace("_", "-")
+    if not raw:
+        return None
+    return raw if raw in COMPOSITION_LAYOUTS else None
+
+
+def composition_layout(value: Any) -> Optional[str]:
+    """구도 → `axes.json` layout 키. 모르는 값은 None."""
+    key = composition_key(value)
+    return COMPOSITION_LAYOUTS.get(key) if key else None
+
+
+def _default_composition(index: int, count: int, explore: Any = None) -> Optional[str]:
+    """방향 index에 배정할 기본 구도. 단방향·미지정이면 None(하위 호환).
+
+    `explore`(spec.explore_compositions)가 리스트면 그 풀을, True/문자열이면
+    DEFAULT_COMPOSITIONS를 쓴다. 풀이 비어 있으면 다방향일 때만 기본 순환을 쓴다.
+    """
+    pool: Sequence[Any]
+    if isinstance(explore, (list, tuple)) and explore:
+        pool = list(explore)
+    elif explore:
+        pool = DEFAULT_COMPOSITIONS
+    elif count > 1:
+        pool = DEFAULT_COMPOSITIONS
+    else:
+        return None
+    for offset in range(len(pool)):
+        candidate = composition_key(pool[(index + offset) % len(pool)])
+        if candidate:
+            return candidate
+    return None
+
+
+def direction_composition(
+    direction: Mapping[str, Any],
+    index: int = 0,
+    count: int = 1,
+    explore: Any = None,
+) -> Optional[str]:
+    """방향의 구도를 정한다. 명시값 우선, 없으면 다방향/탐색 기본값."""
+    explicit = composition_key(direction.get("composition"))
+    if explicit:
+        return explicit
+    return _default_composition(index, count, explore)
+
+
+def assign_distinct_compositions(
+    directions: Sequence[Mapping[str, Any]],
+    explore: Any = None,
+) -> List[Dict[str, Any]]:
+    """방향 목록에서 서로 겹치지 않는 구도를 보장한다(LLM 중복 응답 보정).
+
+    명시 구도가 유효하면 첫 사용은 존중하고, 중복이면 아직 안 쓴 기본 구도로
+    바꾼다. 구도가 하나도 없는 단방향은 건드리지 않는다(하위 호환).
+    """
+    count = len(directions)
+    used: set = set()
+    rows: List[Dict[str, Any]] = []
+    for index, direction in enumerate(directions):
+        row = dict(direction)
+        comp = composition_key(row.get("composition"))
+        if comp and comp not in used:
+            used.add(comp)
+        else:
+            comp = _default_composition(index, count, explore)
+            # 기본 풀이 이미 다 쓰였으면 중복을 허용하되 최소한 유효값으로 둔다.
+            if not comp or comp in used:
+                comp = comp or composition_key(row.get("composition"))
+            if comp:
+                row["composition"] = comp
+                used.add(comp)
+        # 이미지 역할·스크림은 구도 기본값도 함께 채운다(비어 있는 경우만).
+        defaults = COMPOSITION_DEFAULTS.get(comp or "", {})
+        if not str(row.get("image_role") or "").strip():
+            row["image_role"] = defaults.get("image_role")
+        if not str(row.get("scrim_mood") or "").strip():
+            row["scrim_mood"] = defaults.get("scrim_mood")
+        rows.append(row)
+    return rows
+
+
+def fallback_direction(
+    ir: Mapping[str, Any], index: int = 0, count: int = 1
+) -> Dict[str, Any]:
+    """LLM을 쓸 수 없을 때의 기본 방향.
+
+    `count > 1`이면 구도를 순환 배정해 다방향 계획이 같은 골격을 반복하지 않게
+    한다. 기본 호출(`fallback_direction(ir)`)의 반환 키는 예전과 같다.
+    """
     tones = " · ".join(ir.get("tones") or ["편집"])
-    return {
+    row: Dict[str, Any] = {
         "title": "기본 방향",
         "description": f"{tones} 톤의 기본 구성",
         "motifs": [],
         "visual_language": "",
     }
+    if count > 1:
+        composition = DEFAULT_COMPOSITIONS[index % len(DEFAULT_COMPOSITIONS)]
+        row["composition"] = composition
+        defaults = COMPOSITION_DEFAULTS.get(composition, {})
+        row["image_role"] = defaults.get("image_role")
+        row["scrim_mood"] = defaults.get("scrim_mood")
+    return row
+
+
+def fallback_directions(ir: Mapping[str, Any], count: int = 1) -> List[Dict[str, Any]]:
+    """기본 방향을 count개 만든다(서로 다른 구도)."""
+    total = max(1, int(count))
+    return [fallback_direction(ir, index=i, count=total) for i in range(total)]
+
+
+def _bind_direction_meta(
+    variant: Dict[str, Any], direction: Mapping[str, Any]
+) -> Dict[str, Any]:
+    """방향의 구도·이미지 역할·스크림 무드를 변주 메타로 옮긴다.
+
+    유효하지 않은 값은 싣지 않는다. 렌더러가 모르는 값을 받아 깨지는 일을 막고,
+    구도가 없는 기존 방향과 결과가 같아지게 한다.
+    """
+    composition = composition_key(direction.get("composition"))
+    if composition:
+        variant["composition"] = composition
+    image_role = str(direction.get("image_role") or "").strip().lower()
+    if image_role in VALID_IMAGE_ROLES:
+        variant["image_role"] = image_role
+    scrim_mood = str(direction.get("scrim_mood") or "").strip().lower()
+    if scrim_mood in VALID_SCRIM_MOODS:
+        variant["scrim_mood"] = scrim_mood
+    return variant
+
+
+def resolve_raster_policy(
+    variant: Mapping[str, Any], spec: Optional[Mapping[str, Any]] = None
+) -> Optional[str]:
+    """변주에 적용할 래스터 정책을 정한다. None이면 렌더러 기본(auto).
+
+    우선순위: 변주/spec의 명시값 > hero-atmosphere 구도 > 사진 자산 > 기본.
+    `auto`는 CLI를 보내지 않는 것과 같으므로 None으로 접는다(기존 골든 보존).
+    """
+    spec = spec or {}
+    explicit = (
+        str(variant.get("raster_policy") or spec.get("raster_policy") or "")
+        .strip()
+        .lower()
+    )
+    if explicit in ("preserve", "invert"):
+        return explicit
+    if explicit == "auto":
+        return None
+    if str(variant.get("image_role") or "").strip().lower() == "hero-atmosphere":
+        return "preserve"
+    asset = str(variant.get("hero_illustration") or variant.get("asset") or "").lower()
+    if "photo" in asset:
+        return "preserve"
+    return None
+
+
+def _apply_render_options(
+    variant: Dict[str, Any], spec: Mapping[str, Any], ordinal: int = 0
+) -> Dict[str, Any]:
+    """래스터 정책·소프트 대비·히어로 도판 후보를 변주에 실어 보낸다."""
+    # 도판 후보를 먼저 고른다. 사진 자산이면 래스터 보존이 기본이 된다.
+    pool = spec.get("hero_illustrations")
+    if isinstance(pool, (list, tuple)) and pool:
+        index = int(variant.get("direction_index") or 0)
+        pick = pool[(index + max(0, int(ordinal))) % len(pool)]
+        if str(pick).strip():
+            variant["hero_illustration"] = str(pick).strip()
+            variant.setdefault("asset", str(pick).strip())
+    policy = resolve_raster_policy(variant, spec)
+    if policy:
+        variant["raster_policy"] = policy
+    soft = spec.get("raster_soft_contrast")
+    if soft is not None:
+        try:
+            variant["raster_soft_contrast"] = float(soft)
+        except (TypeError, ValueError):
+            pass
+    return variant
 
 
 def direction_text(direction: Mapping[str, Any]) -> str:
@@ -157,13 +377,36 @@ def _recipe_from_slots(slots: Mapping[str, Any], run_dir: Path) -> Path:
     else:
         masthead = slots.get("masthead") or slots.get("header")
         if isinstance(masthead, Mapping):
-            blocks.append({"type": "header", "brand": masthead.get("brand", "blog"), "nav": list(masthead.get("nav") or [])})
+            blocks.append(
+                {
+                    "type": "header",
+                    "brand": masthead.get("brand", "blog"),
+                    "nav": list(masthead.get("nav") or []),
+                }
+            )
         lead = slots.get("lead") or slots.get("hero")
         if isinstance(lead, Mapping):
-            blocks.append({"type": "hero", "title": lead.get("title", "제목"), "cta": lead.get("cta", "읽기"), **{k: v for k, v in lead.items() if k not in ("type", "title", "cta")}})
+            blocks.append(
+                {
+                    "type": "hero",
+                    "title": lead.get("title", "제목"),
+                    "cta": lead.get("cta", "읽기"),
+                    **{
+                        k: v
+                        for k, v in lead.items()
+                        if k not in ("type", "title", "cta")
+                    },
+                }
+            )
         feed = slots.get("feed") or slots.get("features")
         if isinstance(feed, Mapping):
-            blocks.append({"type": "features", "title": feed.get("title", "글 목록"), "items": list(feed.get("items") or [])})
+            blocks.append(
+                {
+                    "type": "features",
+                    "title": feed.get("title", "글 목록"),
+                    "items": list(feed.get("items") or []),
+                }
+            )
         elif isinstance(feed, list):
             blocks.append({"type": "features", "title": "글 목록", "items": list(feed)})
         side = slots.get("side_notes")
@@ -173,16 +416,45 @@ def _recipe_from_slots(slots: Mapping[str, Any], run_dir: Path) -> Path:
             if side.get("items"):
                 blocks.append({"type": "stats", "items": list(side["items"])})
             elif side.get("text"):
-                blocks.append({"type": "quote", "text": side["text"], **({"author": side["author"]} if side.get("author") else {})})
+                blocks.append(
+                    {
+                        "type": "quote",
+                        "text": side["text"],
+                        **({"author": side["author"]} if side.get("author") else {}),
+                    }
+                )
         archive = slots.get("archive")
         if isinstance(archive, Mapping):
             if archive.get("title") and archive.get("cta"):
-                blocks.append({"type": "cta", "title": archive["title"], "cta": archive["cta"], **{k: v for k, v in archive.items() if k not in ("type", "title", "cta")}})
+                blocks.append(
+                    {
+                        "type": "cta",
+                        "title": archive["title"],
+                        "cta": archive["cta"],
+                        **{
+                            k: v
+                            for k, v in archive.items()
+                            if k not in ("type", "title", "cta")
+                        },
+                    }
+                )
             elif archive.get("left"):
-                blocks.append({"type": "footer", "left": archive["left"], **({"right": archive["right"]} if archive.get("right") else {})})
+                blocks.append(
+                    {
+                        "type": "footer",
+                        "left": archive["left"],
+                        **({"right": archive["right"]} if archive.get("right") else {}),
+                    }
+                )
         footer = slots.get("footer")
         if isinstance(footer, Mapping) and footer.get("left"):
-            blocks.append({"type": "footer", "left": footer["left"], **({"right": footer["right"]} if footer.get("right") else {})})
+            blocks.append(
+                {
+                    "type": "footer",
+                    "left": footer["left"],
+                    **({"right": footer["right"]} if footer.get("right") else {}),
+                }
+            )
 
     recipe_obj = {
         "name": str(slots.get("name") or run_dir.name or "entry"),
@@ -191,7 +463,9 @@ def _recipe_from_slots(slots: Mapping[str, Any], run_dir: Path) -> Path:
         "blocks": blocks,
     }
     recipe = run_dir / "recipe.json"
-    recipe.write_text(json.dumps(recipe_obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    recipe.write_text(
+        json.dumps(recipe_obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     return recipe
 
 
@@ -250,6 +524,52 @@ def _ensure_recipe(ctx: base.ProfileContext, run_dir: Path) -> Path:
     )
     ctx.extra["recipe"] = str(recipe)
     return recipe
+
+
+def _variant_recipe(
+    ctx: base.ProfileContext,
+    run_dir: Path,
+    recipe: Path,
+    variant: Mapping[str, Any],
+) -> Path:
+    """변주별 히어로 도판 후보가 있으면 레시피 사본의 hero 블록만 바꾼다.
+
+    기본 레시피(모든 변주 공유)는 그대로 두고, 후보가 있을 때만
+    `recipe-<id>.json`을 만든다. hero 블록에 이미 illustration이 있을 때만
+    교체하므로, 도판이 없는 레시피·기존 실행은 이전과 같은 파일을 쓴다.
+    """
+    asset = str(variant.get("hero_illustration") or "").strip()
+    if not asset:
+        return recipe
+    cache = ctx.extra.get("variant_recipes")
+    if not isinstance(cache, dict):
+        cache = {}
+        ctx.extra["variant_recipes"] = cache
+    key = str(variant.get("id") or "")
+    if key in cache:
+        return Path(cache[key])
+    try:
+        payload = json.loads(Path(recipe).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return recipe
+    blocks = payload.get("blocks")
+    if not isinstance(blocks, list):
+        return recipe
+    changed = False
+    for block in blocks:
+        if isinstance(block, Mapping) and block.get("type") == "hero":
+            if block.get("illustration"):
+                block["illustration"] = asset
+                changed = True
+            break
+    if not changed:
+        return recipe
+    target = run_dir / f"recipe-{key or 'variant'}.json"
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    cache[key] = str(target)
+    return target
 
 
 def _describe(state: Mapping[str, Any], option: Mapping[str, Any]) -> str:
@@ -387,19 +707,37 @@ class WebProfile:
         spec: Mapping[str, Any],
         styles: Sequence[Mapping[str, Any]],
     ) -> List[Dict[str, Any]]:
-        directions = ir.get("directions") or [fallback_direction(ir)]
+        directions = list(ir.get("directions") or [fallback_direction(ir)])
+        explore = spec.get("explore_compositions")
+        explicit_layouts = spec.get("layouts")
+        # GRAPH-56: spec.layouts를 명시하면 예전처럼 그 축을 그대로 쓴다.
+        # 이때는 기본 구도를 새로 배정하지 않는다(렌더 옵션도 건드리지 않는다).
+        if not explicit_layouts:
+            directions = assign_distinct_compositions(directions, explore)
         styles = list(styles)
         cap, _ = clamp_variant_cap(spec.get("variant_cap"))
         breakpoints = tuple(spec.get("breakpoints") or ("desktop",))
         themes = tuple(spec.get("themes") or ("light",))
-        layouts = tuple(spec.get("layouts") or (None,))
+        # 명시하지 않으면 방향별 구도를 변주 레이아웃으로 바인딩해, 스킨만 바뀌는
+        # 같은 골격 반복을 없앤다(mindulle/sonagi-graph#145). 구도가 없는
+        # 단방향은 예전과 똑같이 layout 키를 만들지 않는다(하위 호환).
+        direction_layouts: Optional[List[Optional[str]]] = None
+        if explicit_layouts:
+            layouts = tuple(explicit_layouts)
+        else:
+            direction_layouts = [
+                composition_layout(
+                    direction_composition(direction, index, len(directions), explore)
+                )
+                for index, direction in enumerate(directions)
+            ]
+            layouts = tuple(spec.get("layouts") or (None,))
         # 레이아웃 아키타입은 데스크톱에서만 적용된다(GRAPH-58). 모바일·태블릿은
         # 스타일·테마당 1개로 수렴하므로 조합 수 계산에서도 layouts를 곱하지 않는다.
         desktop_bps = 1 if "desktop" in breakpoints else 0
         combos_per_style = max(
             1,
-            len(themes)
-            * (len(layouts) * desktop_bps + len(breakpoints) - desktop_bps),
+            len(themes) * (len(layouts) * desktop_bps + len(breakpoints) - desktop_bps),
         )
         per_dir_limit = diversity_module.resolve_styles_per_direction(
             cap,
@@ -415,13 +753,17 @@ class WebProfile:
             brief["tones"] = list(ir.get("tones") or ["편집"])
             # 이미 쓴 스타일은 다음 방향에서 빼서 방향마다 다른 조합이 나오게 한다.
             pool = remaining or styles
+            dir_layouts = layouts
+            if direction_layouts is not None:
+                bound = direction_layouts[index]
+                dir_layouts = (bound,) if bound else (None,)
             plan = craft.plan_variants(
                 brief,
                 pool,
                 limit=per_dir_limit,
                 breakpoints=breakpoints,
                 themes=themes,
-                layouts=layouts,
+                layouts=dir_layouts,
                 seed=f"{spec.get('seed')}-{index}",
             )
             used_names = {v["style"] for v in plan}
@@ -435,6 +777,7 @@ class WebProfile:
                 variant["direction"] = direction.get("title", f"방향 {index + 1}")
                 variant["direction_index"] = index
                 variant["motifs"] = list(direction.get("motifs") or [])
+                _bind_direction_meta(variant, direction)
                 per_direction.append(variant)
 
         # 중복·자산 반복으로 빠진 자리에 넣을 대체 후보(아직 배정되지 않은 나머지 스타일)
@@ -443,15 +786,21 @@ class WebProfile:
             extra_brief = dict(ir)
             extra_brief["purpose"] = direction_text(directions[0])
             extra_brief["tones"] = list(ir.get("tones") or ["편집"])
+            first_binding = layouts
+            if direction_layouts is not None:
+                first = direction_layouts[0]
+                first_binding = (first,) if first else (None,)
             replacements = craft.plan_variants(
                 extra_brief,
                 remaining,
                 limit=len(remaining),
                 breakpoints=breakpoints,
                 themes=themes,
-                layouts=layouts,
+                layouts=first_binding,
                 seed=f"{spec.get('seed')}-extra",
             )
+            for variant in replacements:
+                _bind_direction_meta(variant, directions[0])
 
         style_lookup: Dict[str, Mapping[str, Any]] = {}
         for style in styles:
@@ -460,13 +809,14 @@ class WebProfile:
             if style.get("name"):
                 style_lookup[str(style["name"])] = style
 
-        return diversity_module.select_diverse_variants(
+        picked = diversity_module.select_diverse_variants(
             per_direction,
             cap=cap,
             style_lookup=style_lookup,
             min_distance=float(
                 spec.get(
-                    "min_feature_distance", diversity_module.DEFAULT_MIN_FEATURE_DISTANCE
+                    "min_feature_distance",
+                    diversity_module.DEFAULT_MIN_FEATURE_DISTANCE,
                 )
             ),
             max_asset_reuse=int(
@@ -475,16 +825,34 @@ class WebProfile:
             asset_pool=spec.get("asset_pool"),
             replacements=replacements,
         )
+        # 렌더 옵션은 다양성 선택 뒤에 붙인다. 같은 방향 안에서도 ordinal을 올려
+        # 히어로 도판 후보가 한 자산에 고정되지 않게 한다.
+        ordinals: Dict[int, int] = {}
+        for variant in picked:
+            index = int(variant.get("direction_index") or 0)
+            ordinal = ordinals.get(index, 0)
+            ordinals[index] = ordinal + 1
+            _apply_render_options(variant, spec, ordinal)
+        return picked
 
     def render(
         self, variant: Mapping[str, Any], ctx: base.ProfileContext
     ) -> Optional[Dict[str, Any]]:
         run_dir = Path(ctx.run_dir or ctx.out_root)
         run_dir.mkdir(parents=True, exist_ok=True)
-        recipe = _ensure_recipe(ctx, run_dir)
+        recipe = _variant_recipe(ctx, run_dir, _ensure_recipe(ctx, run_dir), variant)
 
         out = run_dir / variant["id"]
         layout = variant.get("layout")
+        spec = (
+            ctx.extra.get("spec") if isinstance(ctx.extra.get("spec"), Mapping) else {}
+        )
+        raster_policy = resolve_raster_policy(variant, spec)
+        soft_raw = variant.get("raster_soft_contrast", spec.get("raster_soft_contrast"))
+        try:
+            raster_soft_contrast = float(soft_raw or 0.0)
+        except (TypeError, ValueError):
+            raster_soft_contrast = 0.0
         palette = ctx.extra.get("palette")
         if isinstance(palette, Mapping):
             themed = palette.get(variant.get("theme"))
@@ -503,6 +871,8 @@ class WebProfile:
                 dark=variant.get("theme") == "dark",
                 layout=layout,
                 palette=palette_override,
+                raster_policy=raster_policy,
+                raster_soft_contrast=raster_soft_contrast,
                 out_dir=out,
                 paths=remote_assets.RemotePaths.from_env(assets_dir=ctx.assets_dir),
                 run=ctx.run,
@@ -531,6 +901,10 @@ class WebProfile:
             cmd.extend(["--palette-override", palette_override])
         if variant.get("theme") == "dark":
             cmd.append("--dark")
+        if raster_policy:
+            cmd.extend(["--raster-policy", raster_policy])
+        if raster_soft_contrast > 0:
+            cmd.extend(["--raster-soft-contrast", str(raster_soft_contrast)])
         ctx.run(cmd)
 
         svg = next(out.glob("*.svg"), None)

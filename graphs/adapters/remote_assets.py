@@ -260,6 +260,8 @@ def render(
     palette: Optional[str] = None,
     out_dir: Optional[Path] = None,
     *,
+    raster_policy: Optional[str] = None,
+    raster_soft_contrast: float = 0.0,
     paths: Optional[RemotePaths] = None,
     run: Optional[Runner] = None,
     sync: bool = True,
@@ -360,6 +362,10 @@ def render(
         remote_cmd += f" --layout {_remote_arg(paths, layout)}"
     if palette:
         remote_cmd += f" --palette-override {_remote_arg(paths, palette)}"
+    if raster_policy in ("preserve", "invert"):
+        remote_cmd += f" --raster-policy {_remote_arg(paths, raster_policy)}"
+    if raster_soft_contrast and float(raster_soft_contrast) > 0:
+        remote_cmd += f" --raster-soft-contrast {_remote_arg(paths, str(float(raster_soft_contrast)))}"
     if dark:
         remote_cmd += " --dark"
     _execute([*ssh_argv(paths), remote_cmd], paths=paths, run=run)

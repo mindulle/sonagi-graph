@@ -62,7 +62,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, Dict, List, Mapping, Optional, TypedDict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -82,8 +82,10 @@ from graphs.taste import rank as taste_rank  # noqa: E402
 from graphs.profiles.base import svg_size as _svg_size  # noqa: E402
 from graphs.profiles.base import svg_width as _svg_width  # noqa: E402
 from graphs.profiles.web import WebProfile  # noqa: E402
+from graphs.profiles.web import assign_distinct_compositions as _assign_compositions  # noqa: E402
 from graphs.profiles.web import direction_text as _direction_text  # noqa: E402
 from graphs.profiles.web import fallback_direction as _fallback_direction  # noqa: E402
+from graphs.profiles.web import fallback_directions as _fallback_directions  # noqa: E402
 
 #: 경로·주소는 core/env가 단일 정의한다. 여기 이름은 기존 호출부·테스트를 위한 얇은
 #: 별칭일 뿐, 기본값을 다시 선언하지 않는다(`SONAGI_ENTRY_OUT` 별칭은 core가 안다).
@@ -288,14 +290,21 @@ def knowledge_node(state: EntryState) -> Dict[str, Any]:
 
 
 def direction_node(state: EntryState) -> Dict[str, Any]:
-    """LLM으로 서로 다른 시각 방향 3~5개를 만든다."""
+    """LLM으로 서로 다른 시각 방향 3~5개를 만든다.
+
+    방향마다 형태 모티프뿐 아니라 **공간 구도·이미지 역할·스크림 무드**까지
+    기획한다. 변주 계획(`WebProfile.plan`)이 이 구도를 변주별 레이아웃으로
+    바인딩해, 스킨만 다른 같은 골격이 반복되지 않게 한다.
+    """
     from graphs.profiles.base import ConceptOutput
 
     spec = state.get("spec") or {}
     ir = state.get("ir") or craft.parse_brief(state.get("brief", ""))
+    count = _direction_count(spec)
     if spec.get("skip_llm"):
+        directions = _fallback_directions(ir, count)
         return {
-            "directions": [_fallback_direction(ir)],
+            "directions": directions,
             "status": "directions_fallback",
         }
 
@@ -317,8 +326,23 @@ def direction_node(state: EntryState) -> Dict[str, Any]:
             (
                 "system",
                 "당신은 시각 디자이너입니다. 콘테스트 브리프를 읽고 3~5개의 서로 다른 방향을 제안하세요.\n"
-                "이 결과는 렌더러가 스타일을 고르는 데 쓰입니다. 방향마다 형태 모티프 2~4개와\n"
-                "선·면·질감·비례에 대한 시각 언어를 구체적으로 적으세요. 비슷한 방향은 피하세요.",
+                "이 결과는 렌더러가 스타일과 **구도**를 고르는 데 쓰입니다. 방향마다\n"
+                "형태 모티프 2~4개와 선·면·질감·비례에 대한 시각 언어를 구체적으로 적고,\n"
+                "공간 구도(composition)를 서로 다르게 배분하세요. 비슷한 방향은 피하세요.\n"
+                "\n"
+                "composition: full-bleed-scrim | editorial-overlap | split-framed | split |\n"
+                "  split-reverse | asymmetric | poster-cards | center-cards 중 하나.\n"
+                "  - full-bleed-scrim: 사진이 화면을 꽉 채우고 하단 그라디언트 스크림 위에 글.\n"
+                "  - editorial-overlap: 큰 사진 위에 좌측 표면 카드가 겹치는 편집 구성.\n"
+                "  - split-framed: 텍스트 58 : 사진 42 분할, 사진에 헤어라인 프레임.\n"
+                "  - split / split-reverse: 좌우 분할(그림 위치만 반대).\n"
+                "  - asymmetric: 비대칭 여백과 큰 제목.\n"
+                "  - poster-cards: 포스터형 큰 제목 + 카드 그리드.\n"
+                "  - center-cards: 중앙 정렬 히어로 + 카드.\n"
+                "image_role: hero-atmosphere(분위기 배경) | focal-subject(주 피사체) | framed-object(액자 속 오브제).\n"
+                "scrim_mood: dark-vignette | soft-gradient | clean-card | none.\n"
+                "방향마다 composition을 최소 3가지로 나누고, image_role·scrim_mood는 구도와\n"
+                "어울리게 고르세요. 예: full-bleed-scrim은 hero-atmosphere + dark-vignette.",
             ),
             ("user", "브리프: {brief}"),
         ]
@@ -327,10 +351,28 @@ def direction_node(state: EntryState) -> Dict[str, Any]:
         result = (prompt | structured).invoke({"brief": brief})
         directions = [d.model_dump() for d in result.directions]
     except Exception:  # noqa: BLE001
-        directions = [_fallback_direction(ir)]
+        directions = _fallback_directions(ir, count)
     for d in directions:
         d["motifs"] = [m for m in (d.get("motifs") or []) if isinstance(m, str)][:4]
+    # LLM이 같은 구도를 반복하면 계획 단계에서 서로 다른 구도로 보정한다.
+    explore = spec.get("explore_compositions")
+    directions = _assign_compositions(directions, explore)
     return {"directions": directions, "status": "directed"}
+
+
+def _direction_count(spec: Mapping[str, Any]) -> int:
+    """fallback이 만들 방향 수. `spec.directions`/`directions_count` 또는 1."""
+    raw = spec.get("directions_count") or spec.get("direction_count")
+    if raw is None:
+        pool = spec.get("explore_compositions")
+        if isinstance(pool, (list, tuple)) and pool:
+            raw = len(pool)
+    if raw is None:
+        return 1
+    try:
+        return max(1, min(5, int(raw)))
+    except (TypeError, ValueError):
+        return 1
 
 
 def variants_node(state: EntryState) -> Dict[str, Any]:
@@ -356,6 +398,9 @@ def render_node(state: EntryState) -> Dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     ctx = _profile_context(run_dir)
     ctx.extra["content"] = state.get("content") or state.get("brief") or ""
+    # render()는 variant와 ctx만 받는다. spec의 raster_policy·hero_illustrations
+    # 같은 렌더 옵션을 읽을 수 있게 복사해 둔다(원본 state를 변형하지 않는다).
+    ctx.extra["spec"] = dict(spec)
     palette = spec.get("palette")
     if isinstance(palette, dict) and palette:
         ctx.extra["palette"] = dict(palette)

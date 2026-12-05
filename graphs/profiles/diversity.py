@@ -52,7 +52,11 @@ def extract_asset_key(
             if val:
                 return val
         assets = src.get("assets")
-        if isinstance(assets, Sequence) and not isinstance(assets, (str, bytes)) and assets:
+        if (
+            isinstance(assets, Sequence)
+            and not isinstance(assets, (str, bytes))
+            and assets
+        ):
             val = _norm_token(assets[0])
             if val:
                 return val
@@ -77,7 +81,9 @@ def variant_feature_vector(
     layout = "|".join(
         part
         for part in (
-            _norm_token(axes.get("layout") or item.get("layout")),
+            _norm_token(
+                axes.get("layout") or item.get("layout") or item.get("composition")
+            ),
             _norm_token(item.get("breakpoint")),
         )
         if part
@@ -131,12 +137,12 @@ def _axis_distance(a: str, b: str) -> float:
     return 1.0 - (len(inter) / len(union))
 
 
-def feature_distance(
-    vec_a: Mapping[str, Any], vec_b: Mapping[str, Any]
-) -> float:
+def feature_distance(vec_a: Mapping[str, Any], vec_b: Mapping[str, Any]) -> float:
     """두 특징 벡터 간의 정규화된 쌍별 거리 (0.0 ~ 1.0)."""
     axes = ("layout", "spacing", "color", "asset")
-    total = sum(_axis_distance(str(vec_a.get(k, "")), str(vec_b.get(k, ""))) for k in axes)
+    total = sum(
+        _axis_distance(str(vec_a.get(k, "")), str(vec_b.get(k, ""))) for k in axes
+    )
     return round(total / len(axes), 4)
 
 
@@ -176,23 +182,35 @@ def select_diverse_variants(
     lookup = style_lookup or {}
     pool_assets = [str(a) for a in (asset_pool or ()) if str(a).strip()]
 
-    def _prepare(raw: Mapping[str, Any]) -> Tuple[Dict[str, Any], Optional[Mapping[str, Any]]]:
+    def _layout_token(item: Mapping[str, Any]) -> str:
+        return _norm_token(item.get("layout") or item.get("composition"))
+
+    def _prepare(
+        raw: Mapping[str, Any],
+    ) -> Tuple[Dict[str, Any], Optional[Mapping[str, Any]]]:
         cand = dict(raw)
         style_meta = lookup.get(str(cand.get("style_id") or "")) or lookup.get(
             str(cand.get("style") or "")
         )
-        if style_meta and "axes" not in cand and isinstance(style_meta.get("axes"), Mapping):
+        if (
+            style_meta
+            and "axes" not in cand
+            and isinstance(style_meta.get("axes"), Mapping)
+        ):
             cand["axes"] = dict(style_meta["axes"])
-        if cand.get("layout"):
+        token = _layout_token(cand)
+        if token:
             axes = dict(cand.get("axes") or {})
-            axes["layout"] = cand["layout"]
+            axes["layout"] = token
             cand["axes"] = axes
         return cand, style_meta
 
     def _is_exempt_pair(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-        if a.get("style") != b.get("style") or a.get("breakpoint") != b.get("breakpoint"):
+        if a.get("style") != b.get("style") or a.get("breakpoint") != b.get(
+            "breakpoint"
+        ):
             return False
-        la, lb = a.get("layout") or "", b.get("layout") or ""
+        la, lb = _layout_token(a), _layout_token(b)
         if la and lb and la != lb:
             return True
         if la == lb and a.get("theme") != b.get("theme"):
@@ -207,7 +225,11 @@ def select_diverse_variants(
         asset_counts: Counter,
     ) -> Tuple[bool, Dict[str, Any], str]:
         asset_key = extract_asset_key(cand, style_meta)
-        if asset_key and max_asset_reuse > 0 and asset_counts[asset_key] >= max_asset_reuse:
+        if (
+            asset_key
+            and max_asset_reuse > 0
+            and asset_counts[asset_key] >= max_asset_reuse
+        ):
             replacement_asset = _pick_replacement_asset(
                 pool_assets, asset_counts, max_asset_reuse
             )
@@ -236,25 +258,57 @@ def select_diverse_variants(
 
     for raw in candidates:
         cand, style_meta = _prepare(raw)
-        key = (cand.get("style"), cand.get("layout") or "", cand.get("breakpoint"), cand.get("theme"))
+        key = (
+            cand.get("style"),
+            _layout_token(cand),
+            cand.get("breakpoint"),
+            cand.get("theme"),
+        )
         if key in selected_keys:
             continue
 
-        ok, vec, asset_key = _passes(cand, style_meta, selected, selected_vecs, asset_counts)
+        ok, vec, asset_key = _passes(
+            cand, style_meta, selected, selected_vecs, asset_counts
+        )
         if not ok:
             # 대체 후보 풀에서 조건을 만족하는 첫 후보를 찾는다.
             replaced = False
             for r_idx, r_raw in enumerate(extra_pool):
                 r_cand, r_meta = _prepare(r_raw)
-                r_key = (r_cand.get("style"), r_cand.get("layout") or "", r_cand.get("breakpoint"), r_cand.get("theme"))
+                r_key = (
+                    r_cand.get("style"),
+                    _layout_token(r_cand),
+                    r_cand.get("breakpoint"),
+                    r_cand.get("theme"),
+                )
                 if r_key in selected_keys:
                     continue
-                r_ok, r_vec, r_asset = _passes(r_cand, r_meta, selected, selected_vecs, asset_counts)
+                r_ok, r_vec, r_asset = _passes(
+                    r_cand, r_meta, selected, selected_vecs, asset_counts
+                )
                 if r_ok:
                     if "direction" in cand and "direction" not in r_cand:
                         r_cand["direction"] = cand["direction"]
                     if "direction_index" in cand and "direction_index" not in r_cand:
                         r_cand["direction_index"] = cand["direction_index"]
+                    # 방향 구도 메타를 잃지 않게 그대로 옮긴다. 대체 후보가 같은
+                    # 골격으로 되돌아가면 구도 다양성이 사라지기 때문이다.
+                    for meta_key in (
+                        "composition",
+                        "image_role",
+                        "scrim_mood",
+                        "raster_policy",
+                        "raster_soft_contrast",
+                        "hero_illustration",
+                    ):
+                        if meta_key in cand and meta_key not in r_cand:
+                            r_cand[meta_key] = cand[meta_key]
+                    if (
+                        cand.get("layout")
+                        and not r_cand.get("layout")
+                        and r_cand.get("breakpoint") == cand.get("breakpoint")
+                    ):
+                        r_cand["layout"] = cand["layout"]
                     if r_asset:
                         r_cand.setdefault("asset", r_asset)
                         asset_counts[r_asset] += 1
@@ -283,10 +337,19 @@ def select_diverse_variants(
     for cand, vec, asset_key in deferred:
         if len(selected) >= cap:
             break
-        key = (cand.get("style"), cand.get("layout") or "", cand.get("breakpoint"), cand.get("theme"))
+        key = (
+            cand.get("style"),
+            _layout_token(cand),
+            cand.get("breakpoint"),
+            cand.get("theme"),
+        )
         if key in selected_keys:
             continue
-        if asset_key and max_asset_reuse > 0 and asset_counts[asset_key] >= max_asset_reuse:
+        if (
+            asset_key
+            and max_asset_reuse > 0
+            and asset_counts[asset_key] >= max_asset_reuse
+        ):
             replacement_asset = _pick_replacement_asset(
                 pool_assets, asset_counts, max_asset_reuse
             )
