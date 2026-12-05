@@ -28,6 +28,8 @@ FEATURE_KEYS = {
     "element_density",
     "alignment_edges",
     "source",
+    "artwork_type",
+    "artwork_metrics",
 }
 
 
@@ -111,3 +113,137 @@ def test_safe_wrapper_swallows_broken_files(tmp_path):
     path = tmp_path / "broken.svg"
     path.write_text("<svg", encoding="utf-8")
     assert features.safe_extract_features(path) == {}
+
+
+# ---------------------------------------------------------------------------
+# artwork_type — 래스터 재료 분류 (line_art vs dense_photo)
+# ---------------------------------------------------------------------------
+
+
+def _write_line_art(tmp_path: Path, name: str = "line.png") -> Path:
+    """흰 종이 위 얇은 검정 선 — 전형적인 선화/에칭."""
+    path = tmp_path / name
+    image = Image.new("RGB", (320, 320), (250, 249, 245))
+    draw = ImageDraw.Draw(image)
+    for i in range(6):
+        draw.line((20 + i * 30, 20, 300 - i * 10, 300 - i * 20), fill=(20, 20, 20), width=2)
+    for i in range(5):
+        draw.arc(
+            (30 + i * 20, 30 + i * 20, 150 + i * 20, 150 + i * 20),
+            0,
+            180,
+            fill=(30, 30, 30),
+            width=1,
+        )
+    image.save(path)
+    return path
+
+
+def _write_dense_photo(tmp_path: Path, name: str = "dense.png") -> Path:
+    """조밀한 다색 연속 톤 — 사진/건축 이미지에 가깝다."""
+    path = tmp_path / name
+    image = Image.new("RGB", (320, 320))
+    pixel = image.load()
+    for y in range(320):
+        for x in range(320):
+            # 매끄러운 그라데이션 + 채널별 오프셋 → 다색·중간톤·많은 톤 단계.
+            base = int(30 + 190 * (x / 320) * (y / 320))
+            pixel[x, y] = (
+                min(255, base + 20),
+                min(255, int(base * 0.7) + 30),
+                min(255, int(base * 0.45) + 40),
+            )
+    image.save(path)
+    return path
+
+
+def test_line_art_and_dense_photo_are_classified_deterministically(tmp_path):
+    line = _write_line_art(tmp_path)
+    dense = _write_dense_photo(tmp_path)
+
+    line_first = features.extract_features(line)
+    line_second = features.extract_features(line)
+    dense_first = features.extract_features(dense)
+
+    assert line_first == line_second  # 결정론
+    assert line_first["artwork_type"] == "line_art"
+    assert dense_first["artwork_type"] == "dense_photo"
+    # supporting metrics are exposed cleanly
+    metrics = line_first["artwork_metrics"]
+    assert metrics is not None
+    assert set(metrics) >= {
+        "near_paper_ratio",
+        "mean_saturation",
+        "saturation_variation",
+        "midtone_ratio",
+        "tone_steps",
+        "transition_ratio",
+    }
+    assert metrics["near_paper_ratio"] > 0.5
+    assert metrics["mean_saturation"] < 0.1
+
+
+def test_classify_artwork_type_by_path_matches_extract(tmp_path):
+    line = _write_line_art(tmp_path)
+    dense = _write_dense_photo(tmp_path)
+    assert features.classify_artwork_type(line) == "line_art"
+    assert features.classify_artwork_type(dense) == "dense_photo"
+    # 지원하지 않는 형식·없는 파일은 None
+    assert features.classify_artwork_type(tmp_path / "missing.png") is None
+    svg = tmp_path / "a.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', encoding="utf-8")
+    assert features.classify_artwork_type(svg) is None
+
+
+def test_svg_features_have_no_raster_artwork_type(tmp_path):
+    path = write_svg(tmp_path)
+    result = features.extract_features(path)
+    # SVG는 래스터 재료가 아니다 — 재료 판정을 만들지 않는다.
+    assert result["artwork_type"] is None
+    assert result["artwork_metrics"] is None
+
+
+def test_classify_artwork_metrics_handles_blank_and_none():
+    assert features.classify_artwork_metrics(None) is None
+    # 잉크가 거의 없는(전부 종이) 이미지는 판단하지 않는다.
+    assert features.classify_artwork_metrics({"near_paper_ratio": 1.0}) is None
+
+
+def test_line_art_metrics_respect_thresholds(tmp_path):
+    result = features.extract_features(_write_line_art(tmp_path))
+    metrics = result["artwork_metrics"]
+    assert metrics["near_paper_ratio"] >= features.ARTWORK_MIN_NEAR_PAPER
+    assert metrics["mean_saturation"] <= features.ARTWORK_MAX_MEAN_SATURATION
+    assert metrics["midtone_ratio"] <= features.ARTWORK_MAX_MIDTONE_RATIO
+    assert metrics["tone_steps"] <= features.ARTWORK_MAX_TONE_STEPS
+
+
+def test_dense_photo_metrics_are_dense(tmp_path):
+    result = features.extract_features(_write_dense_photo(tmp_path))
+    metrics = result["artwork_metrics"]
+    assert metrics["near_paper_ratio"] < features.ARTWORK_MIN_NEAR_PAPER
+    assert metrics["tone_steps"] > features.ARTWORK_MAX_TONE_STEPS
+
+
+def test_classify_artwork_metrics_pure_and_blank():
+    assert features.classify_artwork_metrics(None) is None
+    assert features.classify_artwork_metrics({}) is None
+    assert features.classify_artwork_metrics({"near_paper_ratio": 1.0}) is None
+    line_like = {
+        "near_paper_ratio": 0.9,
+        "mean_saturation": 0.0,
+        "saturation_variation": 0.0,
+        "midtone_ratio": 0.0,
+        "tone_steps": 2,
+        "transition_ratio": 0.9,
+    }
+    assert features.classify_artwork_metrics(line_like) == "line_art"
+    photo_like = {
+        "near_paper_ratio": 0.1,
+        "mean_saturation": 0.6,
+        "saturation_variation": 0.2,
+        "midtone_ratio": 0.8,
+        "tone_steps": 13,
+        "transition_ratio": 0.05,
+    }
+    assert features.classify_artwork_metrics(photo_like) == "dense_photo"

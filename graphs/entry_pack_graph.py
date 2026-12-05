@@ -82,10 +82,12 @@ from graphs.taste import rank as taste_rank  # noqa: E402
 from graphs.profiles.base import svg_size as _svg_size  # noqa: E402
 from graphs.profiles.base import svg_width as _svg_width  # noqa: E402
 from graphs.profiles.web import WebProfile  # noqa: E402
+from graphs.profiles.web import ARTWORK_DIRECTION_COUNT  # noqa: E402
 from graphs.profiles.web import assign_distinct_compositions as _assign_compositions  # noqa: E402
 from graphs.profiles.web import direction_text as _direction_text  # noqa: E402
 from graphs.profiles.web import fallback_direction as _fallback_direction  # noqa: E402
 from graphs.profiles.web import fallback_directions as _fallback_directions  # noqa: E402
+from graphs.profiles.web import resolve_artwork_type as _resolve_artwork_type  # noqa: E402
 
 #: 경로·주소는 core/env가 단일 정의한다. 여기 이름은 기존 호출부·테스트를 위한 얇은
 #: 별칭일 뿐, 기본값을 다시 선언하지 않는다(`SONAGI_ENTRY_OUT` 별칭은 core가 안다).
@@ -295,16 +297,28 @@ def direction_node(state: EntryState) -> Dict[str, Any]:
     방향마다 형태 모티프뿐 아니라 **공간 구도·이미지 역할·스크림 무드**까지
     기획한다. 변주 계획(`WebProfile.plan`)이 이 구도를 변주별 레이아웃으로
     바인딩해, 스킨만 다른 같은 골격이 반복되지 않게 한다.
+
+    `--skip-llm`에서도 이미지 재료(`artwork_type`)를 알면 그 재료에 호환되는
+    구도로 방향을 4개(공간 아키타입 다양성) 만든다 — `line_art`는 전면 배경을
+    받지 않는다.
     """
     from graphs.profiles.base import ConceptOutput
 
     spec = state.get("spec") or {}
     ir = state.get("ir") or craft.parse_brief(state.get("brief", ""))
+    artwork_type = _resolve_artwork_type(spec, ir)
+    if artwork_type:
+        spec = dict(spec)
+        spec.setdefault("artwork_type", artwork_type)
     count = _direction_count(spec)
     if spec.get("skip_llm"):
-        directions = _fallback_directions(ir, count)
+        if artwork_type:
+            # 재료를 알면 공간 아키타입이 겹치지 않게 최소 4방향을 만든다.
+            count = max(count, ARTWORK_DIRECTION_COUNT)
+        directions = _fallback_directions(ir, count, artwork_type=artwork_type)
         return {
             "directions": directions,
+            "spec": spec,
             "status": "directions_fallback",
         }
 
@@ -351,13 +365,14 @@ def direction_node(state: EntryState) -> Dict[str, Any]:
         result = (prompt | structured).invoke({"brief": brief})
         directions = [d.model_dump() for d in result.directions]
     except Exception:  # noqa: BLE001
-        directions = _fallback_directions(ir, count)
+        directions = _fallback_directions(ir, count, artwork_type=artwork_type)
     for d in directions:
         d["motifs"] = [m for m in (d.get("motifs") or []) if isinstance(m, str)][:4]
     # LLM이 같은 구도를 반복하면 계획 단계에서 서로 다른 구도로 보정한다.
+    # 재료를 알면 line_art의 전면 배경 같은 금지 구도도 이때 치환한다.
     explore = spec.get("explore_compositions")
-    directions = _assign_compositions(directions, explore)
-    return {"directions": directions, "status": "directed"}
+    directions = _assign_compositions(directions, explore, artwork_type=artwork_type)
+    return {"directions": directions, "spec": spec, "status": "directed"}
 
 
 def _direction_count(spec: Mapping[str, Any]) -> int:
@@ -376,14 +391,30 @@ def _direction_count(spec: Mapping[str, Any]) -> int:
 
 
 def variants_node(state: EntryState) -> Dict[str, Any]:
-    """방향 × 스타일 × 브레이크포인트 × 테마로 후보를 만든다(profile에 위임)."""
+    """방향 × 스타일 × 브레이크포인트 × 테마로 후보를 만든다(profile에 위임).
+
+    `--skip-llm`에서 방향이 비어 있으면 이미지 재료(`artwork_type`)에 맞춰
+    공간 아키타입이 겹치지 않는 방향 4개를 만든다 — 단방향 기본 골격으로
+    수렴하지 않게 한다.
+    """
     spec = state.get("spec") or {}
     ir = state.get("ir") or craft.parse_brief(state.get("brief", ""))
-    directions = state.get("directions") or [_fallback_direction(ir)]
+    artwork_type = _resolve_artwork_type(spec, ir)
+    if artwork_type:
+        spec = dict(spec)
+        spec.setdefault("artwork_type", artwork_type)
+    directions = state.get("directions")
+    if not directions:
+        if artwork_type and spec.get("skip_llm"):
+            directions = _fallback_directions(
+                ir, ARTWORK_DIRECTION_COUNT, artwork_type=artwork_type
+            )
+        else:
+            directions = [_fallback_direction(ir, artwork_type=artwork_type)]
     styles = craft.load_registry(ASSETS_DIR)
     profile = profiles_base.profile_for_spec(spec)
     variants = profile.plan({**ir, "directions": directions}, spec, styles)
-    return {"variants": variants, "status": "variants"}
+    return {"variants": variants, "spec": spec, "status": "variants"}
 
 
 def render_node(state: EntryState) -> Dict[str, Any]:

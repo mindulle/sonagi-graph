@@ -262,6 +262,7 @@ def render(
     *,
     raster_policy: Optional[str] = None,
     raster_soft_contrast: float = 0.0,
+    extra_args: Optional[Sequence[str]] = None,
     paths: Optional[RemotePaths] = None,
     run: Optional[Runner] = None,
     sync: bool = True,
@@ -368,6 +369,9 @@ def render(
         remote_cmd += f" --raster-soft-contrast {_remote_arg(paths, str(float(raster_soft_contrast)))}"
     if dark:
         remote_cmd += " --dark"
+    for extra in extra_args or ():
+        # 렌더러가 아는 플래그만 호출부(web)가 골라 넘긴다. 셸 인용은 여기서 한다.
+        remote_cmd += f" {_remote_arg(paths, str(extra))}"
     _execute([*ssh_argv(paths), remote_cmd], paths=paths, run=run)
 
     _execute(
