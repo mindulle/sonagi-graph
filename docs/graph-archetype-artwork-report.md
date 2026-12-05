@@ -9,11 +9,12 @@
 | --- | --- |
 | Objective 1 (이미지 재료 측정) | `graphs/taste/features.py`에 `classify_artwork_type` + `image_features`/`extract_features` 필드 추가 |
 | Objective 2 (라우팅 가드 + 아키타입 다양성) | `--skip-llm` 라우팅 가드, 공간 아키타입 추적/요약, 렌더 플래그 전파 |
-| 신규 테스트 | `test_artwork_layout_routing.py` 19개, `test_taste_features.py` +7개 (=+26) |
-| 전체 pytest | **740 passed, 1 skipped, 1 xfailed**, 1 error(기존) — 아래 참고 |
+| sonagi-assets 정합 (danio) | `ARTWORK_COMPOSITIONS`·`LAYOUT_ARCHETYPES`를 실제 `axes.json`/`render_recipe.py` 키로 정렬 |
+| 신규/강화 테스트 | `test_artwork_layout_routing.py` 24개, `test_taste_features.py` +7개 |
+| 전체 pytest | **745 passed, 1 skipped, 1 xfailed**, 1 error(기존) — 아래 참고 |
 
 기준선(변경 전) 전체 스위트는 **714 passed, 1 skipped, 1 xfailed, 1 error**였다.
-현재는 **740 passed** — 신규 26개가 더해졌고 기존 실패는 없다.
+현재는 **745 passed** — 신규/강화 테스트가 더해졌고 기존 실패는 없다.
 
 > 남은 `1 error`는 `test_proxy_limit.py::test_call`의 `worker_id` 픽스처 부재로,
 > 이 환경에 `pytest-xdist`가 없어 생기는 **기존/환경 문제**다. 이번 변경과 무관하며
@@ -178,16 +179,73 @@ bento-index ×3    (bento)
 
 ---
 
+## sonagi-assets 정합 (danio `axes.json` / `render_recipe.py`)
+
+읽기 전용 확인: `/home/ubuntu/orca/workspaces/sonagi-assets/danio/styles/axes.json`
+(`layout`·`archetype` 축) 및 `scripts/render_recipe.py`(hero 라우팅).
+
+### 정본 레시피 키 (실제 렌더)
+
+| layout 키 | hero | archetype | spatial |
+| --- | --- | --- | --- |
+| `asymmetric-split-4-6` | `asymmetric-split` | asymmetric-split | split-4-6 |
+| `gallery-pedestal` | `gallery-pedestal` | gallery-pedestal | pedestal |
+| `modular-bento` | `modular-bento` | modular-bento | bento-grid |
+| `full-bleed-scrim` | `full-bleed-scrim` | (전면 배경) | full-bleed-overlay |
+| `split-framed` | `split-framed` | (비대칭 분할) | — |
+| `editorial-overlap` | `editorial-overlap` | (편집 오버랩) | overlap |
+
+`render_recipe.py` `hero()`가 `gallery-pedestal`·`modular-bento`·`asymmetric-split`를
+실제 분기로 렌더하므로, 이전처럼 `poster-cards`/`bento-index`로 **접지 않고 1:1 전달**한다.
+
+### 정렬된 계약
+
+- `ARTWORK_COMPOSITIONS["line_art"] = (asymmetric-split-4-6, gallery-pedestal, modular-bento, split-framed, editorial-overlap)`
+  — **전면 배경 없음(full-bleed-scrim/full_bleed 금지)**.
+- `ARTWORK_COMPOSITIONS["dense_photo"] = (full-bleed-scrim, gallery-pedestal, asymmetric-split-4-6, modular-bento, editorial-overlap)`.
+- `LAYOUT_ARCHETYPES`: `asymmetric-split-4-6→asymmetric-split`, `gallery-pedestal→pedestal`,
+  `modular-bento→bento`, `full-bleed-scrim→full-bleed`, `split-framed→asymmetric-split`,
+  `editorial-overlap→editorial-overlap`. 기존 `poster-cards→pedestal`, `bento-index→bento`,
+  `center-cards→center` 등 호환 별칭도 유지.
+- `COMPOSITION_LAYOUTS`: 아키타입 이름(`asymmetric-split`/`pedestal`/`bento`)도 정본 키로
+  매핑해 방향이 자연 이름을 써도 실제 레시피가 나가게 한다.
+
+### 아키타입 다양성 보강 (라운드로빈)
+
+방향별 변주를 앞에서부터 채우면 cap이 작을 때 앞 방향이 슬롯을 독식해 뒤 아키타입이
+사라졌다(line_art가 4개 아키타입인데 3개만 나옴). `diversity.round_robin_by_direction`으로
+방향별 첫 후보를 먼저 번갈아 놓아, `variant_cap`이 작아도 line_art 4개 아키타입이
+모두 대표된다. `ARTWORK_DIRECTION_COUNT=5`로 올려 5개 정본 풀을 모두 순환한다.
+
+| 재료 | 실제 변주 레이아웃 | distinct 아키타입 |
+| --- | --- | --- |
+| line_art (cap 12) | `asymmetric-split-4-6`, `gallery-pedestal`, `modular-bento`, `split-framed`, `editorial-overlap` | 4 |
+| dense_photo (cap 12) | `full-bleed-scrim`, `gallery-pedestal`, `asymmetric-split-4-6`, `modular-bento`, `editorial-overlap` | 5 |
+
+### `classify_artwork_type` 검증 — `plate-raster.jpg`
+
+경로: `/home/ubuntu/orca/workspaces/sonagi-assets/danio/test_data/golden/illustrations/plate-raster.jpg`
+(과제에 적힌 `test_data/golden/plate-raster.jpg`가 아니라 `illustrations/` 하위에 있다.)
+
+- 결과: **`line_art`** ✅ (sonagi-assets `scripts/artwork_classifier.py`도 동일하게 `line_art`, dense_score=0.0)
+- 메트릭: `near_paper_ratio=0.9833`, `mean_saturation=0.1625`, `saturation_variation=0.0822`,
+  `midtone_ratio=0.0097`, `tone_steps=13`, `transition_ratio=1.0`
+- line_art 신호 6개 중 4개 충족(배경 비율↑·평균 채도↓·중간톤↓·경계 비율↑) → 임계(≥4) 통과.
+- 두 분류기가 일치하므로 **harmonize 불필요**. 골든 회귀 테스트로 고정
+  (`test_plate_raster_golden_classifies_as_line_art`, sonagi-assets 미마운트 시 skip).
+
+---
+
 ## 변경 파일
 
 ```
 graphs/taste/features.py        # Objective 1: classify_artwork_type + 메트릭
-graphs/profiles/diversity.py    # 아키타입 정본/추적/요약
-graphs/profiles/web.py          # 재료 해석, 라우팅 가드, 계획/렌더 전파, 메타
+graphs/profiles/diversity.py    # 아키타입 정본/추적/요약 + round_robin_by_direction
+graphs/profiles/web.py          # 재료 해석, 라우팅 가드, 계획/렌더 전파, 메타, 정본 키 정렬
 graphs/entry_pack_graph.py      # --skip-llm 방향/변주 통합
 graphs/adapters/remote_assets.py# extra_args 전파
 test_taste_features.py          # +7 (artwork_type)
-test_artwork_layout_routing.py  # +19 (라우팅/아키타입)
+test_artwork_layout_routing.py  # 24 (라우팅/아키타입/정본키 정합/golden)
 ```
 
 `uv.lock`과 `sonagi_graph.egg-info/`는 이번 작업 이전부터 있던 변경이라 커밋에서 제외한다.
@@ -195,4 +253,5 @@ test_artwork_layout_routing.py  # +19 (라우팅/아키타입)
 ## 하지 않은 것
 
 - push / PR / 컨테이너 재배포 / GitHub 이슈 코멘트 / `decisions.jsonl`·prod DB 수정 **없음**.
-- `/home/ubuntu/sonagi-assets/styles/axes.json`은 **읽기 전용**으로만 확인.
+- `/home/ubuntu/orca/workspaces/sonagi-assets/danio/styles/axes.json` 및 `render_recipe.py`는
+  **읽기 전용**으로만 확인(수정 없음).

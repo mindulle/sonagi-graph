@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, OrderedDict
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 DEFAULT_MIN_FEATURE_DISTANCE = 0.25
@@ -32,6 +32,9 @@ LAYOUT_ARCHETYPES: Dict[str, str] = {
     # 큰 사진 위에 표면 카드가 겹치는 편집 구성
     "editorial-overlap": ARCHETYPE_EDITORIAL_OVERLAP,
     # 비대칭 분할(텍스트/이미지 좌우, 프레임·거울상 포함)
+    # `asymmetric-split-4-6`은 sonagi-assets `render_recipe.py`가 실제로 렌더하는
+    # 비대칭 4:6 분할 레시피 키다(axes.json `layout`/`archetype` 축).
+    "asymmetric-split-4-6": ARCHETYPE_ASYMMETRIC_SPLIT,
     "split": ARCHETYPE_ASYMMETRIC_SPLIT,
     "split-framed": ARCHETYPE_ASYMMETRIC_SPLIT,
     "split-cards": ARCHETYPE_ASYMMETRIC_SPLIT,
@@ -121,6 +124,42 @@ def archetype_counts(
         if found:
             counts[found] += 1
     return counts
+
+
+def round_robin_by_direction(
+    candidates: Sequence[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    """방향(방향 index)별로 후보를 라운드로빈 재정렬한다.
+
+    기본 후보 순서는 방향 0의 변주를 모두 앞에 둔다. 그러면 상한(`variant_cap`)이
+    작을 때 앞쪽 방향이 cap을 다 먹어 뒤쪽 방향(아키타입)이 통째로 사라진다 —
+    line_art가 5개 아키타입을 가져도 3개만 남는 문제의 원인이다. 각 방향의
+    첫 후보를 먼저, 그다음 두 번째 후보를 번갈아 놓아, cap이 작아도 모든
+    방향(아키타입)이 최소 1개는 대표되게 한다(결정론, 입력 순서 보존).
+
+    방향 index가 없는 후보는 맨 뒤에 원래 순서대로 붙인다.
+    """
+    buckets: "OrderedDict[int, List[Dict[str, Any]]]" = OrderedDict()
+    leftovers: List[Dict[str, Any]] = []
+    for item in candidates:
+        raw = item.get("direction_index")
+        if raw is None:
+            leftovers.append(dict(item))
+            continue
+        buckets.setdefault(int(raw), []).append(dict(item))
+    ordered: List[Dict[str, Any]] = []
+    round_index = 0
+    while True:
+        progressed = False
+        for rows in buckets.values():
+            if round_index < len(rows):
+                ordered.append(rows[round_index])
+                progressed = True
+        if not progressed:
+            break
+        round_index += 1
+    ordered.extend(leftovers)
+    return ordered
 
 
 def archetype_summary(

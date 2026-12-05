@@ -133,12 +133,15 @@ def test_normalize_artwork_type_aliases():
 
 def test_fallback_directions_for_line_art_never_use_full_bleed():
     directions = web_profile.fallback_directions(
-        {"tones": ["차분"]}, 4, artwork_type="line_art"
+        {"tones": ["차분"]}, 5, artwork_type="line_art"
     )
-    assert len(directions) == 4
+    assert len(directions) == 5
     layouts = [web_profile.composition_layout(d["composition"]) for d in directions]
     for layout in layouts:
         assert diversity.layout_archetype(layout) != diversity.ARCHETYPE_FULL_BLEED
+    # 정본 풀(line_art)만 쓴다 — full-bleed 계열이 하나도 없다.
+    assert set(layouts) <= set(web_profile.ARTWORK_COMPOSITIONS["line_art"])
+    assert "full-bleed-scrim" not in layouts
     # 서로 다른 아키타입이 최소 3개.
     archetypes = {diversity.layout_archetype(layout) for layout in layouts}
     assert len(archetypes) >= 3
@@ -146,10 +149,12 @@ def test_fallback_directions_for_line_art_never_use_full_bleed():
 
 def test_fallback_directions_for_dense_photo_include_full_bleed():
     directions = web_profile.fallback_directions(
-        {"tones": ["차분"]}, 4, artwork_type="dense_photo"
+        {"tones": ["차분"]}, 5, artwork_type="dense_photo"
     )
     compositions = [d["composition"] for d in directions]
     assert "full-bleed-scrim" in compositions
+    layouts = [web_profile.composition_layout(c) for c in compositions]
+    assert set(layouts) <= set(web_profile.ARTWORK_COMPOSITIONS["dense_photo"])
 
 
 def test_fallback_direction_legacy_keys_unchanged():
@@ -200,9 +205,9 @@ def test_plan_line_art_guards_explicit_layouts():
 def test_plan_dense_photo_uses_full_bleed_and_other_archetypes():
     directions = [
         {"title": "A", "description": "사진 히어로", "composition": "full-bleed-scrim"},
-        {"title": "B", "description": "페데스탈", "composition": "poster-cards"},
-        {"title": "C", "description": "분할", "composition": "split-framed"},
-        {"title": "D", "description": "벤토", "composition": "bento-index"},
+        {"title": "B", "description": "페데스탈", "composition": "gallery-pedestal"},
+        {"title": "C", "description": "분할", "composition": "asymmetric-split-4-6"},
+        {"title": "D", "description": "벤토", "composition": "modular-bento"},
     ]
     variants = web_profile.WebProfile().plan(
         {"directions": directions, "tones": ["편집"]},
@@ -211,18 +216,23 @@ def test_plan_dense_photo_uses_full_bleed_and_other_archetypes():
     )
     layouts = {v["layout"] for v in variants if v.get("layout")}
     assert "full-bleed-scrim" in layouts
+    # 정본 렌더 키(pedestal/bento/4:6 split)가 그대로 렌더 레이아웃으로 나간다.
+    assert "gallery-pedestal" in layouts
+    assert "modular-bento" in layouts
+    assert "asymmetric-split-4-6" in layouts
     archetypes = _archetypes(variants)
     assert diversity.ARCHETYPE_FULL_BLEED in archetypes
     assert diversity.ARCHETYPE_PEDESTAL in archetypes
     assert diversity.ARCHETYPE_ASYMMETRIC_SPLIT in archetypes
+    assert diversity.ARCHETYPE_BENTO in archetypes
     assert len(archetypes) >= 3
 
 
 def test_plan_records_layout_archetype_metadata():
     directions = [
-        {"title": "A", "description": "a", "composition": "split-framed"},
-        {"title": "B", "description": "b", "composition": "poster-cards"},
-        {"title": "C", "description": "c", "composition": "bento-index"},
+        {"title": "A", "description": "a", "composition": "asymmetric-split-4-6"},
+        {"title": "B", "description": "b", "composition": "gallery-pedestal"},
+        {"title": "C", "description": "c", "composition": "modular-bento"},
     ]
     profile = web_profile.WebProfile()
     variants = profile.plan(
@@ -270,9 +280,31 @@ def test_plan_skip_llm_spreads_distinct_archetypes_not_skin_clones():
         _styles(count=12),
     )
     summary = profile.plan_archetype_summary(variants, _styles(count=12))
-    assert summary["distinct"] >= 3
+    # line_art 정본 풀(5개)은 4개 아키타입(asymmetric-split·pedestal·bento·
+    # editorial-overlap)을 확보한다 — 라운드로빈으로 cap이 작아도 대표된다.
+    assert summary["distinct"] >= 4
     assert summary["skin_only_clone"] is False
     # 모든 변주가 전면 배경을 피한다.
+    assert all(
+        diversity.layout_archetype(v.get("layout")) != diversity.ARCHETYPE_FULL_BLEED
+        for v in variants
+    )
+    # 모든 레이아웃이 정본 렌더 키다.
+    assert {v.get("layout") for v in variants if v.get("layout")} <= set(
+        web_profile.ARTWORK_COMPOSITIONS["line_art"]
+    )
+
+
+def test_round_robin_by_direction_keeps_each_archetype_under_tight_cap():
+    profile = web_profile.WebProfile()
+    variants = profile.plan(
+        {"tones": ["편집"]},
+        _spec(artwork_type="line_art", variant_cap=5),
+        _styles(count=12),
+    )
+    # cap=5여도 4개 아키타입이 모두 대표된다(앞 방향이 cap을 독식하지 않는다).
+    distinct = {diversity.layout_archetype(v.get("layout")) for v in variants} - {None}
+    assert len(distinct) >= 4
     assert all(
         diversity.layout_archetype(v.get("layout")) != diversity.ARCHETYPE_FULL_BLEED
         for v in variants
@@ -494,8 +526,95 @@ def test_entry_pack_variants_spread_archetypes_for_line_art(monkeypatch):
         diversity.layout_archetype(v.get("layout")) != diversity.ARCHETYPE_FULL_BLEED
         for v in variants
     )
-    distinct = {
-        diversity.layout_archetype(v.get("layout"))
-        for v in variants
-    } - {None}
-    assert len(distinct) >= 3
+    distinct = {diversity.layout_archetype(v.get("layout")) for v in variants} - {None}
+    assert len(distinct) >= 4
+    assert {v.get("layout") for v in variants if v.get("layout")} <= set(
+        web_profile.ARTWORK_COMPOSITIONS["line_art"]
+    )
+
+
+# ---------------------------------------------------------------------------
+# sonagi-assets 정본 레시피 키 정합성 (danio axes.json / render_recipe.py)
+# ---------------------------------------------------------------------------
+
+
+def test_artwork_composition_pools_match_assets_recipe_keys():
+    """--skip-llm 풀이 sonagi-assets render_recipe.py가 렌더하는 키와 일치한다."""
+    assert web_profile.ARTWORK_COMPOSITIONS["line_art"] == (
+        "asymmetric-split-4-6",
+        "gallery-pedestal",
+        "modular-bento",
+        "split-framed",
+        "editorial-overlap",
+    )
+    assert web_profile.ARTWORK_COMPOSITIONS["dense_photo"] == (
+        "full-bleed-scrim",
+        "gallery-pedestal",
+        "asymmetric-split-4-6",
+        "modular-bento",
+        "editorial-overlap",
+    )
+    # line_art 풀에는 전면 배경이 절대 없어야 한다.
+    assert "full-bleed-scrim" not in web_profile.ARTWORK_COMPOSITIONS["line_art"]
+    for layout in web_profile.ARTWORK_COMPOSITIONS["line_art"]:
+        assert diversity.layout_archetype(layout) != diversity.ARCHETYPE_FULL_BLEED
+
+
+def test_layout_archetype_mapping_matches_assets_schema():
+    assert (
+        diversity.layout_archetype("asymmetric-split-4-6")
+        == diversity.ARCHETYPE_ASYMMETRIC_SPLIT
+    )
+    assert (
+        diversity.layout_archetype("gallery-pedestal") == diversity.ARCHETYPE_PEDESTAL
+    )
+    assert diversity.layout_archetype("modular-bento") == diversity.ARCHETYPE_BENTO
+    assert (
+        diversity.layout_archetype("full-bleed-scrim") == diversity.ARCHETYPE_FULL_BLEED
+    )
+    assert (
+        diversity.layout_archetype("split-framed")
+        == diversity.ARCHETYPE_ASYMMETRIC_SPLIT
+    )
+    assert (
+        diversity.layout_archetype("editorial-overlap")
+        == diversity.ARCHETYPE_EDITORIAL_OVERLAP
+    )
+    # 기존 스타일 호환 키도 계속 유효하다.
+    assert diversity.layout_archetype("poster-cards") == diversity.ARCHETYPE_PEDESTAL
+    assert diversity.layout_archetype("bento-index") == diversity.ARCHETYPE_BENTO
+    assert diversity.layout_archetype("center-cards") == diversity.ARCHETYPE_CENTER
+
+
+def test_composition_layout_passes_canonical_keys_through_unfolded():
+    """정본 키는 접히지 않고 그대로 렌더 레이아웃으로 나간다(1:1)."""
+    assert (
+        web_profile.composition_layout("asymmetric-split-4-6") == "asymmetric-split-4-6"
+    )
+    assert web_profile.composition_layout("gallery-pedestal") == "gallery-pedestal"
+    assert web_profile.composition_layout("modular-bento") == "modular-bento"
+    # 아키타입 이름도 정본 키로 매핑된다.
+    assert web_profile.composition_layout("asymmetric-split") == "asymmetric-split-4-6"
+    assert web_profile.composition_layout("pedestal") == "gallery-pedestal"
+    assert web_profile.composition_layout("bento") == "modular-bento"
+
+
+_ASSETS_GOLDEN = Path(
+    "/home/ubuntu/orca/workspaces/sonagi-assets/danio/test_data/golden/illustrations/plate-raster.jpg"
+)
+
+
+@pytest.mark.skipif(
+    not _ASSETS_GOLDEN.is_file(), reason="sonagi-assets golden 미마운트"
+)
+def test_plate_raster_golden_classifies_as_line_art():
+    """sonagi-assets 골든 plate-raster.jpg → line_art (자산 분류기와 동일)."""
+    from graphs.taste import features
+
+    assert features.classify_artwork_type(_ASSETS_GOLDEN) == "line_art"
+    result = features.extract_features(_ASSETS_GOLDEN)
+    assert result["artwork_type"] == "line_art"
+    metrics = result["artwork_metrics"]
+    # 근거 수치도 안정적이다(깨끗한 바탕 + 얇은 잉크 + 낮은 중간톤).
+    assert metrics["near_paper_ratio"] > 0.9
+    assert metrics["midtone_ratio"] < 0.1

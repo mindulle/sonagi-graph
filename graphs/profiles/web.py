@@ -158,13 +158,17 @@ COMPOSITION_LAYOUTS: Dict[str, str] = {
     "sidebar-rail": "sidebar-rail",
     "split-list": "split-list",
     "split-columns": "split-columns",
-    # 아키타입 이름 → 렌더러가 아는 정본 layout 키(능력 폴백).
-    # `gallery-pedestal`·`modular-bento`는 아직 axes.json에 없으므로 가장 가까운
-    # 지원 키로 접는다 — 계획·메타는 아키타입 이름으로 남기고 렌더는 정본 키를 쓴다.
-    "gallery-pedestal": "poster-cards",
-    "modular-bento": "bento-index",
-    "bento": "bento-index",
-    "pedestal": "poster-cards",
+    # 아키타입 이름 → 렌더러가 아는 정본 layout 키.
+    # sonagi-assets `render_recipe.py`/`styles/axes.json`이 이제
+    # `asymmetric-split-4-6`·`gallery-pedestal`·`modular-bento`를 실제 레시피로
+    # 렌더하므로 1:1로 매핑한다(접지 않는다). `poster-cards`/`bento-index`는
+    # 기존 스타일 호환용으로 계속 인식한다.
+    "asymmetric-split-4-6": "asymmetric-split-4-6",
+    "asymmetric-split": "asymmetric-split-4-6",
+    "gallery-pedestal": "gallery-pedestal",
+    "modular-bento": "modular-bento",
+    "bento": "modular-bento",
+    "pedestal": "gallery-pedestal",
     "framed": "split-framed",
 }
 
@@ -174,26 +178,26 @@ for _layout_key in diversity_module.LAYOUT_ARCHETYPES:
     COMPOSITION_LAYOUTS.setdefault(_layout_key, _layout_key)
 
 #: 이미지 재료(artwork_type)별 **호환 구도 풀**. `--skip-llm` 폴백과 계획 가드가
-#: 이 순서로 순환 배정한다. 앞쪽 값이 서로 다른 공간 아키타입이 되게 짰다.
+#: 이 순서로 순환 배정한다. 값은 sonagi-assets `render_recipe.py`/`styles/axes.json`이
+#: 실제로 렌더하는 정본 layout 키다.
 #:
-#: - line_art: 전면 배경(full-bleed)을 절대 쓰지 않는다. 액자·페데스탈·분할·
-#:   벤토·중앙 정렬만 쓴다(얇은 선이 배경 위 글자와 섞이면 읽을 수 없다).
-#: - dense_photo: 전면 배경을 포함해 액자·페데스탈·분할·벤토를 섞는다.
+#: - line_art: 전면 배경(full-bleed)을 절대 쓰지 않는다. 비대칭 4:6 분할·페데스탈·
+#:   벤토·프레임 분할·편집 오버랩만 쓴다(얇은 선이 배경 위 글자와 섞이면 읽을 수 없다).
+#: - dense_photo: 전면 배경을 포함해 페데스탈·분할·벤토·편집 오버랩을 섞는다.
 ARTWORK_COMPOSITIONS: Dict[str, Tuple[str, ...]] = {
     "line_art": (
+        "asymmetric-split-4-6",
+        "gallery-pedestal",
+        "modular-bento",
         "split-framed",
         "editorial-overlap",
-        "poster-cards",
-        "bento-index",
-        "center-cards",
-        "asymmetric",
     ),
     "dense_photo": (
         "full-bleed-scrim",
+        "gallery-pedestal",
+        "asymmetric-split-4-6",
+        "modular-bento",
         "editorial-overlap",
-        "poster-cards",
-        "split-framed",
-        "bento-index",
     ),
 }
 
@@ -249,7 +253,9 @@ def composition_layout(value: Any) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 #: artwork_type을 알 때 `--skip-llm` 폴백이 만들 방향 수(공간 아키타입 다양성).
-ARTWORK_DIRECTION_COUNT = 4
+#: 재료 풀(5개)을 모두 돌면 line_art도 4개 아키타입(asymmetric-split·pedestal·
+#: bento·editorial-overlap)을 확보한다.
+ARTWORK_DIRECTION_COUNT = 5
 #: 계획이 최소한 확보해야 하는 서로 다른 공간 아키타입 수.
 MIN_DISTINCT_ARCHETYPES = 3
 
@@ -1149,7 +1155,9 @@ class WebProfile:
                 style_lookup[str(style["name"])] = style
 
         picked = diversity_module.select_diverse_variants(
-            per_direction,
+            diversity_module.round_robin_by_direction(per_direction)
+            if artwork_type
+            else per_direction,
             cap=cap,
             style_lookup=style_lookup,
             min_distance=float(
