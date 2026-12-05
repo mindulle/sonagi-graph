@@ -150,7 +150,63 @@ COMPOSITION_LAYOUTS: Dict[str, str] = {
     "poster": "poster-cards",
     "center-cards": "center-cards",
     "center": "center-cards",
+    # 렌더러 layout 키를 구도로도 받는다(방향이 축 키를 직접 줄 때).
+    "bento-index": "bento-index",
+    "magazine-grid": "magazine-grid",
+    "editorial-3col": "editorial-3col",
+    "single-column-focus": "single-column-focus",
+    "sidebar-rail": "sidebar-rail",
+    "split-list": "split-list",
+    "split-columns": "split-columns",
+    # 아키타입 이름 → 렌더러가 아는 정본 layout 키.
+    # sonagi-assets `render_recipe.py`/`styles/axes.json`이 이제
+    # `asymmetric-split-4-6`·`gallery-pedestal`·`modular-bento`를 실제 레시피로
+    # 렌더하므로 1:1로 매핑한다(접지 않는다). `poster-cards`/`bento-index`는
+    # 기존 스타일 호환용으로 계속 인식한다.
+    "asymmetric-split-4-6": "asymmetric-split-4-6",
+    "asymmetric-split": "asymmetric-split-4-6",
+    "gallery-pedestal": "gallery-pedestal",
+    "modular-bento": "modular-bento",
+    "bento": "modular-bento",
+    "pedestal": "gallery-pedestal",
+    "framed": "split-framed",
 }
+
+#: 렌더러 layout 키 자신도 구도 이름으로 받는다(정규화 왕복 안전).
+#: 예: `bento-index`·`editorial-3col`을 방향이 직접 써도 유효한 구도로 본다.
+for _layout_key in diversity_module.LAYOUT_ARCHETYPES:
+    COMPOSITION_LAYOUTS.setdefault(_layout_key, _layout_key)
+
+#: 이미지 재료(artwork_type)별 **호환 구도 풀**. `--skip-llm` 폴백과 계획 가드가
+#: 이 순서로 순환 배정한다. 값은 sonagi-assets `render_recipe.py`/`styles/axes.json`이
+#: 실제로 렌더하는 정본 layout 키다.
+#:
+#: - line_art: 전면 배경(full-bleed)을 절대 쓰지 않는다. 비대칭 4:6 분할·페데스탈·
+#:   벤토·프레임 분할·편집 오버랩만 쓴다(얇은 선이 배경 위 글자와 섞이면 읽을 수 없다).
+#: - dense_photo: 전면 배경을 포함해 페데스탈·분할·벤토·편집 오버랩을 섞는다.
+ARTWORK_COMPOSITIONS: Dict[str, Tuple[str, ...]] = {
+    "line_art": (
+        "asymmetric-split-4-6",
+        "gallery-pedestal",
+        "modular-bento",
+        "split-framed",
+        "editorial-overlap",
+    ),
+    "dense_photo": (
+        "full-bleed-scrim",
+        "gallery-pedestal",
+        "asymmetric-split-4-6",
+        "modular-bento",
+        "editorial-overlap",
+    ),
+}
+
+#: line_art에서 금지하는 layout 키(전면 배경 오버레이).
+FULL_BLEED_LAYOUTS = frozenset(
+    name
+    for name, archetype in diversity_module.LAYOUT_ARCHETYPES.items()
+    if archetype == diversity_module.ARCHETYPE_FULL_BLEED
+)
 
 #: 방향 구도가 비어 있을 때 다방향 계획에서 순환 배정하는 기본값.
 DEFAULT_COMPOSITIONS: Tuple[str, ...] = (
@@ -192,6 +248,225 @@ def composition_layout(value: Any) -> Optional[str]:
     return COMPOSITION_LAYOUTS.get(key) if key else None
 
 
+# ---------------------------------------------------------------------------
+# 이미지 재료(artwork_type) → 레이아웃 라우팅 가드 (--skip-llm 후속)
+# ---------------------------------------------------------------------------
+
+#: artwork_type을 알 때 `--skip-llm` 폴백이 만들 방향 수(공간 아키타입 다양성).
+#: 재료 풀(5개)을 모두 돌면 line_art도 4개 아키타입(asymmetric-split·pedestal·
+#: bento·editorial-overlap)을 확보한다.
+ARTWORK_DIRECTION_COUNT = 5
+#: 계획이 최소한 확보해야 하는 서로 다른 공간 아키타입 수.
+MIN_DISTINCT_ARCHETYPES = 3
+
+_ARTWORK_VALUES = ("line_art", "dense_photo")
+_ARTWORK_TAG_PREFIXES = ("artwork_type:", "artwork-type:")
+
+
+def normalize_artwork_type(value: Any) -> Optional[str]:
+    """느슨한 재료 표기 → `line_art` | `dense_photo` | None.
+
+    `line-art`·`lineart`·`etching`·`illustration`은 선화, `photo`·`dense-photo`·
+    `photograph`는 조밀 사진으로 접는다. 모르는 값은 None(기존 동작 유지).
+    """
+    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if not raw:
+        return None
+    if raw in _ARTWORK_VALUES:
+        return raw
+    if raw in ("lineart", "line", "etching", "ink", "engraving", "illustration"):
+        return "line_art"
+    if raw in ("photo", "photograph", "photographic", "dense", "architectural"):
+        return "dense_photo"
+    return None
+
+
+def artwork_type_from_tags(tags: Any) -> Optional[str]:
+    """`artwork_type:line_art` 형태의 태그 목록 → 재료. 없으면 None."""
+    if isinstance(tags, (str, bytes)):
+        tags = [tags]
+    if not isinstance(tags, (list, tuple, set)):
+        return None
+    for tag in tags:
+        text = str(tag or "").strip().lower()
+        for prefix in _ARTWORK_TAG_PREFIXES:
+            if text.startswith(prefix):
+                found = normalize_artwork_type(text[len(prefix) :])
+                if found:
+                    return found
+    return None
+
+
+def _hero_metadata(spec: Mapping[str, Any]) -> Mapping[str, Any]:
+    for key in ("hero", "hero_metadata", "hero_image", "asset_metadata"):
+        value = spec.get(key)
+        if isinstance(value, Mapping):
+            return value
+    return {}
+
+
+def _tag_artwork_type(spec: Mapping[str, Any]) -> Optional[str]:
+    """스펙/자산 태그의 재료(우선순위 2)."""
+    for key in ("tags", "asset_tags", "hero_tags"):
+        found = artwork_type_from_tags(spec.get(key))
+        if found:
+            return found
+    for key in ("assets", "hero_illustrations"):
+        rows = spec.get(key)
+        if not isinstance(rows, (list, tuple)):
+            continue
+        for row in rows:
+            if isinstance(row, Mapping):
+                found = artwork_type_from_tags(row.get("tags"))
+                if not found:
+                    found = normalize_artwork_type(row.get("artwork_type"))
+            else:
+                found = artwork_type_from_tags([row])
+            if found:
+                return found
+    for key in ("asset", "hero_illustration"):
+        found = artwork_type_from_tags([spec.get(key)])
+        if found:
+            return found
+    return None
+
+
+def _raster_path(
+    spec: Mapping[str, Any], variant: Optional[Mapping[str, Any]]
+) -> Optional[str]:
+    """taste/features로 재료를 잴 래스터 경로 후보(우선순위 3)."""
+    candidates: List[Any] = []
+    if isinstance(variant, Mapping):
+        candidates += [variant.get("asset"), variant.get("hero_illustration")]
+    candidates += [spec.get("raster_path"), spec.get("hero_image_path")]
+    for key in ("hero_illustrations", "assets"):
+        rows = spec.get(key)
+        if isinstance(rows, (list, tuple)):
+            candidates += [
+                row.get("path") if isinstance(row, Mapping) else row for row in rows
+            ]
+    suffix = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+    for value in candidates:
+        text = str(value or "").strip()
+        if not text or "://" in text:
+            continue
+        if Path(text).suffix.lower() in suffix:
+            return text
+    return None
+
+
+def resolve_artwork_type(
+    spec: Optional[Mapping[str, Any]] = None,
+    ir: Optional[Mapping[str, Any]] = None,
+    *,
+    variant: Optional[Mapping[str, Any]] = None,
+) -> Optional[str]:
+    """변주/스펙에서 이미지 재료를 결정론적으로 해석한다.
+
+    우선순위: 명시 메타(`artwork_type`/hero 메타) > 자산 태그(`artwork_type:*`) >
+    로컬 래스터의 `taste/features` 측정. 모두 없으면 None(기존 동작).
+    """
+    spec = spec or {}
+    ir = ir or {}
+    if isinstance(variant, Mapping):
+        found = normalize_artwork_type(variant.get("artwork_type"))
+        if found:
+            return found
+    for source in (spec, _hero_metadata(spec), ir):
+        found = normalize_artwork_type(source.get("artwork_type"))
+        if found:
+            return found
+    for source in (spec, ir):
+        found = _tag_artwork_type(source)
+        if found:
+            return found
+    raster = _raster_path(spec, variant)
+    if raster:
+        from graphs.taste import features as taste_features
+
+        measured = taste_features.classify_artwork_type(raster)
+        if measured:
+            return measured
+    return None
+
+
+def compatible_compositions(artwork_type: Optional[str]) -> Optional[Tuple[str, ...]]:
+    """재료별 호환 구도 풀. 재료를 모르면 None(기존 순환 유지)."""
+    normalized = normalize_artwork_type(artwork_type)
+    if not normalized:
+        return None
+    return ARTWORK_COMPOSITIONS.get(normalized)
+
+
+def _layout_allowed(layout: Any, artwork_type: Optional[str]) -> bool:
+    """`line_art`는 전면 배경 아키타입을 쓸 수 없다."""
+    if normalize_artwork_type(artwork_type) != "line_art":
+        return True
+    if not layout:
+        return True
+    archetype = diversity_module.layout_archetype(str(layout))
+    return archetype != diversity_module.ARCHETYPE_FULL_BLEED
+
+
+def guard_layout(
+    layout: Any, artwork_type: Optional[str], *, index: int = 0
+) -> Optional[str]:
+    """호환되지 않는 레이아웃을 재료에 맞는 대체 키로 바꾼다.
+
+    `line_art` + 전면 배경이면 재료 풀에서 `index`번째(전면 배경 제외)를 쓴다.
+    다른 경우는 그대로 둔다(하위 호환).
+    """
+    if _layout_allowed(layout, artwork_type):
+        return layout
+    pool = compatible_compositions(artwork_type) or DEFAULT_COMPOSITIONS
+    for offset in range(len(pool)):
+        candidate = composition_layout(pool[(index + offset) % len(pool)])
+        if candidate and _layout_allowed(candidate, artwork_type):
+            return candidate
+    return composition_layout("split-framed")
+
+
+#: 렌더러 스크립트가 새 CLI 플래그를 아는지 프로세스당 한 번만 확인한다.
+_RENDERER_CAPABILITIES: Dict[str, bool] = {}
+
+
+def renderer_supports(flag: str, assets_dir: Any) -> bool:
+    """`render_recipe.py`가 CLI 플래그를 받는지 확인한다(프로세스당 캐시).
+
+    스크립트를 못 읽으면 False — 모르는 플래그를 보내 렌더를 깨뜨리지 않는다.
+    """
+    flag = str(flag or "").strip()
+    if not flag or assets_dir is None:
+        return False
+    script = Path(assets_dir) / "scripts" / "render_recipe.py"
+    key = f"{script}:{flag}"
+    if key in _RENDERER_CAPABILITIES:
+        return _RENDERER_CAPABILITIES[key]
+    try:
+        supported = flag in script.read_text(encoding="utf-8")
+    except OSError:
+        supported = False
+    _RENDERER_CAPABILITIES[key] = supported
+    return supported
+
+
+def artwork_cli_args(
+    variant: Mapping[str, Any],
+    artwork_type: Optional[str],
+    assets_dir: Any = None,
+) -> List[str]:
+    """렌더 CLI에 붙일 `--artwork-type` 인자(렌더러가 지원할 때만).
+
+    `assets_dir`가 없거나 렌더러가 플래그를 모르면 빈 목록 — 하위 호환.
+    """
+    resolved = normalize_artwork_type(artwork_type) or normalize_artwork_type(
+        variant.get("artwork_type")
+    )
+    if not resolved or not renderer_supports("--artwork-type", assets_dir):
+        return []
+    return ["--artwork-type", resolved]
+
+
 def _default_composition(index: int, count: int, explore: Any = None) -> Optional[str]:
     """방향 index에 배정할 기본 구도. 단방향·미지정이면 None(하위 호환).
 
@@ -230,22 +505,34 @@ def direction_composition(
 def assign_distinct_compositions(
     directions: Sequence[Mapping[str, Any]],
     explore: Any = None,
+    artwork_type: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """방향 목록에서 서로 겹치지 않는 구도를 보장한다(LLM 중복 응답 보정).
 
     명시 구도가 유효하면 첫 사용은 존중하고, 중복이면 아직 안 쓴 기본 구도로
     바꾼다. 구도가 하나도 없는 단방향은 건드리지 않는다(하위 호환).
+
+    `artwork_type`이 주어지면 금지된 구도(line_art의 전면 배경 등)를 호환
+    구도로 치환하고, 기본 배정도 재료별 호환 풀에서 고른다.
     """
+    resolved = normalize_artwork_type(artwork_type)
+    pool = _pool_for_artwork(resolved)
     count = len(directions)
     used: set = set()
     rows: List[Dict[str, Any]] = []
     for index, direction in enumerate(directions):
         row = dict(direction)
         comp = composition_key(row.get("composition"))
+        # 재료에 금지/비호환인 명시 구도는 버리고 호환 풀에서 고른다.
+        if resolved and comp and comp not in pool:
+            comp = None
         if comp and comp not in used:
             used.add(comp)
         else:
-            comp = _default_composition(index, count, explore)
+            if resolved:
+                comp = _next_artwork_composition(pool, index, used)
+            else:
+                comp = _default_composition(index, count, explore)
             # 기본 풀이 이미 다 쓰였으면 중복을 허용하되 최소한 유효값으로 둔다.
             if not comp or comp in used:
                 comp = comp or composition_key(row.get("composition"))
@@ -258,17 +545,44 @@ def assign_distinct_compositions(
             row["image_role"] = defaults.get("image_role")
         if not str(row.get("scrim_mood") or "").strip():
             row["scrim_mood"] = defaults.get("scrim_mood")
+        if resolved:
+            row["artwork_type"] = resolved
         rows.append(row)
     return rows
 
 
+def _next_artwork_composition(
+    pool: Sequence[str], index: int, used: set
+) -> Optional[str]:
+    """재료별 호환 풀에서 index부터 순환하며 아직 안 쓴 구도를 고른다."""
+    if not pool:
+        return None
+    for offset in range(len(pool)):
+        candidate = pool[(index + offset) % len(pool)]
+        if candidate not in used:
+            return candidate
+    return pool[index % len(pool)]
+
+
+def _pool_for_artwork(artwork_type: Optional[str]) -> Tuple[str, ...]:
+    """폴백이 순환할 구도 풀. 재료별 호환이 있으면 그것을, 없으면 기본."""
+    pool = compatible_compositions(artwork_type)
+    return tuple(pool) if pool else DEFAULT_COMPOSITIONS
+
+
 def fallback_direction(
-    ir: Mapping[str, Any], index: int = 0, count: int = 1
+    ir: Mapping[str, Any],
+    index: int = 0,
+    count: int = 1,
+    artwork_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     """LLM을 쓸 수 없을 때의 기본 방향.
 
     `count > 1`이면 구도를 순환 배정해 다방향 계획이 같은 골격을 반복하지 않게
     한다. 기본 호출(`fallback_direction(ir)`)의 반환 키는 예전과 같다.
+
+    `artwork_type`이 주어지면 그 재료에 호환되는 구도 풀만 순환한다 —
+    `line_art`는 전면 배경(full-bleed) 구도를 절대 받지 않는다.
     """
     tones = " · ".join(ir.get("tones") or ["편집"])
     row: Dict[str, Any] = {
@@ -277,19 +591,30 @@ def fallback_direction(
         "motifs": [],
         "visual_language": "",
     }
-    if count > 1:
-        composition = DEFAULT_COMPOSITIONS[index % len(DEFAULT_COMPOSITIONS)]
+    resolved = normalize_artwork_type(artwork_type) or normalize_artwork_type(
+        ir.get("artwork_type")
+    )
+    if count > 1 or resolved:
+        pool = _pool_for_artwork(resolved)
+        composition = pool[index % len(pool)]
         row["composition"] = composition
         defaults = COMPOSITION_DEFAULTS.get(composition, {})
         row["image_role"] = defaults.get("image_role")
         row["scrim_mood"] = defaults.get("scrim_mood")
+        if resolved:
+            row["artwork_type"] = resolved
     return row
 
 
-def fallback_directions(ir: Mapping[str, Any], count: int = 1) -> List[Dict[str, Any]]:
+def fallback_directions(
+    ir: Mapping[str, Any], count: int = 1, artwork_type: Optional[str] = None
+) -> List[Dict[str, Any]]:
     """기본 방향을 count개 만든다(서로 다른 구도)."""
     total = max(1, int(count))
-    return [fallback_direction(ir, index=i, count=total) for i in range(total)]
+    return [
+        fallback_direction(ir, index=i, count=total, artwork_type=artwork_type)
+        for i in range(total)
+    ]
 
 
 def _bind_direction_meta(
@@ -710,10 +1035,20 @@ class WebProfile:
         directions = list(ir.get("directions") or [fallback_direction(ir)])
         explore = spec.get("explore_compositions")
         explicit_layouts = spec.get("layouts")
+        # 이미지 재료(artwork_type)를 먼저 해석한다. line_art는 전면 배경 금지.
+        artwork_type = resolve_artwork_type(spec, ir)
+        # --skip-llm 재료 폴백: 방향이 하나뿐이면 공간 아키타입 다양성을 위해
+        # 호환 방향 4개로 펼친다(스킨만 다른 같은 골격 반복 방지).
+        if artwork_type and spec.get("skip_llm") and len(directions) <= 1:
+            directions = fallback_directions(
+                ir, ARTWORK_DIRECTION_COUNT, artwork_type=artwork_type
+            )
         # GRAPH-56: spec.layouts를 명시하면 예전처럼 그 축을 그대로 쓴다.
         # 이때는 기본 구도를 새로 배정하지 않는다(렌더 옵션도 건드리지 않는다).
         if not explicit_layouts:
-            directions = assign_distinct_compositions(directions, explore)
+            directions = assign_distinct_compositions(
+                directions, explore, artwork_type=artwork_type
+            )
         styles = list(styles)
         cap, _ = clamp_variant_cap(spec.get("variant_cap"))
         breakpoints = tuple(spec.get("breakpoints") or ("desktop",))
@@ -723,11 +1058,21 @@ class WebProfile:
         # 단방향은 예전과 똑같이 layout 키를 만들지 않는다(하위 호환).
         direction_layouts: Optional[List[Optional[str]]] = None
         if explicit_layouts:
-            layouts = tuple(explicit_layouts)
+            # 명시 layout도 재료 가드를 통과한다(line_art → 전면 배경 치환).
+            layouts = tuple(
+                guard_layout(layout, artwork_type, index=index)
+                for index, layout in enumerate(explicit_layouts)
+            )
         else:
             direction_layouts = [
-                composition_layout(
-                    direction_composition(direction, index, len(directions), explore)
+                guard_layout(
+                    composition_layout(
+                        direction_composition(
+                            direction, index, len(directions), explore
+                        )
+                    ),
+                    artwork_type,
+                    index=index,
                 )
                 for index, direction in enumerate(directions)
             ]
@@ -810,7 +1155,9 @@ class WebProfile:
                 style_lookup[str(style["name"])] = style
 
         picked = diversity_module.select_diverse_variants(
-            per_direction,
+            diversity_module.round_robin_by_direction(per_direction)
+            if artwork_type
+            else per_direction,
             cap=cap,
             style_lookup=style_lookup,
             min_distance=float(
@@ -833,7 +1180,40 @@ class WebProfile:
             ordinal = ordinals.get(index, 0)
             ordinals[index] = ordinal + 1
             _apply_render_options(variant, spec, ordinal)
+            # 마지막 가드: 어떤 경로로든 line_art가 전면 배경으로 렌더되지 않게.
+            layout_value = variant.get("layout")
+            if layout_value and not _layout_allowed(layout_value, artwork_type):
+                variant["layout"] = guard_layout(
+                    layout_value, artwork_type, index=index
+                )
+            archetype = diversity_module.layout_archetype(variant.get("layout"))
+            if archetype:
+                variant["layout_archetype"] = archetype
+            if artwork_type:
+                variant["artwork_type"] = artwork_type
+        self.plan_meta = {
+            "artwork_type": artwork_type,
+            "archetype": self.plan_archetype_summary(picked, styles),
+        }
         return picked
+
+    @staticmethod
+    def plan_archetype_summary(
+        variants: Sequence[Mapping[str, Any]],
+        styles: Sequence[Mapping[str, Any]] = (),
+    ) -> Dict[str, Any]:
+        """계획 결과의 공간 아키타입 다양성(스킨 복제 감지) 요약.
+
+        pack meta와 테스트가 같은 함수를 쓴다. 스킨(색·폰트)만 바뀌고 블록
+        기하가 하나뿐이면 `skin_only_clone`이 True다.
+        """
+        lookup: Dict[str, Mapping[str, Any]] = {}
+        for style in styles:
+            if style.get("id"):
+                lookup[str(style["id"])] = style
+            if style.get("name"):
+                lookup[str(style["name"])] = style
+        return diversity_module.archetype_summary(variants, lookup)
 
     def render(
         self, variant: Mapping[str, Any], ctx: base.ProfileContext
@@ -847,6 +1227,15 @@ class WebProfile:
         spec = (
             ctx.extra.get("spec") if isinstance(ctx.extra.get("spec"), Mapping) else {}
         )
+        # 재료 라우팅 가드: line_art는 전면 배경 레이아웃으로 렌더하지 않는다.
+        artwork_type = resolve_artwork_type(
+            spec, variant=variant
+        ) or normalize_artwork_type(variant.get("artwork_type"))
+        layout = guard_layout(
+            layout, artwork_type, index=int(variant.get("direction_index") or 0)
+        )
+        # 렌더러가 `--artwork-type`을 아직 모르면 보내지 않는다(하위 호환).
+        artwork_args = artwork_cli_args(variant, artwork_type, ctx.assets_dir)
         raster_policy = resolve_raster_policy(variant, spec)
         soft_raw = variant.get("raster_soft_contrast", spec.get("raster_soft_contrast"))
         try:
@@ -876,8 +1265,15 @@ class WebProfile:
                 out_dir=out,
                 paths=remote_assets.RemotePaths.from_env(assets_dir=ctx.assets_dir),
                 run=ctx.run,
+                extra_args=artwork_args,
             )
-            return {**variant, **rendered, "renderer": "devops"}
+            return {
+                **variant,
+                **rendered,
+                "renderer": "devops",
+                "layout": layout,
+                "artwork_type": artwork_type,
+            }
 
         cmd = [
             sys.executable,
@@ -905,6 +1301,7 @@ class WebProfile:
             cmd.extend(["--raster-policy", raster_policy])
         if raster_soft_contrast > 0:
             cmd.extend(["--raster-soft-contrast", str(raster_soft_contrast)])
+        cmd.extend(artwork_args)
         ctx.run(cmd)
 
         svg = next(out.glob("*.svg"), None)
@@ -915,6 +1312,8 @@ class WebProfile:
             **variant,
             "svg": str(svg),
             "manifest": str(manifest) if manifest else None,
+            "layout": layout,
+            "artwork_type": artwork_type,
         }
 
     def contact_sheet(
@@ -993,6 +1392,19 @@ class WebProfile:
         options = {o["id"]: o for o in state.get("options") or []}
         skipped_assets, preflight = aggregate_preflight(items)
         contact_sheet_path = state.get("contact_sheet")
+        # 공간 아키타입 다양성(스킨 복제 감지). 계획 변주가 있으면 그것을, 없으면
+        # 렌더에서 계산한다. meta 스키마는 덧붙이기만 한다(기존 소비처는 무시 가능).
+        plan_variants = state.get("variants") or state.get("renders") or list(items)
+        archetype_summary = self.plan_archetype_summary(plan_variants)
+        artwork_type = resolve_artwork_type(spec) or next(
+            (
+                normalize_artwork_type(v.get("artwork_type"))
+                for v in plan_variants
+                if isinstance(v, Mapping)
+                and normalize_artwork_type(v.get("artwork_type"))
+            ),
+            None,
+        )
 
         packed: List[Dict[str, Any]] = []
         for index, render in enumerate(items, start=1):
@@ -1055,6 +1467,8 @@ class WebProfile:
             "contact_sheet": contact_sheet_path,
             "skipped_assets": skipped_assets,
             "preflight": preflight,
+            "layout_archetypes": archetype_summary,
+            "artwork_type": artwork_type,
             "items": packed,
         }
         (pack_dir / "meta.json").write_text(

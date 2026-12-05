@@ -7,11 +7,184 @@
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, OrderedDict
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 DEFAULT_MIN_FEATURE_DISTANCE = 0.25
 DEFAULT_MAX_ASSET_REUSE = 2
+
+# ---------------------------------------------------------------------------
+# 공간 레이아웃 아키타입 — 스킨(색·폰트)과 구분되는 '블록 기하'
+# ---------------------------------------------------------------------------
+#: 같은 아키타입이면 스킨이 달라도 같은 골격이다. 다양성 측정과 라우팅 가드의
+#: 단일 정본을 여기 둔다(`web`이 순환 import 없이 재사용한다).
+ARCHETYPE_FULL_BLEED = "full-bleed"
+ARCHETYPE_EDITORIAL_OVERLAP = "editorial-overlap"
+ARCHETYPE_ASYMMETRIC_SPLIT = "asymmetric-split"
+ARCHETYPE_BENTO = "bento"
+ARCHETYPE_PEDESTAL = "pedestal"
+ARCHETYPE_CENTER = "center"
+
+#: 렌더러 layout 키·구도 이름 → 공간 아키타입. 모르는 값은 None.
+LAYOUT_ARCHETYPES: Dict[str, str] = {
+    # 전면 배경 오버레이(사진이 화면을 덮는다)
+    "full-bleed-scrim": ARCHETYPE_FULL_BLEED,
+    # 큰 사진 위에 표면 카드가 겹치는 편집 구성
+    "editorial-overlap": ARCHETYPE_EDITORIAL_OVERLAP,
+    # 비대칭 분할(텍스트/이미지 좌우, 프레임·거울상 포함)
+    # `asymmetric-split-4-6`은 sonagi-assets `render_recipe.py`가 실제로 렌더하는
+    # 비대칭 4:6 분할 레시피 키다(axes.json `layout`/`archetype` 축).
+    "asymmetric-split-4-6": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "split": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "split-framed": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "split-cards": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "split-reverse": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "split-columns": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "split-list": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "sidebar-rail": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "editorial-3col": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "asymmetric": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "asymmetric-list": ARCHETYPE_ASYMMETRIC_SPLIT,
+    "asymmetric-2col": ARCHETYPE_ASYMMETRIC_SPLIT,
+    # 벤토/매거진 그리드
+    "bento-index": ARCHETYPE_BENTO,
+    "magazine-grid": ARCHETYPE_BENTO,
+    "modular-bento": ARCHETYPE_BENTO,
+    # 넓은 밝은 캔버스 위의 고대비 블록(포스터/페데스탈)
+    "poster": ARCHETYPE_PEDESTAL,
+    "poster-cards": ARCHETYPE_PEDESTAL,
+    "gallery-pedestal": ARCHETYPE_PEDESTAL,
+    # 중앙 정렬 히어로
+    "center-cards": ARCHETYPE_CENTER,
+    "center-cards-plain": ARCHETYPE_CENTER,
+    "single-column-focus": ARCHETYPE_CENTER,
+    "center": ARCHETYPE_CENTER,
+}
+
+ALL_ARCHETYPES: Tuple[str, ...] = (
+    ARCHETYPE_FULL_BLEED,
+    ARCHETYPE_EDITORIAL_OVERLAP,
+    ARCHETYPE_ASYMMETRIC_SPLIT,
+    ARCHETYPE_BENTO,
+    ARCHETYPE_PEDESTAL,
+    ARCHETYPE_CENTER,
+)
+
+
+def layout_archetype(value: Any) -> Optional[str]:
+    """layout 키·구도 이름·특징 벡터 토큰 → 공간 아키타입. 모르면 None.
+
+    `variant_feature_vector`의 layout 축은 `layout|breakpoint` 형태이므로
+    첫 토큰만 본다.
+    """
+    token = _norm_token(value)
+    if not token:
+        return None
+    token = token.split("|", 1)[0]
+    return LAYOUT_ARCHETYPES.get(token)
+
+
+def spatial_archetype(
+    item: Mapping[str, Any], style_meta: Optional[Mapping[str, Any]] = None
+) -> Optional[str]:
+    """후보/렌더 하나의 공간 아키타입. 명시 `layout_archetype`이 있으면 우선."""
+    explicit = _norm_token(item.get("layout_archetype"))
+    if explicit:
+        return explicit
+    for key in ("layout", "composition"):
+        found = layout_archetype(item.get(key))
+        if found:
+            return found
+    if isinstance(style_meta, Mapping):
+        axes = style_meta.get("axes")
+        if isinstance(axes, Mapping):
+            found = layout_archetype(axes.get("layout"))
+            if found:
+                return found
+    axes = item.get("axes")
+    if isinstance(axes, Mapping):
+        found = layout_archetype(axes.get("layout"))
+        if found:
+            return found
+    return None
+
+
+def archetype_counts(
+    items: Sequence[Mapping[str, Any]],
+    style_lookup: Optional[Mapping[str, Mapping[str, Any]]] = None,
+) -> Counter:
+    """공간 아키타입별 후보 수(결정론 순서는 호출부가 정렬)."""
+    lookup = style_lookup or {}
+    counts: Counter = Counter()
+    for item in items:
+        style_meta = lookup.get(str(item.get("style_id") or "")) or lookup.get(
+            str(item.get("style") or "")
+        )
+        found = spatial_archetype(item, style_meta)
+        if found:
+            counts[found] += 1
+    return counts
+
+
+def round_robin_by_direction(
+    candidates: Sequence[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    """방향(방향 index)별로 후보를 라운드로빈 재정렬한다.
+
+    기본 후보 순서는 방향 0의 변주를 모두 앞에 둔다. 그러면 상한(`variant_cap`)이
+    작을 때 앞쪽 방향이 cap을 다 먹어 뒤쪽 방향(아키타입)이 통째로 사라진다 —
+    line_art가 5개 아키타입을 가져도 3개만 남는 문제의 원인이다. 각 방향의
+    첫 후보를 먼저, 그다음 두 번째 후보를 번갈아 놓아, cap이 작아도 모든
+    방향(아키타입)이 최소 1개는 대표되게 한다(결정론, 입력 순서 보존).
+
+    방향 index가 없는 후보는 맨 뒤에 원래 순서대로 붙인다.
+    """
+    buckets: "OrderedDict[int, List[Dict[str, Any]]]" = OrderedDict()
+    leftovers: List[Dict[str, Any]] = []
+    for item in candidates:
+        raw = item.get("direction_index")
+        if raw is None:
+            leftovers.append(dict(item))
+            continue
+        buckets.setdefault(int(raw), []).append(dict(item))
+    ordered: List[Dict[str, Any]] = []
+    round_index = 0
+    while True:
+        progressed = False
+        for rows in buckets.values():
+            if round_index < len(rows):
+                ordered.append(rows[round_index])
+                progressed = True
+        if not progressed:
+            break
+        round_index += 1
+    ordered.extend(leftovers)
+    return ordered
+
+
+def archetype_summary(
+    items: Sequence[Mapping[str, Any]],
+    style_lookup: Optional[Mapping[str, Mapping[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """계획/팩 메타에 남길 공간 아키타입 다양성 요약.
+
+    - `distinct`: 서로 다른 아키타입 수
+    - `counts`: 아키타입 → 개수(키 정렬)
+    - `dominant_share`: 가장 많은 아키타입 점유율(0~1, 스킨 복제 감지)
+    - `skin_only_clone`: 3개 이상인데 아키타입이 하나뿐이면 True(공간 복제 의심)
+    """
+    counts = archetype_counts(items, style_lookup)
+    total = sum(counts.values())
+    distinct = len(counts)
+    dominant = max(counts.values()) if counts else 0
+    dominant_share = round(dominant / total, 4) if total else 0.0
+    return {
+        "total": total,
+        "distinct": distinct,
+        "counts": {key: counts[key] for key in sorted(counts)},
+        "dominant_share": dominant_share,
+        "skin_only_clone": bool(total >= 3 and distinct == 1),
+    }
 
 
 def resolve_styles_per_direction(

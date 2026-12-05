@@ -13,8 +13,21 @@
       "type_size_steps":     int | None,  # 서로 다른 글자 크기 단계 수
       "element_density":     float,       # 1000px²당 그려진 요소 수
       "alignment_edges":     int,         # 같은 x에 맞춰진 가장자리 수(추정)
-      "source":              "svg" | "png"
+      "source":              "svg" | "png",
+      "artwork_type":        "line_art" | "dense_photo" | None,
+      "artwork_metrics":     dict | None  # 래스터 재료 판정 근거(원자료)
     }
+
+`artwork_type`은 **래스터(PNG·JPG 등)에만** 채운다. SVG는 픽셀이 없으므로
+`None`이다. 판정은 임계값 기반 결정론이며, 같은 파일은 항상 같은 값이 나온다::
+
+    line_art     흑백·소량 잉크·에칭·선화 — 종이 비율 높음, 채도 낮음,
+                 가는 선 경계 비율 높음, 중간 톤 적음, 톤 단계 적음
+    dense_photo  조밀한 톤·다색·연속 사진·건축 이미지 — 잉크가 화면을 덮고,
+                 채도·중간 톤·톤 단계가 많고, 경계/잉크 비율이 낮음
+
+`artwork_type`은 심사 점수가 아니라 **배치 라우팅 힌트**다. `entry_pack`의
+`--skip-llm` 경로는 이 값으로 전면 배경(full-bleed) 레이아웃을 피한다.
 
 형식별 계산 방법
 ----------------
@@ -62,7 +75,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 #: 픽셀 분석 시 긴 변을 이 크기로 줄인다(속도와 결정론의 균형).
 MAX_PIXELS = 480
@@ -77,6 +90,17 @@ PATH_FILL_RATIO = 0.35
 #: 글자 폭·높이 어림 계수(폰트를 읽지 않고 구조만 볼 때).
 TEXT_WIDTH_RATIO = 0.55
 TEXT_LINE_RATIO = 1.2
+
+#: 래스터 재료 판정(artwork_type) 임계값 — `classify_artwork_metrics`가 쓴다.
+#: 값은 "심사 점수"가 아니라 배치 라우팅용 거친 눈금이다. 같은 파일은 같은 값.
+ARTWORK_MIN_NEAR_PAPER = 0.55  # 선화: 종이(배경)가 화면 절반 이상
+ARTWORK_MAX_MEAN_SATURATION = 0.22  # 선화: 평균 채도 낮음(모노크롬)
+ARTWORK_MAX_SATURATION_VARIATION = 0.08  # 선화: 채도 변화 작음(단색 잉크)
+ARTWORK_MAX_MIDTONE_RATIO = 0.55  # 선화: 중간 톤 비율 낮음(이진/에칭)
+ARTWORK_MAX_TONE_STEPS = 7  # 선화: 밝기 단계 적음(16단계 양자화)
+ARTWORK_MIN_TRANSITION_RATIO = 0.35  # 선화: 얇은 선 경계 비율 높음
+#: line_art로 판정하려면 위 신호 중 최소 이 개수가 맞아야 한다.
+ARTWORK_LINE_VOTES = 4
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 _SKIP_TAGS = {
@@ -415,6 +439,9 @@ def svg_features(path: str | Path) -> Dict[str, Any]:
         "element_density": round(painted / canvas_area * 1000.0, 4),
         "alignment_edges": _alignment_edges(x_positions, width, ratio=0.01),
         "source": "svg",
+        # SVG는 래스터 재료가 아니다 — 재료 판정을 만들지 않는다.
+        "artwork_type": None,
+        "artwork_metrics": None,
     }
 
 
@@ -456,6 +483,145 @@ def _dominant_text_color(ink_colors: Counter, paper_hex: str) -> str:
     return "#%02x%02x%02x" % (red, green, blue)
 
 
+def _luma(pixel: Tuple[int, int, int]) -> float:
+    """sRGB 채널 → 0~1 휘도(WCAG 계수). 톤·경계 계산에 쓴다."""
+    red, green, blue = pixel
+    return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255.0
+
+
+def _saturation(pixel: Tuple[int, int, int]) -> float:
+    """0~1 채도(HSV S). 모노크롬이면 0이다."""
+    red, green, blue = pixel
+    highest = max(red, green, blue)
+    lowest = min(red, green, blue)
+    return 0.0 if highest <= 0 else (highest - lowest) / highest
+
+
+def _artwork_metrics(
+    pixels: Sequence[Tuple[int, int, int]],
+    width: int,
+    height: int,
+    paper: Tuple[int, int, int],
+) -> Dict[str, Any]:
+    """래스터 재료 판정의 원자료(결정론). `image_features`가 채운다.
+
+    - `near_paper_ratio`       종이(배경) 픽셀 비율
+    - `mean_saturation`        채도 평균(모노크롬이면 0에 가깝다)
+    - `saturation_variation`   채도 표준편차(단색 잉크면 작다)
+    - `midtone_ratio`          중간 톤(0.25~0.75) 비율 — 선화는 낮다
+    - `tone_steps`             휘도 16단계 양자화에서 실제 쓰인 단계 수
+    - `transition_ratio`       이웃 대비 급변(≥0.18) 픽셀 / 잉크 픽셀 — 얇은 선은 높다
+    """
+    total = len(pixels)
+    if total == 0 or width <= 0 or height <= 0:
+        return {}
+
+    near_paper = 0
+    ink_total = 0
+    midtone = 0
+    sat_sum = 0.0
+    sat_sq_sum = 0.0
+    tone_buckets: set[int] = set()
+    for pixel in pixels:
+        is_paper = _is_paper(pixel, paper)
+        if is_paper:
+            near_paper += 1
+        else:
+            ink_total += 1
+        brightness = _luma(pixel)
+        if 0.25 <= brightness <= 0.75:
+            midtone += 1
+        saturation = _saturation(pixel)
+        if not is_paper:
+            sat_sum += saturation
+            sat_sq_sum += saturation * saturation
+        tone_buckets.add(min(15, int(brightness * 16)))
+
+    if ink_total > 0:
+        mean_saturation = sat_sum / ink_total
+        variance = max(0.0, sat_sq_sum / ink_total - mean_saturation * mean_saturation)
+        saturation_variation = math.sqrt(variance)
+    else:
+        mean_saturation = 0.0
+        saturation_variation = 0.0
+
+    # 인접(왼쪽·위) 픽셀과 휘도가 크게 점프하는 픽셀 수 — 얇은 선 경계를 잡는다.
+    edges = 0
+    step = 0.18
+    for row in range(height):
+        base = row * width
+        for column in range(width):
+            index = base + column
+            here = _luma(pixels[index])
+            jump = False
+            if column > 0 and abs(here - _luma(pixels[index - 1])) >= step:
+                jump = True
+            elif row > 0 and abs(here - _luma(pixels[index - width])) >= step:
+                jump = True
+            if jump:
+                edges += 1
+    transition_ratio = min(1.0, edges / ink_total) if ink_total > 0 else 0.0
+
+    return {
+        "near_paper_ratio": round(near_paper / total, 4),
+        "mean_saturation": round(mean_saturation, 4),
+        "saturation_variation": round(saturation_variation, 4),
+        "midtone_ratio": round(midtone / total, 4),
+        "tone_steps": len(tone_buckets),
+        "transition_ratio": round(transition_ratio, 4),
+    }
+
+
+def _line_art_votes(metrics: Mapping[str, Any]) -> int:
+    """`line_art` 신호 개수(0~6). 임계값은 모듈 상수에 있다."""
+    votes = 0
+    if float(metrics.get("near_paper_ratio", 0.0)) >= ARTWORK_MIN_NEAR_PAPER:
+        votes += 1
+    if float(metrics.get("mean_saturation", 1.0)) <= ARTWORK_MAX_MEAN_SATURATION:
+        votes += 1
+    if (
+        float(metrics.get("saturation_variation", 1.0))
+        <= ARTWORK_MAX_SATURATION_VARIATION
+    ):
+        votes += 1
+    if float(metrics.get("midtone_ratio", 1.0)) <= ARTWORK_MAX_MIDTONE_RATIO:
+        votes += 1
+    if int(metrics.get("tone_steps", 99)) <= ARTWORK_MAX_TONE_STEPS:
+        votes += 1
+    if float(metrics.get("transition_ratio", 0.0)) >= ARTWORK_MIN_TRANSITION_RATIO:
+        votes += 1
+    return votes
+
+
+def classify_artwork_metrics(metrics: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """측정된 원자료 → `line_art` | `dense_photo` | None(판단 불가).
+
+    잉크가 하나도 없거나(빈 이미지) 원자료가 없으면 None이다 — 없는 판단을
+    만들지 않는다. 그 외에는 `line_art` 신호 과반(≥4/6)이면 선화, 아니면
+    조밀 사진으로 본다.
+    """
+    if not metrics:
+        return None
+    if float(metrics.get("near_paper_ratio", 0.0)) >= 0.999:
+        return None
+    votes = _line_art_votes(metrics)
+    return "line_art" if votes >= ARTWORK_LINE_VOTES else "dense_photo"
+
+
+def classify_artwork_type(path: str | Path) -> Optional[str]:
+    """래스터 파일 경로 → `line_art` | `dense_photo` | None.
+
+    실제로 픽셀을 읽는다(Pillow 필요). 지원하지 않는 형식·손상 파일은 None.
+    """
+    suffix = Path(path).suffix.lower()
+    if suffix not in IMAGE_SUFFIXES:
+        return None
+    try:
+        return image_features(path).get("artwork_type")
+    except (FeatureError, OSError, ValueError):
+        return None
+
+
 def image_features(path: str | Path) -> Dict[str, Any]:
     """이미지 픽셀에서 특징을 뽑는다(Pillow 필요)."""
     from PIL import Image  # 시각 특징을 실제로 뽑을 때만 가져온다
@@ -495,6 +661,7 @@ def image_features(path: str | Path) -> Dict[str, Any]:
 
     blobs = _blobs(mask, width, height)
     left_edges = [left for left, _top, _right, _bottom, _size in blobs]
+    artwork_metrics = _artwork_metrics(pixels, width, height, paper)
     return {
         "whitespace_ratio": round(whitespace, 4),
         "distinct_color_count": distinct,
@@ -503,6 +670,8 @@ def image_features(path: str | Path) -> Dict[str, Any]:
         "element_density": round(len(blobs) / (width * height) * 1000.0, 4),
         "alignment_edges": _alignment_edges(left_edges, width, ratio=0.02),
         "source": "png",
+        "artwork_type": classify_artwork_metrics(artwork_metrics),
+        "artwork_metrics": artwork_metrics,
     }
 
 
