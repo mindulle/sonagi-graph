@@ -1,6 +1,6 @@
 """EditorialVerificationGraph 단위 테스트 — LLM 호출은 스텁으로 대체한다.
 
-실제 프록시 호출 검증은 `graphs/editorial_verification_graph.py`를 직접 스트리밍해서 한다.
+실제 LLM 호출 검증은 `graphs/editorial_verification_graph.py`를 직접 스트리밍해서 한다.
 여기서는 가중치·판정 임계값·HITL 게이트·볼트 저장 경로만 결정론적으로 확인한다.
 """
 

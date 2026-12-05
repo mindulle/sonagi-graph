@@ -1,12 +1,18 @@
 import operator
+import os
 from typing import Annotated, TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from graphs.llm import chat_model
 
-# Sonagi 인프라 표준: CLIProxyAPI 게이트웨이 사용
-llm = chat_model("ERROR_TRIAGE_LLM_MODEL", default_model="gemini-3-flash")
+def _llm():
+    """분석용 LLM 클라이언트. 모듈 import 시점에는 만들지 않는다.
+
+    제공자 설정이 없는 환경에서도 그래프는 import·compile되어야 한다.
+    실제 호출 시점에 설정이 없으면 `graphs.llm.LLMNotConfigured`가 난다.
+    """
+    return chat_model("ERROR_TRIAGE_LLM_MODEL")
 
 # 1. 상태(State) 정의: 에러 로그 분석에 필요한 상태를 담습니다.
 class TriageState(TypedDict):
@@ -29,7 +35,7 @@ def extract_info_node(state: TriageState):
 
 def analyze_error_node(state: TriageState):
     """에러 로그를 분석하여 원인과 해결책 초안을 작성"""
-    print("🧠 [Node: Analyze Error] CLIProxyAPI (text-quality) 로 에러 분석 중...")
+    print("🧠 [Node: Analyze Error] LLM으로 에러 분석 중...")
     
     error_log = state.get("error_log", "")
     
@@ -48,7 +54,7 @@ def analyze_error_node(state: TriageState):
     ]
     
     # LLM 실제 호출
-    response = llm.invoke(messages)
+    response = _llm().invoke(messages)
     report = response.content
     
     return {
@@ -72,7 +78,10 @@ def notify_result_node(state: TriageState):
     
     # 타사 API 단순 연동은 sonagi-infra 원칙에 따라 n8n에게 위임
     # n8n 쪽에 만들어둘 Webhook URL을 호출
-    webhook_url = "https://n8n.sonagi.space/webhook/langgraph-triage-result"
+    webhook_url = os.environ.get(
+        "ERROR_TRIAGE_WEBHOOK_URL",
+        "https://n8n.sonagi.space/webhook/langgraph-triage-result",
+    )
     
     try:
         # 타임아웃을 짧게 주어 LangGraph 실행이 막히지 않도록 함

@@ -373,7 +373,7 @@ def get_llm(
     temperature: float = 0.1,
     timeout: int = 45,
 ):
-    """크리틱 프록시 클라이언트. 모델은 DESIGN_CRITIQUE_LLM_MODEL 또는 config로 바꾼다."""
+    """크리틱 LLM 클라이언트. 모델은 DESIGN_CRITIQUE_LLM_MODEL 또는 config로 바꾼다."""
     return chat_model(
         "DESIGN_CRITIQUE_LLM_MODEL",
         default_model=model_name,

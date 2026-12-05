@@ -1,4 +1,4 @@
-"""source_verification 그래프 실검증 — 로컬 SearXNG(:8080)와 LLM 프록시가 필요하다.
+"""source_verification 그래프 실검증 — 로컬 SearXNG(:8080)와 LLM(OpenAI 호환) 설정이 필요하다.
 
 `pytest`가 수집하지 않도록 `__main__`에서만 실행한다. 예전에는 이 파일이 import되는
 순간 그래프를 돌려서, 루트에서 `pytest --collect-only`만 해도 외부 호출이 나갔다.

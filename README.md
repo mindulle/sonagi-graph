@@ -14,17 +14,17 @@ Sonagi 생태계의 다양한 에이전틱 그래프(Agentic Graphs)를 정의�
 
 | 그래프 | 파일 | 하는 일 | 외부 의존 | HITL |
 | --- | --- | --- | --- | --- |
-| `error_triage` | `graphs/error_triage_graph.py` | 센트리 오류 트리아지 | LLM 프록시 | – |
-| `market_intelligence` | `graphs/market_intelligence_graph.py` | 시장 신호 수집·분석 → DB 적재 | LLM 프록시, `requests` | `loader` 직전 |
+| `error_triage` | `graphs/error_triage_graph.py` | 센트리 오류 트리아지 | LLM (OpenAI 호환) | – |
+| `market_intelligence` | `graphs/market_intelligence_graph.py` | 시장 신호 수집·분석 → DB 적재 | LLM (OpenAI 호환), `requests` | `loader` 직전 |
 | `design_ops` | `graphs/design_ops_graph.py` | ArtCraft 시안 3안 → 선택 | `vectorcraft-cli` | `publish` 직전 |
 | `design_token_sync` | `graphs/design_token_sync_graph.py` | 토큰 정본 → 소비처 컴파일 | `sonagi-assets`, MDS | 승인 게이트 |
 | `video_ops` | `graphs/video_ops_graph.py` | EffectCraft 모션 + FilmCraft 컷편집 → CDN | `effectcraft-cli`, `filmcraft-cli` | `export_and_publish` 직전 |
-| `editorial_verification` | `graphs/editorial_verification_graph.py` | 학술·논리·미학·다이어그램 4대 크리틱 → 판정 | LLM 프록시 | `vault_loader` 직전 |
-| `visual_consistency` | `graphs/visual_consistency_graph.py` | 벡터·모션·이미지 3대 크리틱 → 판정 | LLM 프록시 | `vault_loader` 직전 |
+| `editorial_verification` | `graphs/editorial_verification_graph.py` | 학술·논리·미학·다이어그램 4대 크리틱 → 판정 | LLM (OpenAI 호환) | `vault_loader` 직전 |
+| `visual_consistency` | `graphs/visual_consistency_graph.py` | 벡터·모션·이미지 3대 크리틱 → 판정 | LLM (OpenAI 호환) | `vault_loader` 직전 |
 | `entry_pack` | `graphs/entry_pack_graph.py` | 브리프 → 지식(SearXNG·위키) → 방향 → 변주(N) → 렌더·린트 → 선택(HITL) → PNG/JPG·목업. `spec.profile`로 web/print/brand 선택 | `sonagi-assets` 렌더러, `SearXNG`, LLM | `hitl` 직전 |
-| `copywriting_craft` | `graphs/copywriting_craft_graph.py` | 클리셰 필터 → 오감 주입 → 카피 3안 | LLM 프록시 | `hitl_checkpoint` 직전 |
+| `copywriting_craft` | `graphs/copywriting_craft_graph.py` | 클리셰 필터 → 오감 주입 → 카피 3안 | LLM (OpenAI 호환) | `hitl_checkpoint` 직전 |
 | `knowledge_harvester` | `graphs/knowledge_harvester_graph.py` | 공공 오픈 데이터 6곳 → 위키 카탈로그 | 공개 API (키 불필요) | – |
-| `source_verification` | `graphs/source_verification_graph.py` | SearXNG 검색 → LLM 신뢰도 심사 → 볼트 | 로컬 `SearXNG`, LLM 프록시 | `loader` 직전 |
+| `source_verification` | `graphs/source_verification_graph.py` | SearXNG 검색 → LLM 신뢰도 심사 → 볼트 | 로컬 `SearXNG`, LLM (OpenAI 호환) | `loader` 직전 |
 
 브랜드 마크·패키지 시리즈는 독립 그래프가 아니라 `entry_pack`의 `brand` profile
 (`spec.profile="brand"`)이다. 렌더·린트 파이프라인은 `graphs/adapters/assets.py`가,
@@ -148,7 +148,9 @@ docker start sonagi-graph-langgraph-postgres-1 sonagi-graph-langgraph-redis-1
 docker start sonagi-graph-langgraph-api-1
 ```
 
-호스트 서비스(CLIProxyAPI `:38107`, SearXNG `:8080`)는 Docker 브릿지 IP(`172.19.0.1`)로 접근한다.
+SearXNG(`:8080`)는 Docker 브릿지 IP(`172.19.0.1`)로 접근한다. LLM은
+표준 OpenAI 호환 직접 설정(`OPENAI_API_KEY`, 선택 `OPENAI_BASE_URL`)을 쓰며, 키가
+없으면 LLM 노드만 `graphs.llm.LLMNotConfigured`로 실패한다.
 컨테이너는 root로 돌기 때문에 마운트된 볼트·CDN에 root 소유 파일이 생긴다(필요하면 `chown`).
 
 ### Kimaki에서 그래프 쓰기

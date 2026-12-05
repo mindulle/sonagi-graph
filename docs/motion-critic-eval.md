@@ -44,8 +44,9 @@
 ## 재현
 
 ```bash
-OPENAI_API_BASE=http://127.0.0.1:38107/v1 .venv/bin/python scripts/eval_motion_critic.py
+OPENAI_API_KEY=<key> [OPENAI_BASE_URL=<endpoint>] .venv/bin/python scripts/eval_motion_critic.py
 ```
 
-호스트에서 돌 때 `.env`의 `OPENAI_API_BASE`는 컨테이너 주소(172.19.0.1)라 닿지 않는다.
-`127.0.0.1:38107`로 덮어써야 한다.
+LLM은 표준 OpenAI 호환 직접 설정을 쓴다. 엔드포인트를 따로 덮어쓸 필요가 없고,
+`.env`에 `OPENAI_API_KEY`(필요 시 `OPENAI_BASE_URL`)만 있으면 컨테이너·호스트 양쪽에서
+같은 값으로 돈다.

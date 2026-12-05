@@ -64,10 +64,11 @@ services:
       - /home/ubuntu/.ssh/sonagi_render_config:/root/.ssh/config:ro
       - /home/ubuntu/.ssh/sonagi_render_known_hosts:/root/.ssh/sonagi_render_known_hosts:ro
     environment:
-      # 호스트 서비스는 0.0.0.0에 바인딩되어 있다. 브릿지 IP(172.19.0.1)를
-      # 하드코딩하면 재생성 때 서브넷이 바뀌어(172.22 등) LLM 호출이 타임아웃난다.
-      # extra_hosts의 host.docker.internal:host-gateway를 쓴다.
-      OPENAI_API_BASE: http://host.docker.internal:38107/v1
+      # LLM은 표준 OpenAI 호환 직접 설정을 쓴다. 키·엔드포인트는
+      # 호스트 .env에서 넘긴다. 비어 있으면 LLM 노드만 명확히 실패하고
+      # 결정론 경로(spec.skip_llm=true)는 그대로 돈다.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       SEARXNG_URL: http://host.docker.internal:8080
       SONAGI_ASSETS_DIR: /home/ubuntu/sonagi-assets
       # 취향 원장·profile 폴더. 마운트 경로와 같게 명시해 코드 기본값에 기대지 않는다.

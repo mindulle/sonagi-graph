@@ -5,7 +5,7 @@ GRAPH-10(P2 검증 표준)의 L2(fixture E2E)·L3(결정론)를 위한 하네스
 
 | 경계 | 대체 수단 |
 | --- | --- |
-| `chat_model` / `ChatOpenAI` | `fake_llm` 픽스처(모듈 속성 monkeypatch) |
+| `chat_model` | `fake_llm` 픽스처(모듈 속성 monkeypatch) |
 | HTTP (SearXNG, Figma 브리지) | `fake_searxng`, `patch_bridge` 픽스처 |
 | subprocess (`scripts/*.py`) | `asset_repo` 픽스처의 스텁 스크립트 |
 | 토큰 정본 | `token_fixture` 픽스처가 만드는 임시 정본 |
@@ -489,20 +489,20 @@ class FakeStructuredLLM:
 
 @pytest.fixture
 def fake_llm(monkeypatch):
-    """`source_verification`의 `ChatOpenAI`를 결정론 평가기로 바꾼다."""
+    """`source_verification`의 `chat_model`을 결정론 평가기로 바꾼다."""
     from graphs import source_verification_graph as sv
 
     created: list = []
 
     def install(*, score_map=None, default=10, raises_on=()):
-        def factory(**kwargs):
+        def factory(*args, **kwargs):
             engine = FakeStructuredLLM(
                 sv.VerificationResult,
                 score_map=score_map,
                 default=default,
                 raises_on=raises_on,
             )
-            created.append({"kwargs": kwargs, "engine": engine})
+            created.append({"args": args, "kwargs": kwargs, "engine": engine})
 
             class _Wrapper:
                 def with_structured_output(self, schema):
@@ -514,7 +514,7 @@ def fake_llm(monkeypatch):
 
             return _Wrapper()
 
-        monkeypatch.setattr(sv, "ChatOpenAI", factory)
+        monkeypatch.setattr(sv, "chat_model", factory)
         return created
 
     return install

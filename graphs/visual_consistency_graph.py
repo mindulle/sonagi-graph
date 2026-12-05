@@ -61,7 +61,7 @@ class VisualDesignState(TypedDict):
 # 2. LLM Helper
 # ---------------------------------------------------------------------------
 def get_llm(model_name: Optional[str] = None, temperature: float = 0.1):
-    """비주얼 크리틱 프록시 클라이언트. 모델은 VISUAL_LLM_MODEL로 바꾼다."""
+    """비주얼 크리틱 LLM 클라이언트. 모델은 VISUAL_LLM_MODEL로 바꾼다."""
     return chat_model("VISUAL_LLM_MODEL", default_model=model_name, temperature=temperature)
 
 

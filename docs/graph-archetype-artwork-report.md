@@ -16,9 +16,12 @@
 기준선(변경 전) 전체 스위트는 **714 passed, 1 skipped, 1 xfailed, 1 error**였다.
 현재는 **745 passed** — 신규/강화 테스트가 더해졌고 기존 실패는 없다.
 
-> 남은 `1 error`는 `test_proxy_limit.py::test_call`의 `worker_id` 픽스처 부재로,
-> 이 환경에 `pytest-xdist`가 없어 생기는 **기존/환경 문제**다. 이번 변경과 무관하며
-> 신규·기존 테스트 실패가 아니다.
+> 당시 남은 `1 error`는 `test_proxy_limit.py::test_call`의 `worker_id` 픽스처 부재로,
+> 이 환경에 `pytest-xdist`가 없어 생기던 **기존/환경 문제**였다. 이번 변경과 무관했고
+> 신규·기존 테스트 실패가 아니었다.
+>
+> **이력 메모(2026-12-05):** `test_proxy_limit.py`는 실 LLM 게이트웨이 부하 측정용
+> 스크립트라 CLIProxyAPI 제거와 함께 삭제됐다. 그 결과 이 `1 error`는 더 이상 나오지 않는다.
 
 ---
 
@@ -174,8 +177,9 @@ bento-index ×3    (bento)
 ```
 
 - 변화: 기준선 714 → 740 (+26 신규).
-- 남은 error 1건: `test_proxy_limit.py::test_call` — `worker_id` 픽스처 부재
+- 당시 남은 error 1건: `test_proxy_limit.py::test_call` — `worker_id` 픽스처 부재
   (`pytest-xdist` 미설치 환경 문제). 이번 변경과 무관.
+- 이후 `test_proxy_limit.py`는 CLIProxyAPI 제거로 삭제돼 이 error도 사라졌다.
 
 ---
 

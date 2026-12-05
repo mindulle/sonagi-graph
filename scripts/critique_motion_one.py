@@ -13,7 +13,8 @@ for line in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
     if "=" in line and not line.startswith("#"):
         k, v = line.split("=", 1)
         os.environ.setdefault(k, v)
-os.environ["OPENAI_API_BASE"] = os.environ.get("MOTION_CRITIC_BASE", "http://127.0.0.1:38107/v1")
+if os.environ.get("MOTION_CRITIC_BASE"):
+    os.environ["OPENAI_BASE_URL"] = os.environ["MOTION_CRITIC_BASE"]
 
 import graphs.visual_consistency_graph as vcg
 from graphs.llm import chat_model

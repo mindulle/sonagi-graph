@@ -1,6 +1,6 @@
 """source_verification 그래프 검증 — L2(fixture E2E).
 
-SearXNG(`requests.get`)와 LLM(`ChatOpenAI`)은 픽스처가 대신하고, Vault 쓰기는
+SearXNG(`requests.get`)와 LLM(`chat_model`)은 픽스처가 대신하고, Vault 쓰기는
 `capture_vault_write`가 메모리로 돌린다. 네트워크·API 키·llm-wiki 실저장소 없이 돈다.
 LLM 평가는 외부 판단이라 L3(결정론) 대상이 아니다.
 """
