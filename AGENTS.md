@@ -1,27 +1,36 @@
 # Sonagi Graph — Agent Instructions
 
-## 그래프 실행 (Kimaki/Discord에서)
+## 그래프 실행
 
-이 저장소의 그래프는 LangGraph 서버(:8123)에서 실행된다.
-Discord 세션에서 그래프를 실행하려면 `scripts/graph_cli.py`를 쓴다.
+이 저장소의 그래프는 LangGraph 서버(:8123)에서 실행된다. 등록 정본은
+`langgraph.json`이고, 등록된 그래프는 14개다. 호스트·Orca 어디서든
+`scripts/graph_cli.py`(HTTP 전용)로 실행·승인한다.
 
-### 사용 가능한 그래프
+### 사용 가능한 그래프 (14개)
 
 | 그래프 | 용도 | 입력 예시 |
 |---|---|---|
 | `error_triage` | Sentry 에러 분석 | `{"messages":[{"role":"user","content":"에러 로그"}]}` |
-| `entry_pack` | 엔트리 변주·포장 (profile `web`/`print`/`brand`) | `{"brief":"...","spec":{"platform":"99designs"}}` |
-| `entry_pack` (brand) | 마크 납품 — 정규화·아웃라인·게이트·팩 | `{"brief":"브랜드","spec":{"profile":"brand","brand":{"mark_path":"/path/mark.svg"}}}` |
-| `entry_pack` (brand explore) | 브리프 → 시드 결정론 후보 6개 → 게이트 → HITL → 킷(락업 포함) | `{"brief":"브랜드","spec":{"profile":"brand","brand":{"mode":"explore","brief":"민들레 — 차분한 스튜디오","candidates":6}}}` |
-| `copywriting_craft` | 카피 3안 생성 | `{"scene_id":"Act 1","raw_draft":"초안","context":"맥락"}` |
+| `market_intelligence` | 시장 수집·분석 (소스별 병렬 수집) | `{"targets":["naver","reddit"]}` |
+| `design_ops` | 벡터 시안 3종 생성 → HITL → 포털 발행 | `{"brief":"...","publish_spec":{"slug":"my-seal"}}` |
+| `design_token_sync` | 토큰 정본 → 소비처 컴파일 → Figma 적용 | `{"tokens_dir":"/path","out_dir":"/tmp/out"}` |
+| `video_ops` | 모션 + 컷편집 → CDN | `{"brief":"브리프","aspect_ratio":"16:9"}` |
 | `editorial_verification` | 글 4대 검증 | `{"title":"제목","content":"본문"}` |
 | `visual_consistency` | 시각 일관성 검증 | `{"project_name":"프로젝트","vectors":[...],"motions":[...],"imagery":[...]}` |
 | `motion_audit` | 모션 감사 결과 → 위키 리포트 | `{"urls":[...],"audit":{...},"pair":{"a":"link","b":"lift-link"}}` |
-| `design_critique` | 디자인 A/B 4축 판정 (점수 없음, 교환 재검) | `{"brief":"...","asset_type":"logo","candidate_a":{"id":"A","image":"/path/a.png"},"candidate_b":{"id":"B","image":"/path/b.png"}}` |
+| `copywriting_craft` | 카피 3안 생성 → HITL | `{"scene_id":"Act 1","raw_draft":"초안","context":"맥락"}` |
 | `knowledge_harvester` | 공공 데이터 수집 | `{"query":"Bauhaus","category":"design"}` |
 | `source_verification` | SearXNG + LLM 신뢰도 심사 | `{"status":"init"}` |
-| `video_ops` | 모션 + 컷편집 | `{"brief":"브리프","aspect_ratio":"16:9"}` |
-| `design_token_sync` | 토큰 정본 → 소비처 컴파일 | `{"tokens_dir":"/path","out_dir":"/tmp/out"}` |
+| `entry_pack` | 엔트리 변주·포장 (profile `web`/`print`/`brand`) | `{"brief":"...","spec":{"platform":"99designs"}}` |
+| `entry_pack` (brand) | 마크 납품 — 정규화·아웃라인·게이트·팩 | `{"brief":"브랜드","spec":{"profile":"brand","brand":{"mark_path":"/path/mark.svg"}}}` |
+| `entry_pack` (brand explore) | 브리프 → 시드 결정론 후보 6개 → 게이트 → HITL → 킷(락업 포함) | `{"brief":"브랜드","spec":{"profile":"brand","brand":{"mode":"explore","brief":"민들레 — 차분한 스튜디오","candidates":6}}}` |
+| `taste_distill` | 취향 원장 → 선호 특징 결정론 요약 | `{"decisions_path":"/home/ubuntu/sonagi-taste/decisions.jsonl"}` |
+| `design_critique` | 디자인 A/B 4축 판정 (점수 없음, 교환 재검) | `{"brief":"...","asset_type":"logo","candidate_a":{"id":"A","image":"/path/a.png"},"candidate_b":{"id":"B","image":"/path/b.png"}}` |
+
+폐기·흡수된 그래프(`asset_craft`, `logo_design`, `package_series`, `spike_test`)는
+등록되지 않는다. `asset_craft`는 `graphs/adapters/assets.py` 함수 API로,
+`logo_design`·`package_series`는 `entry_pack` brand profile로 흡수됐다
+(자세한 이력은 `docs/GRAPH_REGISTRY.md`).
 
 ### 실행 패턴
 
@@ -36,12 +45,20 @@ python3 scripts/graph_cli.py run <graph_id> --input '<json>' --wait --timeout 12
 python3 scripts/graph_cli.py approve <thread_id> --graph <graph_id> --values '<json>' --wait
 ```
 
-### HITL 승인 패턴 (Discord 버튼)
+### HITL 승인 패턴
 
-1. 그래프가 `next=["hitl"]` 또는 `next=["hitl_checkpoint"]`로 멈춤
-2. thread_id와 선택지를 Discord에 표시
-3. 사용자가 선택 → `graph_cli.py approve <thread_id> --graph <graph> --values '{"approval_status":"approved"}'`
-4. 결과를 Discord에 전송
+그래프는 `interrupt_before=[...]`로 멈춘다(new `interrupt()`가 아니다).
+재개는 `graph_cli approve`가 하는 그대로 **`update_state` + `input:null`**이다.
+`command: {"resume": ...}`는 이 그래프들에 아무 효과가 없다.
+
+1. 그래프가 `next=["hitl"]`, `next=["hitl_checkpoint"]`, `next=["publish"]` 등으로 멈춤
+2. thread_id와 선택지를 사용자에게 표시
+3. 사용자가 선택 → `graph_cli.py approve <thread_id> --graph <graph> --values '<json>'`
+4. 결과를 전달
+
+승인 키는 그래프마다 다르다 — `approval_status:"approved"`(entry_pack·design_ops·
+copywriting_craft), `approved:true`(design_token_sync), 선택 키(`selection[]`,
+`selected_draft_index`, `selected_option_index`)를 함께 맞춰야 한다.
 
 ### 주의사항
 
