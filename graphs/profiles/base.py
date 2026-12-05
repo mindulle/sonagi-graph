@@ -56,7 +56,12 @@ SPEC_HINT = "spec['profile'] 또는 spec['contest_type']로 지정한다"
 
 
 class ConceptDirection(BaseModel):
-    """시각 방향 하나 — 마크·레이아웃을 그릴 수 있을 만큼 구체적으로."""
+    """시각 방향 하나 — 마크·레이아웃을 그릴 수 있을 만큼 구체적으로.
+
+    구도(`composition`)·이미지 역할(`image_role`)·스크림 무드(`scrim_mood`)는
+    렌더러가 변주마다 다른 공간 구성을 고르는 근거다. 모두 Optional이라 기존
+    호출부·LLM 응답(구 필드만 있는 경우)도 그대로 통과한다(하위 호환).
+    """
 
     title: str = Field(
         description="방향 이름 (예: '미니멀 모노그램', '네거티브 스페이스 동물')"
@@ -69,6 +74,28 @@ class ConceptDirection(BaseModel):
     visual_language: str = Field(
         default="",
         description="선·면·질감·비례에 대한 구체적 지시 (편집 도구에서 그릴 수 있을 만큼)",
+    )
+    composition: Optional[str] = Field(
+        default=None,
+        description=(
+            "공간·이미지 구도 아키타입. 다음 중 하나: "
+            "'full-bleed-scrim' | 'editorial-overlap' | 'split-framed' | 'split' | "
+            "'split-reverse' | 'asymmetric' | 'poster-cards' | 'center-cards'"
+        ),
+    )
+    image_role: Optional[str] = Field(
+        default=None,
+        description=(
+            "이미지의 역할: 'hero-atmosphere'(분위기 배경) | "
+            "'focal-subject'(주 피사체) | 'framed-object'(액자 속 오브제)"
+        ),
+    )
+    scrim_mood: Optional[str] = Field(
+        default=None,
+        description=(
+            "이미지 위 텍스트 보호 방식: 'dark-vignette' | 'soft-gradient' | "
+            "'clean-card' | 'none'"
+        ),
     )
 
 
