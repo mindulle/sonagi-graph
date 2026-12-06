@@ -65,6 +65,23 @@ def test_discovery_pairs_each_result_with_its_query(monkeypatch):
     ]
 
 
+def test_verifier_without_sources_needs_no_llm_config(monkeypatch):
+    """검색이 빈 결과면 LLM 설정 없이도 검증 노드가 끝난다.
+
+    CI처럼 OPENAI_API_KEY가 없는 환경에서 소스 0건이 `LLMNotConfigured`로
+    수집 단계를 깨뜨리지 않게 한다.
+    """
+
+    def boom(*args, **kwargs):
+        raise AssertionError("소스가 없으면 chat_model을 부르면 안 된다")
+
+    monkeypatch.setattr(sv, "chat_model", boom)
+
+    state = sv.verifier_node({"raw_sources": []})
+
+    assert state == {"verified_sources": [], "status": "verifying"}
+
+
 def test_verifier_keeps_only_sources_scoring_80_or_more(fake_llm):
     """80점 미만은 신뢰 목록에서 빠지고, 통과 항목에는 점수·사유가 붙는다."""
     created = fake_llm(
