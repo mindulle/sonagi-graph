@@ -126,7 +126,9 @@ def _write_line_art(tmp_path: Path, name: str = "line.png") -> Path:
     image = Image.new("RGB", (320, 320), (250, 249, 245))
     draw = ImageDraw.Draw(image)
     for i in range(6):
-        draw.line((20 + i * 30, 20, 300 - i * 10, 300 - i * 20), fill=(20, 20, 20), width=2)
+        draw.line(
+            (20 + i * 30, 20, 300 - i * 10, 300 - i * 20), fill=(20, 20, 20), width=2
+        )
     for i in range(5):
         draw.arc(
             (30 + i * 20, 30 + i * 20, 150 + i * 20, 150 + i * 20),
@@ -153,6 +155,25 @@ def _write_dense_photo(tmp_path: Path, name: str = "dense.png") -> Path:
                 min(255, int(base * 0.7) + 30),
                 min(255, int(base * 0.45) + 40),
             )
+    image.save(path)
+    return path
+
+
+def _write_dark_lowkey_photo(tmp_path: Path, name: str = "dark-lowkey.png") -> Path:
+    """어두운 바탕 위 저조도 연속 톤 — 로우키 제품/인물 사진에 가깝다.
+
+    바탕(테두리 최빈색)이 거의 검정이라 절대 휘도만 재면 중간 톤과 밝기 단계가
+    접혀 "중간 톤 적음 + 톤 단계 적음"으로 보인다. 이 픽스처가 선화로
+    오분류되지 않는지 고정한다(로우키 사진 가드 회귀).
+    """
+    path = tmp_path / name
+    image = Image.new("RGB", (320, 320), (0, 0, 0))
+    pixel = image.load()
+    for y in range(320):
+        for x in range(320):
+            # 부드러운 저조도 그라데이션 — 중간 톤은 어두운 쪽에 몰려 있다.
+            value = 0.03 + 0.22 * (x / 320) * (0.5 + 0.5 * (y / 320))
+            pixel[x, y] = (int(255 * value), int(255 * value), int(255 * value))
     image.save(path)
     return path
 
@@ -191,7 +212,10 @@ def test_classify_artwork_type_by_path_matches_extract(tmp_path):
     # 지원하지 않는 형식·없는 파일은 None
     assert features.classify_artwork_type(tmp_path / "missing.png") is None
     svg = tmp_path / "a.svg"
-    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', encoding="utf-8")
+    svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+        encoding="utf-8",
+    )
     assert features.classify_artwork_type(svg) is None
 
 
@@ -247,3 +271,86 @@ def test_classify_artwork_metrics_pure_and_blank():
         "transition_ratio": 0.05,
     }
     assert features.classify_artwork_metrics(photo_like) == "dense_photo"
+
+
+def test_dark_lowkey_photo_is_dense_photo(tmp_path):
+    """어두운 바탕 로우키 연속 톤은 선화가 아니라 사진으로 라우팅된다."""
+    path = _write_dark_lowkey_photo(tmp_path)
+    first = features.extract_features(path)
+    second = features.extract_features(path)
+
+    assert first == second  # 결정론
+    assert first["artwork_type"] == "dense_photo"
+    metrics = first["artwork_metrics"]
+    assert metrics["ground_luminance"] <= features.ARTWORK_MAX_DARK_GROUND_LUMINANCE
+    assert metrics["transition_ratio"] < features.ARTWORK_MIN_TRANSITION_RATIO
+
+
+def test_classify_artwork_type_dark_lowkey_by_path(tmp_path):
+    path = _write_dark_lowkey_photo(tmp_path)
+    assert features.classify_artwork_type(path) == "dense_photo"
+
+
+def test_dark_ground_line_like_signals_are_vetoed():
+    """어두운 바탕 + 낮은 경계 비율이면 선화 신호 과반이라도 사진이다."""
+    # 나머지 선화 신호는 모두 만점이지만, 바탕이 어둡고 잉크가 바탕과 안 맞닿는다.
+    dark_ground_line_like = {
+        "near_paper_ratio": 0.9,
+        "mean_saturation": 0.0,
+        "saturation_variation": 0.0,
+        "midtone_ratio": 0.0,
+        "tone_steps": 2,
+        "transition_ratio": 0.0,
+        "ground_luminance": 0.02,
+    }
+    assert (
+        features._line_art_votes(dark_ground_line_like) >= features.ARTWORK_LINE_VOTES
+    )
+    assert features.classify_artwork_metrics(dark_ground_line_like) == "dense_photo"
+
+
+def test_light_ground_line_art_is_not_vetoed():
+    """같은 저조도라도 밝은 종이 위 얇은 선은 선화로 남는다(에칭 회귀)."""
+    light_ground_line_like = {
+        "near_paper_ratio": 0.9,
+        "mean_saturation": 0.0,
+        "saturation_variation": 0.0,
+        "midtone_ratio": 0.0,
+        "tone_steps": 2,
+        "transition_ratio": 1.0,
+        "ground_luminance": 0.95,
+    }
+    assert features.classify_artwork_metrics(light_ground_line_like) == "line_art"
+
+
+def test_dark_ground_with_thin_ink_boundary_stays_line_art():
+    """어두운 바탕이라도 잉크가 바탕과 촘촘히 맞닿으면(흰 선 에칭) 선화다."""
+    inverse_etching = {
+        "near_paper_ratio": 0.87,
+        "mean_saturation": 0.04,
+        "saturation_variation": 0.0,
+        "midtone_ratio": 0.0,
+        "tone_steps": 2,
+        "transition_ratio": 1.0,
+        "ground_luminance": 0.03,
+    }
+    assert features.classify_artwork_metrics(inverse_etching) == "line_art"
+
+
+@pytest.mark.skipif(
+    not Path(
+        "/home/ubuntu/sonagi-assets/test_data/golden/illustrations/plate-raster.jpg"
+    ).is_file(),
+    reason="sonagi-assets golden 미마운트",
+)
+def test_golden_plate_raster_stays_line_art_after_dark_guard():
+    """로우키 가드가 sonagi-assets 골든 선화를 사진으로 밀어내지 않는다."""
+    golden = Path(
+        "/home/ubuntu/sonagi-assets/test_data/golden/illustrations/plate-raster.jpg"
+    )
+    result = features.extract_features(golden)
+    assert result["artwork_type"] == "line_art"
+    metrics = result["artwork_metrics"]
+    assert metrics["ground_luminance"] > features.ARTWORK_MAX_DARK_GROUND_LUMINANCE
+    assert metrics["near_paper_ratio"] > 0.9
+    assert metrics["midtone_ratio"] < 0.1

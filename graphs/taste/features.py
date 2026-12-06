@@ -26,6 +26,13 @@
     dense_photo  조밀한 톤·다색·연속 사진·건축 이미지 — 잉크가 화면을 덮고,
                  채도·중간 톤·톤 단계가 많고, 경계/잉크 비율이 낮음
 
+선화 신호는 "밝은 종이 위 소량의 잉크"를 전제한다. 그래서 **어두운 바탕
+로우키 사진**(검은 배경의 제품·인물 사진)은 절대 휘도만 재면 중간 톤과 톤
+단계가 접혀 선화로 오분류된다. 바탕 휘도(`ground_luminance`)가
+`ARTWORK_MAX_DARK_GROUND_LUMINANCE` 이하이면 선화 후보에서 빼고 사진으로
+본다 — 단, 잉크가 바탕과 촘촘히 맞닿아 `transition_ratio`가 높은 경우(흰 선
+흑백 에칭)는 예외로 선화를 유지한다.
+
 `artwork_type`은 심사 점수가 아니라 **배치 라우팅 힌트**다. `entry_pack`의
 `--skip-llm` 경로는 이 값으로 전면 배경(full-bleed) 레이아웃을 피한다.
 
@@ -101,6 +108,10 @@ ARTWORK_MAX_TONE_STEPS = 7  # 선화: 밝기 단계 적음(16단계 양자화)
 ARTWORK_MIN_TRANSITION_RATIO = 0.35  # 선화: 얇은 선 경계 비율 높음
 #: line_art로 판정하려면 위 신호 중 최소 이 개수가 맞아야 한다.
 ARTWORK_LINE_VOTES = 4
+#: 로우키 사진 가드 — 바탕(종이색) 휘도가 이 이하인 어두운 화면은 선화 후보가
+#: 아니라 사진 후보로 본다. 절대 휘도만 재면 어두운 바탕 위 연속 톤이 "중간 톤
+#: 적음 + 톤 단계 적음"으로 접혀 선화 신호를 거짓으로 얻는다.
+ARTWORK_MAX_DARK_GROUND_LUMINANCE = 0.35
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 _SKIP_TAGS = {
@@ -511,6 +522,7 @@ def _artwork_metrics(
     - `midtone_ratio`          중간 톤(0.25~0.75) 비율 — 선화는 낮다
     - `tone_steps`             휘도 16단계 양자화에서 실제 쓰인 단계 수
     - `transition_ratio`       이웃 대비 급변(≥0.18) 픽셀 / 잉크 픽셀 — 얇은 선은 높다
+    - `ground_luminance`       바탕(종이색) 휘도 — 어두운 로우키 화면을 가려낸다
     """
     total = len(pixels)
     if total == 0 or width <= 0 or height <= 0:
@@ -569,6 +581,7 @@ def _artwork_metrics(
         "midtone_ratio": round(midtone / total, 4),
         "tone_steps": len(tone_buckets),
         "transition_ratio": round(transition_ratio, 4),
+        "ground_luminance": round(_luma(paper), 4),
     }
 
 
@@ -599,11 +612,24 @@ def classify_artwork_metrics(metrics: Optional[Mapping[str, Any]]) -> Optional[s
     잉크가 하나도 없거나(빈 이미지) 원자료가 없으면 None이다 — 없는 판단을
     만들지 않는다. 그 외에는 `line_art` 신호 과반(≥4/6)이면 선화, 아니면
     조밀 사진으로 본다.
+
+    **로우키 사진 가드**: 바탕 휘도(`ground_luminance`)가 어두운 화면은 선화
+    후보에서 뺀다. 선화는 "밝은 종이 위 소량의 잉크"라는 전제가 있고, 어두운
+    바탕의 연속 톤 사진은 절대 휘도만 재면 중간 톤·톤 단계가 접혀 선화 신호를
+    거짓으로 넘긴다. 잉크가 바탕과 촘촘히 맞닿은 얇은 선(`transition_ratio`가
+    높음)만 예외로 남긴다 — 흰 선으로 그린 흑백 에칭은 여전히 선화다.
     """
     if not metrics:
         return None
     if float(metrics.get("near_paper_ratio", 0.0)) >= 0.999:
         return None
+    ground = float(metrics.get("ground_luminance", 1.0))
+    transition = float(metrics.get("transition_ratio", 0.0))
+    if (
+        ground <= ARTWORK_MAX_DARK_GROUND_LUMINANCE
+        and transition < ARTWORK_MIN_TRANSITION_RATIO
+    ):
+        return "dense_photo"
     votes = _line_art_votes(metrics)
     return "line_art" if votes >= ARTWORK_LINE_VOTES else "dense_photo"
 
