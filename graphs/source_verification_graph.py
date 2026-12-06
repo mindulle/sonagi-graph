@@ -8,8 +8,9 @@ from langgraph.graph import StateGraph, END
 from langgraph.types import Send
 
 from pydantic import BaseModel, Field
-from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
+
+from graphs.llm import chat_model
 
 # 1. State Definition
 class VerificationState(TypedDict):
@@ -58,18 +59,22 @@ def discovery_node(state: QueryState) -> VerificationState:
     return {"raw_sources": raw_sources}
 
 def verifier_node(state: VerificationState) -> VerificationState:
-    print(f"[Verifier] ⚖️ Evaluating {len(state.get('raw_sources', []))} discovered sources with LLM (Max Workers: 5)...")
     raw_sources = state.get("raw_sources", [])
+    print(f"[Verifier] ⚖️ Evaluating {len(raw_sources)} discovered sources with LLM (Max Workers: 5)...")
     verified_sources = []
-    
-    # CLIProxyAPI 엔드포인트를 강제하여 사내 프록시를 경유하도록 설정
-    llm = ChatOpenAI(
-        model="gemini-3-flash", 
+
+    # 평가할 소스가 없으면 LLM 설정도 요구하지 않는다. 검색이 비었거나
+    # skip_llm 결정론 경로에서 키 없이도 그래프가 끝까지 흐르게 한다.
+    if not raw_sources:
+        print(" -> 🛡️ Passed LLM verification: 0 sources.")
+        return {"verified_sources": verified_sources, "status": "verifying"}
+
+    # 표준 OpenAI 호환 직접 설정(그래프 공통 팩토리).
+    llm = chat_model(
+        "SOURCE_VERIFICATION_LLM_MODEL",
         temperature=0,
-        base_url=os.getenv("OPENAI_API_BASE", "http://127.0.0.1:38107/v1"),
-        api_key=os.getenv("OPENAI_API_KEY", "dummy"),
+        timeout=15,  # 항목별 평가라 짧게 끊는다
         max_retries=0,
-        timeout=15 # 안정적인 처리를 위해 약간 증가
     )
     structured_llm = llm.with_structured_output(VerificationResult)
     

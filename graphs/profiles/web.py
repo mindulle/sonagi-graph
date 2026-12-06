@@ -915,9 +915,7 @@ def _describe(state: Mapping[str, Any], option: Mapping[str, Any]) -> str:
             f"모티프: {motifs}. 스타일 {option.get('style')} ({option.get('theme')})."
         )
     try:
-        llm = chat_model(
-            "ENTRY_COPY_LLM_MODEL", default_model="gemini-3-flash", temperature=0.6
-        )
+        llm = chat_model("ENTRY_COPY_LLM_MODEL", temperature=0.6)
         prompt = ChatPromptTemplate.from_messages(
             [
                 (

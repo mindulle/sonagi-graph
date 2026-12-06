@@ -49,7 +49,7 @@ class CopywritingState(TypedDict):
 # 2. LLM Helper
 # ---------------------------------------------------------------------------
 def get_llm(model_name: Optional[str] = None, temperature: float = 0.3):
-    """카피 크래프트 프록시 클라이언트. 모델은 COPYWRITING_LLM_MODEL로 바꾼다."""
+    """카피 크래프트 LLM 클라이언트. 모델은 COPYWRITING_LLM_MODEL로 바꾼다."""
     return chat_model("COPYWRITING_LLM_MODEL", default_model=model_name, temperature=temperature)
 
 # ---------------------------------------------------------------------------

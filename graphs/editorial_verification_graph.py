@@ -63,7 +63,7 @@ class EditorialState(TypedDict):
 # 2. LLM Helper
 # ---------------------------------------------------------------------------
 def get_llm(model_name: Optional[str] = None, temperature: float = 0.1):
-    """에디토리얼 프록시 클라이언트. 모델은 EDITORIAL_LLM_MODEL로 바꾼다."""
+    """에디토리얼 LLM 클라이언트. 모델은 EDITORIAL_LLM_MODEL로 바꾼다."""
     return chat_model("EDITORIAL_LLM_MODEL", default_model=model_name, temperature=temperature)
 
 

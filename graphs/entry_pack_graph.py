@@ -331,9 +331,7 @@ def direction_node(state: EntryState) -> Dict[str, Any]:
     if notes:
         brief = f"{brief}\n\n[사내 원칙]\n{notes}"
 
-    llm = chat_model(
-        "ENTRY_DIRECTION_LLM_MODEL", default_model="gemini-3-flash", temperature=0.4
-    )
+    llm = chat_model("ENTRY_DIRECTION_LLM_MODEL", temperature=0.4)
     structured = llm.with_structured_output(ConceptOutput)
     prompt = ChatPromptTemplate.from_messages(
         [

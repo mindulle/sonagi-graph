@@ -1,8 +1,9 @@
 """모션 크리틱 평가 — 라벨된 10개 샘플로 정밀도·재현율을 잰다.
 
-    OPENAI_API_BASE=http://127.0.0.1:38107/v1 .venv/bin/python scripts/eval_motion_critic.py
+    .venv/bin/python scripts/eval_motion_critic.py
 
-전제: 한 번에 모션 하나만 넣는다. 여러 개를 묶으면 판정이 흔들린다
+전제: `OPENAI_API_KEY`(+ 필요하면 `OPENAI_BASE_URL`)가 설정되어 있어야 한다.
+한 번에 모션 하나만 넣는다. 여러 개를 묶으면 판정이 흔들린다
 (docs/motion-critic-eval.md 참조).
 """
 import json
@@ -10,9 +11,6 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-if "OPENAI_API_BASE" not in os.environ:
-    os.environ["OPENAI_API_BASE"] = "http://127.0.0.1:38107/v1"
 
 import graphs.visual_consistency_graph as vcg
 from graphs.llm import chat_model
