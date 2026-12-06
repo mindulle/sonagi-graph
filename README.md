@@ -131,6 +131,12 @@ devops의 `/srv/sonagi-assets`를 그대로 쓴다. `graphs/adapters/remote_asse
 sudo mkdir -p /usr/share/fonts/local
 ```
 
+이미지에도 나눔 글꼴(`fonts-nanum`)을 넣는다(`langgraph.json`의
+`dockerfile_lines`). 그래서 호스트 폰트 마운트가 없는 런타임(리허설 컨테이너,
+CI, 사이드바이사이드)에서도 한글 라벨이 ▯ 두부로 떨어지지 않는다. 운영에서
+호스트 마운트를 유지하면 NanumSquare가 우선 쓰이고, 없으면 이미지의 나눔으로
+폴백한다.
+
 ```bash
 langgraph up -p 8123 --recreate -d docker-compose.deploy.yml
 ```
@@ -146,6 +152,20 @@ setsid nohup langgraph up -p 8123 --recreate -d docker-compose.deploy.yml \
 # 이미 만들어진 스택을 다시 올릴 때(재빌드 없음)
 docker start sonagi-graph-langgraph-postgres-1 sonagi-graph-langgraph-redis-1
 docker start sonagi-graph-langgraph-api-1
+```
+
+### 사이드바이사이드 리허설 스택 (Redis 큐 격리)
+
+같은 호스트에 두 번째 LangGraph API를 띄울 때 `REDIS_URI`를 그대로 두면
+운영 워커가 그 스레드를 claim한다. 반드시 `docker-compose.isolated.yml`로
+프로젝트·Redis·키 접두사를 분리한다. 절차와 실측 근거는
+`docs/ISOLATED_STACKS.md`에 있다.
+
+```bash
+LANGGRAPH_ISOLATED_PROJECT=sonagi-rehearsal \
+LANGGRAPH_REDIS_KEY_PREFIX=rehearsal-1 \
+langgraph up -p 8124 --postgres-uri "$REHEARSAL_DB_URI" \
+  -d docker-compose.isolated.yml --no-pull --wait
 ```
 
 SearXNG(`:8080`)는 Docker 브릿지 IP(`172.19.0.1`)로 접근한다. LLM은

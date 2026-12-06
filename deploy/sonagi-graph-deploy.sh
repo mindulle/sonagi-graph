@@ -44,6 +44,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="${SONAGI_GRAPH_REPO:-/home/ubuntu/sonagi-graph-deploy}"
 GIT_BRANCH="${SONAGI_GRAPH_BRANCH:-master}"
 COMPOSE_PROJECT="${SONAGI_GRAPH_COMPOSE_PROJECT:-sonagi-graph}"
+# Redis 큐 네임스페이스. 비우면 기존 동작(접두사 없음). 켜면 접두사 없는
+# 사이드바이사이드 스택이 운영 스레드를 claim하지 못한다(GRAPH-143 §5b).
+REDIS_KEY_PREFIX="${SONAGI_GRAPH_REDIS_KEY_PREFIX:-}"
 GITHUB_REPO="${SONAGI_GRAPH_GITHUB_REPO:-mindulle/sonagi-graph}"
 IMAGE="${SONAGI_GRAPH_IMAGE:-ghcr.io/mindulle/sonagi-graph}"
 ASSET_NAME="${SONAGI_GRAPH_ASSET:-graph-image.tar.zst}"
@@ -90,7 +93,8 @@ usage() {
   SONAGI_GRAPH_GITHUB_REPO, SONAGI_GRAPH_IMAGE, SONAGI_GRAPH_EXPECTED_GRAPHS,
   SONAGI_GRAPH_STATE, SONAGI_GRAPH_DEPLOY_LOG, SONAGI_GRAPH_LOCK,
   SONAGI_GRAPH_HEALTH_URL, SONAGI_GRAPH_PRUNE_KEEP,
-  SONAGI_GRAPH_DOCKER_ROOT, DOCKER, LANGGRAPH, PYTHON, GH, ZSTD
+  SONAGI_GRAPH_DOCKER_ROOT, SONAGI_GRAPH_REDIS_KEY_PREFIX,
+  DOCKER, LANGGRAPH, PYTHON, GH, ZSTD
 EOF
 }
 
@@ -389,7 +393,12 @@ run_langgraph() {
     # compose 프로젝트 이름은 디렉터리 이름에서 나온다. 배포 클론 이름이
     # 바뀌어도 기존 스택(sonagi-graph)을 그대로 교체하도록 고정한다.
     # 로컬에 로드한 이미지를 쓴다. --pull(기본값)이면 GHCR에서 당기려다 실패한다.
-    COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT" \
+    #
+    # Redis 큐 네임스페이스(GRAPH-143 §5b): 접두사가 비어 있으면 접두사 없는
+    # 두 번째 스택이 운영 큐에 합류해 워커를 가로챈다. 운영은 접두사를 켜는 것을
+    # 권장한다(SONAGI_GRAPH_REDIS_KEY_PREFIX=sonagi-graph). compose가 env로 읽는다.
+    LANGGRAPH_REDIS_KEY_PREFIX="${REDIS_KEY_PREFIX:-}" \
+      COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT" \
       "$LANGGRAPH" up -p 8123 -d docker-compose.deploy.yml \
       --image "$ref" --no-pull --wait --recreate
   )

@@ -285,6 +285,12 @@ class SourceContractTest(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT"', text)
 
+    def test_redis_key_prefix_is_forwarded(self):
+        # GRAPH-143 §5b: 접두사를 compose에 넘겨야 운영 큐가 격리된다.
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('REDIS_KEY_PREFIX="${SONAGI_GRAPH_REDIS_KEY_PREFIX:-}"', text)
+        self.assertIn('LANGGRAPH_REDIS_KEY_PREFIX="${REDIS_KEY_PREFIX:-}"', text)
+
     def test_rollback_prepares_checkout(self):
         text = SCRIPT.read_text(encoding="utf-8")
         rollback = text.split("ROLLBACK_TAG=", 1)[1]

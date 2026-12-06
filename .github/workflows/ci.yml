@@ -45,6 +45,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      # 콘택트 시트 한글 두부 회귀(GRAPH-143): 러너에 한글 글꼴이 없으면
+      # Pillow 기본 글꼴(Aileron)로 떨어져 ▯가 된다. 운영 이미지와 같은 나눔
+      # 글꼴을 설치해 테스트가 실제 렌더 경로를 검증하게 한다.
+      - name: 한글 글꼴 (fonts-nanum)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fonts-nanum
+
       - name: Install test deps
         run: python3 -m pip install --quiet pytest -e .
 
@@ -57,7 +63,7 @@ jobs:
           SONAGI_ASSETS_DIR: ${{ github.workspace }}/sonagi-assets
           MDS_TOKENS_DIR: ${{ github.workspace }}/mindulle-design-system/packages/tokens
         run: |
-          python3 -m pytest -q \
+          python3 -m pytest -q -rs \
             --ignore=sonagi-assets \
             --ignore=mindulle-design-system \
             --deselect test_design_ops.py::test_full_design_ops_pipeline

@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from graphs.profiles import base
+from graphs.profiles import board as board_module
 from graphs.profiles import contact_sheet
 from graphs.profiles import web as web_profile
 
@@ -126,6 +127,140 @@ def test_missing_png_gets_placeholder_not_crash(tmp_path):
     assert row["count"] == 1
     assert row["rendered"] == 0
     assert row["missing"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 한글 두부(▯) 회귀 — GRAPH-143 §5b 연계 contact_sheet 버그
+# ---------------------------------------------------------------------------
+
+
+def _hangul_items(tmp_path, count=3):
+    titles = ["숙소의 아침", "린넨 콘솔", "차분한 여백", "비 오는 날의 차"]
+    items = []
+    for index in range(count):
+        png = tmp_path / f"hangul-{index}.png"
+        Image.new("RGB", (120, 160), (240, 240, 238)).save(png, "PNG")
+        title = titles[index % len(titles)]
+        items.append(
+            {
+                "id": f"{title}-desktop-light",
+                "png": str(png),
+                "style": title,
+                "theme": "light",
+            }
+        )
+    return items
+
+
+def _hangul_font_available() -> bool:
+    """시스템에 한글을 그릴 수 있는 글꼴이 있는지 확인한다(테스트 가드)."""
+    from graphs.profiles import board as board_module
+
+    for path in board_module.BOLD_FONTS + board_module.REGULAR_FONTS:
+        if Path(path).is_file() and board_module._font_covers_hangul(path):
+            return True
+    return False
+
+
+def test_contact_sheet_renders_hangul_without_tofu(tmp_path):
+    """한글 제목·라벨·브리프를 시트에 그려도 두부가 없어야 한다.
+
+    한글 글리프가 없는 글꼴로 떨어지면 `hangul_ok`가 False가 되고 `tofu_texts`에
+    문제 문자열이 담긴다. 이 테스트는 그 회귀를 직접 잡는다(GRAPH-143).
+    CI는 `fonts-nanum`을 설치하므로 건너뛰지 않는다.
+    """
+    if not _hangul_font_available():
+        pytest.skip("한글 글꼴이 없는 환경 — CI는 fonts-nanum을 설치한다")
+    board_module._font_covers_hangul.cache_clear()
+
+    row = contact_sheet.compose(
+        _hangul_items(tmp_path),
+        out=tmp_path / "sheet.png",
+        run_id="entry-hangul",
+        seed="hangul",
+        brief="숙소의 아침 — 차분한 린넨 콘솔",
+    )
+
+    assert row["hangul_ok"] is True, row["tofu_texts"]
+    assert row["tofu_texts"] == []
+    assert row["font_fallback"] is False
+    # 실제로 그린 한글 문자열이 결과에 남는다.
+    assert "숙소의 아침" in row["hangul_texts"]
+    assert "숙소의 아침" in row["labels"][0]["id"]
+    assert Path(row["path"]).is_file()
+    assert Image.open(row["path"]).size == (row["width"], row["height"])
+
+
+def test_contact_sheet_hangul_detection_flags_ascii_only_font(tmp_path, monkeypatch):
+    """ASCII 전용 글꼴만 있으면 조용히 ▯로 두지 않고 결과에 드러낸다."""
+    monkeypatch.setattr(
+        board_module,
+        "REGULAR_FONTS",
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",),
+    )
+    monkeypatch.setattr(
+        board_module,
+        "BOLD_FONTS",
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",),
+    )
+    board_module._font_covers_hangul.cache_clear()
+
+    row = contact_sheet.compose(
+        _hangul_items(tmp_path, 1),
+        out=tmp_path / "sheet.png",
+        run_id="entry-hangul",
+        brief="숙소의 아침",
+    )
+
+    assert row["hangul_ok"] is False
+    assert row["tofu_texts"]
+    # 시트 자체는 끝까지 만들어진다(보조 산출물이 실행을 막지 않는다).
+    assert Path(row["path"]).is_file()
+
+
+def test_contact_sheet_ascii_input_stays_hangul_ok(tmp_path, monkeypatch):
+    """한글이 없는 입력은 두부 검사를 통과한다(오탐 방지)."""
+    png = tmp_path / "ascii.png"
+    Image.new("RGB", (120, 160), (240, 240, 238)).save(png, "PNG")
+    monkeypatch.setattr(
+        board_module,
+        "REGULAR_FONTS",
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",),
+    )
+    monkeypatch.setattr(
+        board_module,
+        "BOLD_FONTS",
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",),
+    )
+    board_module._font_covers_hangul.cache_clear()
+    row = contact_sheet.compose(
+        [{"id": "style-1-desktop-light", "png": str(png), "style": "style-1"}],
+        out=tmp_path / "sheet.png",
+        run_id="entry-ascii",
+        brief="HOSTANDARD landing",
+    )
+    board_module._font_covers_hangul.cache_clear()
+
+    assert row["hangul_texts"] == []
+    assert row["hangul_ok"] is True
+
+
+def test_font_covers_detects_hangul_glyphs():
+    """영문 글꼴은 한글을 못 그리지만, 나눔 글꼴은 그린다(환경 가드)."""
+    from PIL import ImageFont
+
+    hangul_font = "/usr/share/fonts/truetype/nanum/NanumSquareR.ttf"
+    if not Path(hangul_font).is_file():
+        pytest.skip("나눔 글꼴이 없는 환경")
+    font = ImageFont.truetype(hangul_font, 20)
+    assert board_module.font_covers(font, "숙소의 아침") is True
+
+    dejavu = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    if not Path(dejavu).is_file():
+        pytest.skip("DejaVu 글꼴이 없는 환경")
+    ascii_font = ImageFont.truetype(dejavu, 20)
+    assert board_module.font_covers(ascii_font, "숙소의 아침") is False
+    assert board_module.font_covers(ascii_font, "HOSTANDARD") is True
 
 
 # ---------------------------------------------------------------------------

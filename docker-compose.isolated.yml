@@ -1,0 +1,48 @@
+# 사이드바이사이드(리허설·검증) LangGraph 스택용 compose 오버레이.
+#
+# 운영 스택과 **같은 호스트**에서 두 번째 LangGraph API를 띄울 때 쓴다. 목적은
+# 하나다 — 리허설 스레드가 운영 워커에게서 실행(claim)되지 않게 하는 것.
+#
+# 왜 필요한가 (GRAPH-143 §5b)
+# --------------------------
+# `langgraph up`이 만드는 기본 compose는 REDIS_URI를 `redis://langgraph-redis:6379`
+# 로 고정한다. 컨테이너 별칭은 compose **프로젝트**마다 같으므로, 두 번째 스택이
+# 그대로 뜨면 운영 Redis의 `run:queue:threads`에 합류한다. 그러면 운영 워커가
+# 리허설 스레드를 먼저 집어가 9분간 pending으로 매달린다(실측 재현).
+#
+# LangGraph Server가 실제로 지원하는 격리 수단(문서·이미지 바이너리로 확인):
+#   - REDIS_KEY_PREFIX   같은 Redis 인스턴스를 여러 배포가 공유할 때 키를 나눈다.
+#                        (기본값 '' — 비우면 그대로 충돌한다)
+#   - REDIS_URI 의 DB 번호 (redis://host:6379/2) — 별도 DB. Redis Cluster는 불가.
+#   - 별 Redis 인스턴스/네트워크 (가장 확실)
+# 존재하지 않는 변수(LANGGRAPH_QUEUE_PREFIX, LANGGRAPH_REDIS_*)는 쓰지 않는다.
+#
+# 사용:
+#   LANGGRAPH_ISOLATED_PROJECT=sonagi-rehearsal \
+#   LANGGRAPH_REDIS_KEY_PREFIX=rehearsal-1 \
+#   langgraph up -p 8124 --postgres-uri "$REHEARSAL_DB_URI" \
+#     -d docker-compose.isolated.yml --no-pull --wait
+#
+# 세 값 모두 **필수**다(`:?`). 하나라도 비면 compose가 즉시 실패한다 —
+# 조용히 운영 큐에 합류하는 사고를 막는 게 이 파일의 존재 이유다.
+#
+# 자세한 절차와 실측 근거: docs/ISOLATED_STACKS.md
+
+name: ${LANGGRAPH_ISOLATED_PROJECT:?set LANGGRAPH_ISOLATED_PROJECT to a unique compose project name}
+
+services:
+  langgraph-redis:
+    # 이 프로젝트 전용 Redis. 운영 Redis와 컨테이너를 공유하지 않는다.
+    # (프로젝트별 네트워크라 별칭이 같아도 서로 보이지 않는다.)
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  langgraph-api:
+    environment:
+      # 자기 프로젝트의 Redis만 본다. 운영 Redis 호스트를 적어 넣지 말 것.
+      REDIS_URI: redis://langgraph-redis:6379
+      # 같은 Redis를 inevitably 공유하게 되더라도(예: DB 번호만 나눈 경우) 키가
+      # 섞이지 않도록 접두사를 반드시 붙인다.
+      REDIS_KEY_PREFIX: ${LANGGRAPH_REDIS_KEY_PREFIX:?set LANGGRAPH_REDIS_KEY_PREFIX to a unique prefix, e.g. rehearsal-1}
+      # 리허설은 운영 워커 수를 낮게 잡아 호스트 자원을 지킨다.
+      N_WORKERS: "1"
+      N_JOBS_PER_WORKER: "4"
