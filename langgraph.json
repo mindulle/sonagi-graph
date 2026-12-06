@@ -20,7 +20,7 @@
     "design_critique": "./graphs/design_critique_graph.py:graph"
   },
   "dockerfile_lines": [
-    "RUN apt-get update && apt-get install -y --no-install-recommends openssh-client rsync && rm -rf /var/lib/apt/lists/*"
+    "RUN apt-get update && apt-get install -y --no-install-recommends openssh-client rsync fonts-nanum && rm -rf /var/lib/apt/lists/*"
   ],
   "python_version": "3.11"
 }

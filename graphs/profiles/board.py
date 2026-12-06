@@ -6,14 +6,27 @@
 Pillow만 쓴다. 위치·색·글꼴 크기는 상수이고 시각·난수·타임스탬프를 쓰지 않으므로
 같은 입력이면 같은 보드가 나온다. 글꼴을 하나도 읽지 못하면 Pillow 기본 글꼴로
 떨어지고 그 사실(`font_fallback`)을 결과에 남긴다.
+
+한글 두부(▯) 방지: Pillow 기본 글꼴(Aileron)에는 한글 글리프가 없다. 그래서
+글꼴을 고를 때 **필요한 문자를 실제로 그릴 수 있는지**(cmap) 먼저 확인하고,
+한글을 그릴 수 있는 후보를 ASCII 전용 후보보다 앞세운다. 호출부는
+`font_covers()`로 사후 확인할 수 있다. 이미지 자체에도 나눔 글꼴을 넣으므로
+호스트 폰트 마운트가 없는 런타임(리허설·CI·사이드바이사이드)에서도 한글이 산다.
 """
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Tuple
 
 BOARD_SIZE: Tuple[int, int] = (1920, 1080)
+
+#: 글꼴 후보가 그릴 수 있어야 하는 한글 프로브. 이 글자들이 없으면 라벨이
+#: 두부(▯)로 떨어진다. `가`(첫 음절)·`힣`(끝 음절)·대표 완성형을 쓴다.
+HANGUL_PROBE = "가힣숙소린넨"
+#: Pillow가 미지원 문자에 쓰는 대체 글리프. 두부 판별에 쓴다.
+TOFU_CODEPOINT = "\U0010fffd"
 
 PAPER = (247, 245, 240)
 INK = (26, 25, 23)
@@ -23,11 +36,13 @@ RULE = (214, 209, 200)
 PANEL = (255, 255, 255)
 
 #: 로컬 마운트 → 배포 이미지 순. 앞에서부터 읽히는 첫 글꼴을 쓴다.
+#: DejaVu·Liberation는 폴백이지만 한글이 없다 — cmap 검사가 뒤로 미룬다.
 REGULAR_FONTS: Tuple[str, ...] = (
     "/usr/share/fonts/local/NanumSquareR.ttf",
     "/usr/share/fonts/truetype/nanum/NanumSquareR.ttf",
     "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/nanum/NanumBarunGothic.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
 )
@@ -36,18 +51,75 @@ BOLD_FONTS: Tuple[str, ...] = (
     "/usr/share/fonts/truetype/nanum/NanumSquareB.ttf",
     "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/nanum/NanumBarunGothicBold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
 )
 
 
+@lru_cache(maxsize=8)
+def _font_covers_hangul(path: str) -> bool:
+    """글꼴 파일의 cmap에 한글 프로브가 모두 있는지 확인한다(캐시).
+
+    fontTools가 없거나 파일을 못 읽으면 보수적으로 True를 돌려준다 — 뒤의
+    Pillow 렌더가 실제 결과를 결정하고, 여기서 예외를 내지는 않는다.
+    """
+    try:
+        from fontTools.ttLib import TTCollection, TTFont
+
+        suffix = Path(path).suffix.lower()
+        if suffix == ".ttc":
+            collection = TTCollection(path, lazy=True)
+            try:
+                cmap = collection.fonts[0].getBestCmap() if collection.fonts else {}
+            finally:
+                collection.close()
+        else:
+            font = TTFont(path, lazy=True)
+            try:
+                cmap = font.getBestCmap()
+            finally:
+                font.close()
+        if not cmap:
+            return False
+        return all(ord(char) in cmap for char in HANGUL_PROBE)
+    except Exception:  # noqa: BLE001 - 판정 실패는 렌더를 막지 않는다
+        return True
+
+
+def font_covers(font, text: str) -> bool:
+    """이미 만든 Pillow 글꼴이 `text`를 두부 없이 그릴 수 있는지 확인한다.
+
+    미지원 글자는 Pillow가 두부 글리프(U+10FFFD)로 대체하므로, 같은 마스크가
+    나오는지 비교한다. 폰트 마스크를 지원하지 않는 환경에서는 보수적으로 True.
+    """
+    try:
+        tofu = font.getmask(TOFU_CODEPOINT)
+        for char in str(text or ""):
+            if char.isspace():
+                continue
+            mask = font.getmask(char)
+            if (mask.size, bytes(mask)) == (tofu.size, bytes(tofu)):
+                return False
+        return True
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _load_font(size: int, *, bold: bool = False):
-    """글꼴 하나를 읽는다. 전부 실패하면 (기본 글꼴, None)을 돌려준다."""
+    """글꼴 하나를 읽는다. 전부 실패하면 (기본 글꼴, None)을 돌려준다.
+
+    한글을 그릴 수 있는 후보를 먼저 쓴다. 로컬 마운트(NanumSquare)가 없어도
+    이미지에 넣은 나눔 글꼴로 떨어져 두부가 나오지 않는다.
+    """
     from PIL import ImageFont
 
-    for path in BOLD_FONTS if bold else REGULAR_FONTS:
-        if not Path(path).is_file():
-            continue
+    candidates = BOLD_FONTS if bold else REGULAR_FONTS
+    existing = [path for path in candidates if Path(path).is_file()]
+    # 한글 지원 후보 우선, 그 안에서는 선언 순서 유지(결정론).
+    ordered = [path for path in existing if _font_covers_hangul(path)]
+    ordered += [path for path in existing if path not in ordered]
+    for path in ordered:
         try:
             return ImageFont.truetype(path, size=size), str(path)
         except OSError:

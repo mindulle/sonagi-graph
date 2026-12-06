@@ -9,6 +9,9 @@
 - 시각·난수·타임스탬프를 쓰지 않는다. 같은 입력이면 같은 바이트가 나온다.
 - 글꼴을 하나도 읽지 못하면 Pillow 기본 글꼴로 떨어지고(`font_fallback`)
   그 사실을 결과에 남긴다. board와 같은 글꼴 후보·헬퍼를 재사용한다.
+- 한글 두부(▯) 방지: 고른 글꼴이 **실제로 그린 문자열**을 감당하는지
+  (`board.font_covers`) 확인해 `hangul_ok`·`tofu_texts`로 남긴다. 라벨·브리프가
+  한글인데 글꼴에 글리프가 없으면 조용히 ▯▯로 두지 않고 결과에 드러낸다.
 
 사용::
 
@@ -122,6 +125,36 @@ def _draw_label(
     id_height = board_module._line_height(id_font)
     draw.text((x, y + id_height + 6), meta_text, font=meta_font, fill=MUTED)
     return {"id": id_text, "meta": meta_text}
+
+
+def _hangul_texts(
+    items: Sequence[Mapping[str, Any]],
+    *,
+    title: str,
+    run_id: str,
+    seed: str,
+    brief_line: str,
+    labels: Sequence[Mapping[str, str]],
+) -> List[str]:
+    """시트에 실제로 그린 문자열 중 한글을 담은 것만 모은다(두부 판정용).
+
+    라벨 dict의 id·meta, 제목, meta_line, 브리프 첫 줄을 대상으로 한다. 썸네일
+    안의 '렌더 없음' 문구도 포함한다(한글이므로). 모든 라벨이 ASCII면 빈 목록.
+    """
+    texts: List[str] = [title, run_id, seed, brief_line]
+    for item in items:
+        for key in ("style", "theme", "direction"):
+            value = item.get(key)
+            if value:
+                texts.append(str(value))
+    for label in labels:
+        texts.append(label.get("id") or "")
+        texts.append(label.get("meta") or "")
+    if any(not item.get("png") for item in items):
+        texts.append("렌더 없음")
+    return [
+        text for text in texts if text and any("\uac00" <= c <= "\ud7a3" for c in text)
+    ]
 
 
 def _draw_thumb(
@@ -300,6 +333,46 @@ def compose(
     fallback = any(path is None for path in paths)
     primary = next((Path(path).name for path in paths if path), "pillow-default")
 
+    # --- 한글 두부 검사 ---------------------------------------------------
+    # 실제로 그린 문자열을 각 글꼴이 감당하는지 사후 확인한다. 운영 로그에
+    # `font_fallback: false`여도 기본 글꼴(Aileron)이면 한글이 ▯가 된다 —
+    # 그 구멍을 `hangul_ok`/`tofu_texts`로 드러낸다.
+    brief_drawn = (
+        _ellipsize_width(draw, first_line, brief_font, width - MARGIN * 2)
+        if first_line
+        else ""
+    )
+    hangul_texts = _hangul_texts(
+        items,
+        title=title,
+        run_id=run_id,
+        seed=seed,
+        brief_line=brief_drawn,
+        labels=labels,
+    )
+    checked = (
+        (title_font, title),
+        (meta_font, meta_line),
+        (brief_font, brief_drawn),
+        (label_id_font, " ".join(label["id"] for label in labels)),
+        (label_meta_font, " ".join(label["meta"] for label in labels)),
+    )
+    tofu_texts = [
+        text
+        for font, text in checked
+        if text and not board_module.font_covers(font, text)
+    ]
+    hangul_ok = not tofu_texts
+    if not hangul_ok:
+        import sys
+
+        print(
+            "[contact_sheet] 경고: 고른 글꼴이 한글을 그리지 못합니다(▯ 대체). "
+            f"font={primary} — 이미지에 fonts-nanum을 넣거나 /usr/share/fonts를 "
+            "마운트하세요: " + ", ".join(text[:24] for text in tofu_texts[:3]),
+            file=sys.stderr,
+        )
+
     return {
         "path": str(out),
         "width": width,
@@ -315,6 +388,9 @@ def compose(
         "seed": seed,
         "font": primary,
         "font_fallback": fallback,
+        "hangul_ok": hangul_ok,
+        "hangul_texts": hangul_texts,
+        "tofu_texts": tofu_texts,
         "diversity": diversity_info,
     }
 
