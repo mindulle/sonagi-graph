@@ -44,6 +44,18 @@ _FAST_SKIP_DIRS = {
 
 _MAX_SOURCE_BYTES = 512 * 1024
 
+# 프레임워크 스캐폴딩 기본 자산(GRAPH-139).
+# Next.js `create-next-app`이 public/에 깔아 두는 스타터 자산은 우리 디자인이
+# 아니므로, 룰셋 scope.exclude에 적혀 있지 않아도 항상 검사에서 뺀다.
+# (blog-sonagi-space에서 이 5개가 전체 발견의 25%를 차지하던 오탐)
+FRAMEWORK_SCAFFOLD_GLOBS: Tuple[str, ...] = (
+    "**/public/file.svg",
+    "**/public/globe.svg",
+    "**/public/next.svg",
+    "**/public/vercel.svg",
+    "**/public/window.svg",
+)
+
 
 def load_severity_map(rules_dir: Path) -> Dict[str, Any]:
     """severity_map.json을 로드한다. 파일이 없으면 빈 맵과 기본값만 반환한다."""
@@ -131,10 +143,25 @@ def find_exception_match(
     rule: Dict[str, Any],
     global_excludes: List[str],
 ) -> Optional[Dict[str, str]]:
-    """전역 exclude 또는 규칙의 exceptions(glob + reason + basis)에 걸리면 해당 항목을 반환한다."""
+    """전역 exclude 또는 규칙의 exceptions(glob + reason + basis)에 걸리면 해당 항목을 반환한다.
+
+    프레임워크 스캐폴딩 자산(FRAMEWORK_SCAFFOLD_GLOBS)은 규칙별 exceptions보다
+    먼저 룰셋 전체 기본값으로 제외한다(GRAPH-139).
+    """
     for pat in global_excludes:
         if matches_glob(rel_path, pat):
-            return {"glob": pat, "reason": "global_scope_exclude", "basis": "ruleset.scope.exclude"}
+            return {
+                "glob": pat,
+                "reason": "global_scope_exclude",
+                "basis": "ruleset.scope.exclude",
+            }
+    for pat in FRAMEWORK_SCAFFOLD_GLOBS:
+        if matches_glob(rel_path, pat):
+            return {
+                "glob": pat,
+                "reason": "framework_scaffolding_asset",
+                "basis": "GRAPH-139 / Next.js create-next-app starters",
+            }
     for exc in rule.get("exceptions") or []:
         if not isinstance(exc, dict):
             continue
@@ -203,55 +230,224 @@ def _collect_source_files(candidate: Dict[str, Any]) -> Optional[Dict[str, str]]
     return None
 
 
-_CSS_COLOR_ONLY_PROPS = frozenset(
+# :hover 규칙의 "내용/상호작용 노출" 속성(GRAPH-139).
+# 이 속성들을 바꾸는 hover만 sticky-hover 위험이 있는 노출형 인터랙션으로 본다
+# (툴팁·팝오버·아코디언처럼 hover로 내용이 드러나는 컴포넌트).
+# 색·배경·테두리 색·text-decoration·opacity·그림자·필터·미세 transform 같은
+# "피드백"만 바꾸는 링크/버튼 hover는 터치에서도 무해하므로 예외한다.
+_HOVER_DISCLOSURE_PROPS = frozenset(
     {
-        "color",
-        "background",
-        "background-color",
-        "border-color",
-        "border-top-color",
-        "border-right-color",
-        "border-bottom-color",
-        "border-left-color",
-        "outline-color",
-        "text-decoration-color",
-        "caret-color",
-        "fill",
-        "stroke",
+        "display",
+        "visibility",
+        "max-height",
+        "max-width",
+        "height",
+        "width",
+        "grid-template",
+        "grid-template-rows",
+        "grid-template-columns",
+        "clip-path",
+        "content",
+        "pointer-events",
     }
 )
 
 
-def _is_color_only_css_hover(lines: List[str], match_idx: int, max_scan_lines: int = 40) -> bool:
-    """CSS :hover 규칙 블록이 색상 관련 속성만 변경하면 True를 반환한다."""
-    chunk = "\n".join(lines[match_idx : min(len(lines), match_idx + max_scan_lines)])
-    brace_open = chunk.find("{")
-    if brace_open == -1:
-        return False
+def _css_block_body(text: str, brace_open: int) -> Optional[str]:
+    """`{` 위치에서 시작하는 CSS 블록의 본문을 중괄호 균형으로 잘라 반환한다."""
+    if brace_open < 0 or brace_open >= len(text) or text[brace_open] != "{":
+        return None
     depth = 0
-    brace_close = -1
-    for i in range(brace_open, len(chunk)):
-        ch = chunk[i]
+    for i in range(brace_open, len(text)):
+        ch = text[i]
         if ch == "{":
             depth += 1
         elif ch == "}":
             depth -= 1
             if depth == 0:
-                brace_close = i
-                break
-    if brace_close == -1:
+                return text[brace_open + 1 : i]
+    return None
+
+
+def _hover_block_discloses_content(
+    lines: List[str], match_idx: int, max_scan_lines: int = 40
+) -> bool:
+    """CSS :hover 규칙이 내용/상호작용을 노출하는 속성을 바꾸면 True(=발견)."""
+    chunk = "\n".join(lines[match_idx : min(len(lines), match_idx + max_scan_lines)])
+    brace_open = chunk.find("{")
+    if brace_open == -1:
         return False
-    body = chunk[brace_open + 1 : brace_close]
+    body = _css_block_body(chunk, brace_open)
+    if body is None:
+        return False
     body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
-    props: List[str] = []
     for decl in body.split(";"):
         decl = decl.strip()
         if not decl or ":" not in decl:
             continue
         prop = decl.split(":", 1)[0].strip().lower()
-        if prop:
-            props.append(prop)
-    return bool(props) and all(p in _CSS_COLOR_ONLY_PROPS for p in props)
+        if prop in _HOVER_DISCLOSURE_PROPS:
+            return True
+    return False
+
+
+# --- type.allcaps.tracking: 인라인 letterSpacing/letter-spacing 인식 (GRAPH-139) ---
+
+_TRACKING_DECL_RE = re.compile(
+    r"letter[\s_-]?[sS]pacing['\"]?\s*:\s*(?P<value>\"[^\"]*\"|'[^']*'|[^;,}\)]+)",
+)
+_SPREAD_RE = re.compile(r"\.\.\.\s*(?P<name>[A-Za-z_$][\w$]*)")
+_STYLE_IDENT_RE = re.compile(r"style\s*=\s*\{\s*(?P<name>[A-Za-z_$][\w$]*)\s*\}")
+
+
+def _tracking_value_is_positive(raw: str) -> bool:
+    """`0.05em`은 True, `0`/`0px`/`normal`/음수는 False. 토큰(var) 참조는 의도로 본다."""
+    val = raw.strip().strip("'\"").strip()
+    if not val:
+        return False
+    lowered = val.lower()
+    if lowered in ("normal", "initial", "inherit", "unset", "revert"):
+        return False
+    if lowered.startswith("var(") or lowered.startswith("calc("):
+        return True  # 명시적 토큰 참조는 자간을 지정한 것으로 본다
+    m = re.match(r"[-+]?(?:\d+\.?\d*|\.\d+)", val)
+    if not m:
+        return False
+    try:
+        number = float(m.group(0))
+    except ValueError:
+        return False
+    return number > 0
+
+
+def _text_has_positive_tracking(text: str) -> bool:
+    for match in _TRACKING_DECL_RE.finditer(text):
+        if _tracking_value_is_positive(match.group("value")):
+            return True
+    return False
+
+
+def _const_object_body(content: str, name: str) -> Optional[str]:
+    """`const NAME = {...}` 또는 `const NAME: T = {...}`의 객체 본문을 반환한다."""
+    pattern = re.compile(
+        r"(?:const|let|var)\s+" + re.escape(name) + r"\s*(?::[^=]+)?=\s*\{"
+    )
+    match = pattern.search(content)
+    if match is None:
+        return None
+    brace_open = match.end() - 1
+    return _css_block_body(content, brace_open)
+
+
+def _constant_has_tracking(
+    content: str, name: str, seen: Optional[set] = None, depth: int = 0
+) -> bool:
+    """로컬 스타일 상수(스프레드 포함)가 양수 자간을 담고 있는지 확인한다."""
+    if depth > 4:
+        return False
+    seen = seen or set()
+    if name in seen:
+        return False
+    seen.add(name)
+    body = _const_object_body(content, name)
+    if body is None:
+        return False
+    if _text_has_positive_tracking(body):
+        return True
+    for spread in _SPREAD_RE.finditer(body):
+        if _constant_has_tracking(content, spread.group("name"), seen, depth + 1):
+            return True
+    return False
+
+
+def _jsx_tag_at(text: str, pos: int) -> Optional[str]:
+    """`pos`를 포함하는 JSX 여는 태그(`<div ...>`)의 텍스트를 찾는다."""
+    search_end = pos
+    tag_start = -1
+    while search_end > 0:
+        candidate = text.rfind("<", 0, search_end)
+        if candidate == -1:
+            return None
+        nxt = text[candidate + 1] if candidate + 1 < len(text) else ""
+        if not (nxt.isalpha() or nxt == "/"):
+            search_end = candidate
+            continue
+        tag_start = candidate
+        break
+    if tag_start == -1:
+        return None
+
+    quote = ""
+    brace = 0
+    paren = 0
+    i = tag_start + 1
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+        elif ch == ">" and brace == 0 and paren == 0:
+            if i > 0 and text[i - 1] == "=":  # 화살표 `=>`의 `>`는 태그 끝이 아니다
+                i += 1
+                continue
+            return text[tag_start : i + 1]
+        i += 1
+    return None
+
+
+def _jsx_has_positive_tracking(content: str, pos: int) -> bool:
+    """JSX 요소가 직접 또는 스프레드 상수로 양수 자간을 지정했는지 확인한다."""
+    tag = _jsx_tag_at(content, pos)
+    if tag is None:
+        return False
+    if _text_has_positive_tracking(tag):
+        return True
+    identifiers = {m.group("name") for m in _SPREAD_RE.finditer(tag)}
+    identifiers.update(m.group("name") for m in _STYLE_IDENT_RE.finditer(tag))
+    return any(_constant_has_tracking(content, name) for name in identifiers)
+
+
+# --- ui.icon.hardcoded: 문자열/템플릿 안의 데이터 SVG 면제 (GRAPH-139) ---
+
+
+def _svg_is_in_string_literal(content: str, pos: int) -> bool:
+    """`pos`의 hex 색상이 데이터 문자열(스티커 팔레트/템플릿) 안 SVG에 있으면 True."""
+    svg_pos = content.rfind("<svg", 0, pos + 1)
+    if svg_pos == -1:
+        return False
+    # 1) `<svg` 바로 앞이 따옴표면 단일행 문자열 SVG
+    j = svg_pos - 1
+    while j >= 0 and content[j] in " \t\r\n":
+        j -= 1
+    if j >= 0 and content[j] in ("'", '"', "`"):
+        return True
+    # 2) 아직 닫히지 않은 백틱 템플릿 리터럴 안이면 데이터 SVG
+    backticks = 0
+    k = 0
+    while k < svg_pos:
+        ch = content[k]
+        if ch == "\\":
+            k += 2
+            continue
+        if ch == "`":
+            backticks += 1
+        k += 1
+    return backticks % 2 == 1
 
 
 def _evaluate_grep_rule(
@@ -289,6 +485,9 @@ def _evaluate_grep_rule(
     findings: List[Dict[str, str]] = []
     rule_id = str(rule.get("id", "unknown"))
     fix_msg = str(rule.get("fix", f"{rule_id} 규칙을 충족하도록 수정하세요."))
+    skip_positive_tracking = bool(rule.get("skip_if_positive_tracking"))
+    skip_string_svg = bool(rule.get("skip_if_string_literal_svg"))
+    hover_disclosure_only = bool(rule.get("hover_disclosure_only"))
 
     for rel_path, content in sorted(source_files.items()):
         if global_includes and not matches_any_glob(rel_path, global_includes):
@@ -300,6 +499,12 @@ def _evaluate_grep_rule(
         if negate_re is not None and negate_re.search(content):
             continue
 
+        line_offsets: List[int] = []
+        content_offset = 0
+        for raw_line in content.splitlines(keepends=True):
+            line_offsets.append(content_offset)
+            content_offset += len(raw_line)
+
         lines = content.splitlines()
         for idx, line in enumerate(lines):
             if not pattern_re.search(line):
@@ -310,7 +515,16 @@ def _evaluate_grep_rule(
                 window = "\n".join(lines[start:end])
                 if line_negate_re.search(window):
                     continue
-            if rule.get("ignore_color_only_css_hover") and _is_color_only_css_hover(lines, idx):
+            line_start = line_offsets[idx] if idx < len(line_offsets) else 0
+            match = pattern_re.search(line)
+            match_pos = line_start + (match.start() if match else 0)
+            if skip_positive_tracking and _jsx_has_positive_tracking(
+                content, match_pos
+            ):
+                continue
+            if skip_string_svg and _svg_is_in_string_literal(content, match_pos):
+                continue
+            if hover_disclosure_only and not _hover_block_discloses_content(lines, idx):
                 continue
             findings.append(
                 {
