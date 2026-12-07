@@ -373,11 +373,11 @@
         "**/*.js"
       ],
       "pattern": "\\buppercase\\b",
-      "line_negate": "tracking-|letterSpacing\\s*:(?!\\s*['\\\"]?(?:0(?:px|em|rem)?|normal)['\\\"]?(?:\\s*[,;}]|$))|letter-spacing\\s*:(?!\\s*['\\\"]?(?:0(?:px|em|rem)?|normal)['\\\"]?(?:\\s*[,;}]|$))",
+      "line_negate": "tracking-",
       "jakub_severity": "LOW",
       "source": "better-typography / Letter-spacing by size",
       "fix": "대문자(uppercase) 라벨에는 자간(tracking-wider 등)을 추가해 가독성을 확보하세요.",
-      "note": "JSX/TSX AST 파서 부재(subprocess 0 원칙)로 grep 규칙으로 하향",
+      "note": "JSX/TSX AST 파서 부재(subprocess 0 원칙)로 grep 규칙으로 하향. 인라인 letterSpacing/letter-spacing(양수)과 스프레드 상수는 skip_if_positive_tracking으로 면제한다 (GRAPH-139).",
       "exceptions": [
         {
           "glob": "**/*.test.*",
@@ -390,7 +390,8 @@
           "basis": "jakub-ruleset.draft.json scope.exclude"
         }
       ],
-      "context_lines": 2
+      "context_lines": 2,
+      "skip_if_positive_tracking": true
     },
     {
       "id": "motion.transition.all",
@@ -1251,7 +1252,7 @@
       "jakub_severity": "MEDIUM",
       "source": "better-ui / One SVG, recolored per state",
       "fix": "아이콘 SVG의 하드코딩된 hex 색상을 currentColor로 교체하세요.",
-      "note": "JSX/TSX AST 파서 부재(subprocess 0 원칙)로 grep 규칙으로 하향 (순수 .svg는 ast 규칙 병행)",
+      "note": "JSX/TSX AST 파서 부재(subprocess 0 원칙)로 grep 규칙으로 하향 (순수 .svg는 ast 규칙 병행). 문자열/템플릿 안 데이터 SVG는 skip_if_string_literal_svg로 면제한다 (GRAPH-139).",
       "exceptions": [
         {
           "glob": "**/libraryIcons.tsx",
@@ -1279,7 +1280,7 @@
           "basis": "vendor asset exclusion"
         }
       ],
-      "line_negate": "(['\\\"`])\\s*<svg\\b"
+      "skip_if_string_literal_svg": true
     },
     {
       "id": "ui.svg.hardcoded.ast",
@@ -1390,7 +1391,8 @@
           "basis": "jakub-ruleset.draft.json scope.exclude"
         }
       ],
-      "ignore_color_only_css_hover": true
+      "hover_disclosure_only": true,
+      "note": "색·배경·테두리·text-decoration·opacity 등 피드백만 바꾸는 hover는 터치에서 무해하므로 제외하고, 내용/상호작용을 노출(display·visibility·max-height·grid-template·clip-path 등)하는 hover만 발견한다 (GRAPH-139)."
     },
     {
       "id": "ui.overlay.overscroll",

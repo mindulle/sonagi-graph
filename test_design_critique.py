@@ -590,11 +590,12 @@ def test_false_positive_tuning_graph_50_four_cases():
             "components/ZeroTracking.tsx": (
                 "export const Z = () => <div style={{ textTransform: 'uppercase', letterSpacing: '0' }}>ZERO</div>;"
             ),
-            # 3) ui.hover.media_query: 색상 전용 hover 제외, 비색상(transform/opacity) hover 유지
+            # 3) ui.hover.media_query: 색상/피드백 전용 hover 제외, 내용 노출(display) hover만 유지 (GRAPH-139)
             "app/globals.css": (
                 "a:hover { color: var(--brand); }\n"
                 ".link:hover,\n.prose a:hover {\n  color: #fff;\n  background-color: #1991b9;\n}\n"
                 ".card:hover { transform: translateY(-2px); }\n"
+                ".tip:hover .tip-body {\n  display: block;\n}\n"
             ),
             # 4) ui.icon.hardcoded: 데이터 상수 SVG 문자열 제외, JSX UI 아이콘 유지
             "src/AssetDrawer.tsx": (
@@ -635,11 +636,11 @@ def test_false_positive_tuning_graph_50_four_cases():
         for f in findings
     )
 
-    # 3) 색상 전용 hover 제외, transform hover(5행)만 탐지
+    # 3) 색상/피드백 hover 제외, 내용 노출(display) hover만 탐지
     hover_locs = [
         f["location"] for f in findings if f.get("rule_id") == "ui.hover.media_query"
     ]
-    assert len(hover_locs) == 1 and hover_locs[0].endswith("app/globals.css:7")
+    assert len(hover_locs) == 1 and hover_locs[0].endswith("app/globals.css:8")
 
     # 4) 데이터 상수 SVG(2행) 제외, JSX UI 아이콘(4행)만 탐지
     icon_locs = [
@@ -650,6 +651,219 @@ def test_false_positive_tuning_graph_50_four_cases():
     )
 
     # 정상 동작 유지: ReadingProgress.tsx transition-all
+    assert any(
+        f.get("rule_id") == "motion.transition.all"
+        and "ReadingProgress.tsx" in f["location"]
+        for f in findings
+    )
+
+
+# --------------------------------------------------------------------------- #
+# GRAPH-139: 4대 오탐 유형 소거 + 정상 2건 유지 회귀
+# --------------------------------------------------------------------------- #
+
+
+def _landing_ruleset():
+    from pathlib import Path
+
+    rules_dir = Path(mod.DEFAULT_CONFIG_DIR) / "rules"
+    landing = json.loads((rules_dir / "landing.json").read_text(encoding="utf-8"))
+    return rules_dir, landing
+
+
+def _eval(candidate, landing, rules_dir):
+    from graphs.design_critique_rules import evaluate_ruleset_for_candidate
+
+    findings, _ = evaluate_ruleset_for_candidate(
+        candidate, "candidate_a", landing, rules_dir=rules_dir
+    )
+    return findings
+
+
+def test_graph_139_framework_scaffold_excluded_even_without_scope_entry():
+    """Next.js 스타터 자산은 룰셋 scope에 없어도 기본 제외된다(GRAPH-139 유형 1)."""
+    rules_dir, landing = _landing_ruleset()
+    # scope에서 public/*.svg 제외를 지워도 프로그램 기본값이 잡아야 한다.
+    landing = dict(landing)
+    landing["scope"] = {
+        "exclude": [p for p in landing["scope"]["exclude"] if "/public/" not in p]
+    }
+    starters = {
+        f"public/{name}.svg": '<svg viewBox="0 0 24 24"><path fill="#000" d="M0 0"/></svg>'
+        for name in ("file", "globe", "next", "vercel", "window")
+    }
+    starters["public/custom-badge.svg"] = '<svg><path fill="#123456" d="M0 0"/></svg>'
+    # 이름이 같아도 public/이 아니면 템플릿 자산이 아니다.
+    starters["assets/logo/next.svg"] = '<svg><path fill="#000" d="M0 0"/></svg>'
+
+    locs = [
+        f["location"]
+        for f in _eval({"id": "A", "source_files": starters}, landing, rules_dir)
+    ]
+
+    for name in ("file", "globe", "next", "vercel", "window"):
+        assert not any(f"public/{name}.svg" in loc for loc in locs)
+    assert any("public/custom-badge.svg" in loc for loc in locs)
+    assert any("assets/logo/next.svg" in loc for loc in locs)
+
+
+def test_graph_139_inline_letter_spacing_recognized():
+    """인라인 letterSpacing/letter-spacing·스프레드 상수(양수)는 면제한다(GRAPH-139 유형 2)."""
+    rules_dir, landing = _landing_ruleset()
+    files = {
+        # 직접 style 객체
+        "components/Direct.tsx": (
+            'export const D = () => <p className="uppercase" '
+            "style={{ letterSpacing: '0.14em' }}>X</p>;"
+        ),
+        # 여러 줄에 걸친 style 객체
+        "components/Multi.tsx": (
+            "export const M = () => (\n"
+            '  <div className="uppercase"\n'
+            "    style={{\n"
+            "      color: 'var(--c)',\n"
+            "      letterSpacing: '0.05em',\n"
+            "    }}>Y</div>\n"
+            ");"
+        ),
+        # 스프레드 상수(MICRO 패턴)
+        "components/Spread.tsx": (
+            "const MICRO = { letterSpacing: '0.18em' };\n"
+            'export const S = () => <div style={{ ...MICRO }} className="uppercase">Z</div>;'
+        ),
+        # 스프레드가 다른 상수를 다시 스프레드
+        "components/Nested.tsx": (
+            "const MICRO = { letterSpacing: '0.18em' };\n"
+            "const RULE = { color: 'red', ...MICRO };\n"
+            'export const N = () => <div style={RULE} className="uppercase">N</div>;'
+        ),
+        # CSS-ish letter-spacing
+        "components/Css.tsx": (
+            'export const C = () => <span className="uppercase" '
+            "style={{ 'letter-spacing': '0.1em' }}>C</span>;"
+        ),
+    }
+    findings = _eval({"id": "A", "source_files": files}, landing, rules_dir)
+    tracking = [f for f in findings if f.get("rule_id") == "type.allcaps.tracking"]
+    assert tracking == []
+
+
+def test_graph_139_tracking_true_positive_and_zero_values_kept():
+    """자간이 없거나 0이면 계속 발견한다(GRAPH-139 정상 동작 유지)."""
+    rules_dir, landing = _landing_ruleset()
+    files = {
+        "components/WiredCopyNoteShape.tsx": (
+            "export const N = () => <div style={{ fontSize: '10px', "
+            "textTransform: 'uppercase' }}>NOTE</div>;"
+        ),
+        "components/Zero.tsx": (
+            "const Z = { letterSpacing: '0' };\n"
+            'export const ZC = () => <div style={{ ...Z }} className="uppercase">Z</div>;'
+        ),
+        "components/Normal.tsx": (
+            'export const NR = () => <p className="uppercase" '
+            "style={{ letterSpacing: 'normal' }}>N</p>;"
+        ),
+        "components/Negative.tsx": (
+            'export const NG = () => <p className="uppercase" '
+            "style={{ letterSpacing: '-0.02em' }}>N</p>;"
+        ),
+    }
+    findings = _eval({"id": "A", "source_files": files}, landing, rules_dir)
+    locs = [
+        f["location"] for f in findings if f.get("rule_id") == "type.allcaps.tracking"
+    ]
+    assert any("WiredCopyNoteShape.tsx" in loc for loc in locs)
+    assert any("Zero.tsx" in loc for loc in locs)
+    assert any("Normal.tsx" in loc for loc in locs)
+    assert any("Negative.tsx" in loc for loc in locs)
+
+
+def test_graph_139_hover_color_and_feedback_exempt_disclosure_flagged():
+    """색/피드백만 바꾸는 hover는 면제하고, 내용 노출 hover만 발견한다(GRAPH-139 유형 3)."""
+    rules_dir, landing = _landing_ruleset()
+    css = "\n".join(
+        [
+            "a:hover { color: var(--brand); }",  # 1: 색 전용 → 면제
+            ".link:hover { text-decoration: underline; }",  # 2: 밑줄 → 면제
+            ".btn:hover { background-color: red; opacity: .9; }",  # 3: 배경/불투명도 → 면제
+            ".card:hover { transform: translateY(-2px); }",  # 4: 미세 이동 → 면제
+            ".tip:hover .tip-body {",  # 5: 내용 노출 → 발견
+            "  display: block;",
+            "}",
+            ".panel:hover > .panel-extra {",  # 8: visibility 노출 → 발견
+            "  visibility: visible;",
+            "}",
+            ".acc:hover .acc-body {",  # 11: max-height 노출 → 발견
+            "  max-height: 400px;",
+            "}",
+            ".meta:hover {",  # 14: grid-template → 발견
+            "  grid-template-rows: 1fr;",
+            "}",
+        ]
+    )
+    findings = _eval(
+        {"id": "A", "source_files": {"app/globals.css": css}}, landing, rules_dir
+    )
+    lines = {
+        int(f["location"].rsplit(":", 1)[1])
+        for f in findings
+        if f.get("rule_id") == "ui.hover.media_query"
+    }
+    assert lines == {5, 8, 11, 14}
+
+
+def test_graph_139_icon_data_svg_exempt_chrome_icon_flagged():
+    """데이터 상수/템플릿 SVG는 면제하고, JSX UI 크롬 아이콘은 발견한다(GRAPH-139 유형 4)."""
+    rules_dir, landing = _landing_ruleset()
+    files = {
+        # 단일행 문자열 데이터 SVG → 면제
+        "src/Palette.tsx": (
+            "const SAMPLES = [\n"
+            "  { label: 'star', svg: '<svg viewBox=\"0 0 24 24\" "
+            'fill="#f59e0b"><path d="M0 0"/></svg>\' },\n'
+            "];\n"
+        ),
+        # 여러 줄 백틱 템플릿 데이터 SVG → 면제
+        "src/AssetDrawer.tsx": (
+            "const STICKERS = [\n"
+            "  {\n"
+            "    svg: `\n"
+            '<svg viewBox="0 0 24 24" fill="#ef4444">\n'
+            '  <path d="M0 0" />\n'
+            "</svg>`,\n"
+            "  },\n"
+            "];\n"
+        ),
+        # JSX UI 크롬 아이콘 → 발견
+        "src/Toolbar.tsx": (
+            'export const T = () => <svg viewBox="0 0 24 24" '
+            'fill="#ef4444"><path d="M0 0" /></svg>;'
+        ),
+        # JSX 자식 path에 하드코딩된 hex → 발견
+        "src/Inner.tsx": (
+            'export const I = () => <svg viewBox="0 0 24 24">'
+            '<path fill="#123456" d="M0 0" /></svg>;'
+        ),
+    }
+    findings = _eval({"id": "A", "source_files": files}, landing, rules_dir)
+    locs = [f["location"] for f in findings if f.get("rule_id") == "ui.icon.hardcoded"]
+    assert not any("Palette.tsx" in loc for loc in locs)
+    assert not any("AssetDrawer.tsx" in loc for loc in locs)
+    assert any("Toolbar.tsx" in loc for loc in locs)
+    assert any("Inner.tsx" in loc for loc in locs)
+
+
+def test_graph_139_preserved_true_positive_transition_all():
+    """`transition-all` 폭 애니메이션은 계속 발견한다(정상 동작 유지)."""
+    rules_dir, landing = _landing_ruleset()
+    files = {
+        "components/ReadingProgress.tsx": (
+            'export const Bar = () => <div className="h-full w-full '
+            "transition-all duration-150\" style={{ width: '10%' }} />;"
+        ),
+    }
+    findings = _eval({"id": "A", "source_files": files}, landing, rules_dir)
     assert any(
         f.get("rule_id") == "motion.transition.all"
         and "ReadingProgress.tsx" in f["location"]
