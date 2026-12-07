@@ -2,7 +2,8 @@
 
 검수를 통과한 구현물을 플랫폼 제출용 보드로 포장하는 도구. **GUI·GPU·ComfyUI를
 쓰지 않는다** — `designcraft-cli`(레이아웃) + `photocraft-cli`(래스터) +
-선택적 `vectorcraft-cli`(벡터 변환)·`image_postprocess.py`(후처리)만 쓴다.
+선택적 `image_postprocess.py`(후처리)만 쓴다. `vectorcraft-cli`는 SVG 변환이 필요한
+다른 경로에서 쓰며 이 목업 파이프라인은 호출하지 않는다.
 
 > 이슈: [`mindulle/sonagi-graph#152`](https://github.com/mindulle/sonagi-graph/issues/152)
 
@@ -121,10 +122,11 @@ photocraft-cli run in.png --cmd image.imageSize \
 
 ## 텍스트 오버셋 자동 축소
 
-제목이 프레임을 넘치면(오버셋) `mockups`가 `style.paragraph.edit`로 크기를
-0.85배씩 줄여 최대 4회 재시도한다. 템플릿의 `fit: {min_size, max_size}`가 하한을
-정한다. 하한까지 줄여도 안 들어가면 `MockupError`로 멈춘다 — 잘린 텍스트를
-납품하지 않는다.
+제목이 프레임을 넘치면(오버셋) `mockups`가 **스크립트를 다시 조립하며** 해당
+텍스트의 `size`를 0.85배씩 줄여 최대 4회 재시도한다. 템플릿의 `fit.min_size`가
+하한을 정한다(`max_size`/`step`은 문서화용 예약 필드이며 현재 렌더에는 쓰지 않는다).
+하한까지 줄여도 안 들어가거나 `document.inspect` 결과로 오버셋을 확인할 수 없으면
+`MockupError`로 멈춘다 — 잘린 텍스트를 납품하지 않는다(확인 불가도 통과시키지 않음).
 
 ## 후처리
 

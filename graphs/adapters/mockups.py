@@ -71,7 +71,6 @@ TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "config" / "mockups"
 
 DEFAULT_DESIGNCRAFT = "designcraft-cli"
 DEFAULT_PHOTOCRAFT = "photocraft-cli"
-DEFAULT_VECTORCRAFT = "vectorcraft-cli"
 
 #: 텍스트가 프레임을 넘칠 때 줄일 비율과 반복 상한. 4회면 0.85^4 ≈ 0.52까지 줄어든다.
 FIT_STEP = 0.85
@@ -210,6 +209,27 @@ def load_template(name: str, root: Optional[Path] = None) -> Template:
             raise MockupError(
                 f"템플릿 {data['id']}: layout[{index}] image에 input 이름이 없다"
             )
+        # stroke·shadow·row caption의 참조도 로드 시점에 검증한다(렌더 때 KeyError 방지).
+        stroke = op.get("stroke")
+        if stroke is not None:
+            swatch = stroke.get("swatch") if isinstance(stroke, dict) else None
+            if not swatch or swatch not in data["swatches"]:
+                raise MockupError(
+                    f"템플릿 {data['id']}: layout[{index}] stroke.swatch={swatch!r}가 없다"
+                )
+        if kind == "row":
+            if len(op.get("inputs") or []) < 2:
+                raise MockupError(
+                    f"템플릿 {data['id']}: layout[{index}] row.inputs는 2개 이상이어야 한다"
+                )
+            caption = op.get("caption")
+            if caption is not None:
+                caption_style = caption.get("style") if isinstance(caption, dict) else None
+                if caption_style not in data["text_styles"]:
+                    raise MockupError(
+                        f"템플릿 {data['id']}: layout[{index}] caption.style="
+                        f"{caption_style!r}가 없다"
+                    )
 
     gate = {**DEFAULT_GATE, **(data.get("gate") or {})}
     gate["width"] = int(data["canvas"]["width"])
@@ -399,10 +419,13 @@ def build_script(
         name = str(op.get("name") or f"text{len(text_elements)}")
         style = dict(template.text_styles[op["style"]])
         size = int(sizes.get(name, style["size"]))
+        # 오퍼레이션이 fill/background를 지정하면 스타일 기본색을 덮어쓴다.
+        # (package_board의 배지처럼 어두운 바탕 위 밝은 글자에 필요하다)
+        fill = op.get("fill") or style["fill"]
         chars: Dict[str, Any] = {
             "fontFamily": style["family"],
             "size": size,
-            "fill": style["fill"],
+            "fill": fill,
         }
         if style.get("style"):
             chars["fontStyle"] = style["style"]
@@ -549,7 +572,7 @@ def _runner_default(argv: Sequence[Any], *, timeout: float = 180, **kwargs: Any)
     return core_exec.run(argv, timeout=timeout, **kwargs)
 
 
-def _parse_script_output(stdout: str) -> Dict[str, Any]:
+def _parse_script_output(stdout: str, expected_steps: Optional[int] = None) -> Dict[str, Any]:
     """`script`는 JSON 한 덩어리를 출력한다. 경고가 섞이면 마지막 JSON을 쓴다."""
     text = stdout.strip()
     if not text:
@@ -569,7 +592,31 @@ def _parse_script_output(stdout: str) -> Dict[str, Any]:
             f"designcraft-cli script 실패(단계 {payload.get('failedIndex')} "
             f"{payload.get('failedCommand')}): {payload['error']}"
         )
+    completed = payload.get("completed")
+    if isinstance(completed, int):
+        want = expected_steps if expected_steps is not None else len(
+            payload.get("results") or []
+        )
+        if completed < want:
+            raise MockupError(
+                f"designcraft-cli script가 {completed}/{want} 단계만 끝냈다 — "
+                "부분 산출물을 쓰지 않는다"
+            )
     return payload
+
+
+def _call_cli(runner: Callable[..., Any], argv: Sequence[Any], what: str, **kwargs: Any) -> Any:
+    """CLI 호출을 감싸 `CommandError`·`FileNotFoundError`를 `MockupError`로 바꾼다."""
+    try:
+        return runner(argv, **kwargs)
+    except MockupError:
+        raise
+    except FileNotFoundError as exc:
+        raise MockupError(
+            f"{what} 실행 실패 — CLI가 설치돼 있지 않다({argv[0]}): {exc}"
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - CLI 실패를 도메인 에러로 정규화한다
+        raise MockupError(f"{what} 실행 실패: {str(exc).strip()[:400]}") from exc
 
 
 def _inspect_index(meta: Mapping[str, Any]) -> int:
@@ -577,13 +624,19 @@ def _inspect_index(meta: Mapping[str, Any]) -> int:
 
 
 def _overset_elements(payload: Mapping[str, Any], meta: Mapping[str, Any]) -> List[str]:
-    """오버셋(넘친) 텍스트 요소 이름. 프레임 id → 이름 매핑은 inspect 결과로 만든다."""
+    """오버셋(넘친) 텍스트 요소 이름. 프레임 id → 이름 매핑은 inspect 결과로 만든다.
+
+    `document.inspect` 결과가 없거나 모양이 다르면 **빈 목록으로 넘기지 않고**
+    멈춘다 — 넘친 텍스트를 조용히 납품하지 않기 위해서다.
+    """
     results = payload.get("results") or []
-    inspect = (
-        results[_inspect_index(meta)] if len(results) > _inspect_index(meta) else {}
-    )
+    index = _inspect_index(meta)
+    inspect = results[index] if len(results) > index else None
     if not isinstance(inspect, dict) or "stories" not in inspect:
-        return []
+        raise MockupError(
+            "document.inspect 결과가 없거나 모양이 다르다 — 오버셋을 확인할 수 없어 "
+            "멈춘다(designcraft-cli 버전·출력 스키마를 확인하라)"
+        )
 
     frame_names: Dict[int, str] = {}
     for spread in inspect.get("spreads") or []:
@@ -648,13 +701,15 @@ def render_board(
         )
         script_path.write_text(script_text, encoding="utf-8")
 
-        result = runner(
+        result = _call_cli(
+            runner,
             [designcraft, "script", "-", "--save", str(doc)],
+            "designcraft-cli script",
             stdin_text=script_text,
             log=log,
         )
         stdout = result.stdout if hasattr(result, "stdout") else str(result or "")
-        payload = _parse_script_output(stdout)
+        payload = _parse_script_output(stdout, expected_steps=meta["steps"])
         _bind_ids(payload, meta)
 
         overset = _overset_elements(payload, meta)
@@ -693,8 +748,10 @@ def render_board(
     png = out / f"{template.id}.png"
     if png.is_file():
         png.unlink()
-    export = runner(
+    export = _call_cli(
+        runner,
         [designcraft, "run", "--in", str(doc), "--scale", "1", "--export", str(png)],
+        "designcraft-cli export",
         log=log,
     )
     if not png.is_file():
@@ -922,8 +979,7 @@ def _maybe_postprocess(
             target = png.with_name(
                 f"{png.stem}_{extra.get('name', extra.get('op', 'post'))}.png"
             )
-            argv = [
-                str(script),
+            args = [
                 str(png),
                 "--out",
                 str(target),
@@ -932,8 +988,9 @@ def _maybe_postprocess(
             ]
             for key in ("strength", "colors", "alpha", "direction", "aspect", "seed"):
                 if key in extra:
-                    argv += [f"--{key}", str(extra[key])]
-            core_exec.run_python(argv, log=log)
+                    args += [f"--{key}", str(extra[key])]
+            # run_python(script, args) — script는 첫 인자, 나머지는 args로 넘긴다.
+            core_exec.run_python(str(script), args, log=log)
             if not target.is_file():
                 raise MockupError(
                     f"image_postprocess가 산출물을 남기지 않았다: {target}"
@@ -975,45 +1032,55 @@ def _print_spec(
         "checks": [],
     }
     pdf = doc.with_suffix(".pdf")
+    # PDF 내보내기 자체의 실패는 도구 부재가 아니라 **산출물 실패**다 — fail로 남긴다.
     try:
-        runner([designcraft, "run", "--in", str(doc), "--export", str(pdf)], log=log)
-    except Exception as exc:  # noqa: BLE001 - PDF가 없으면 검사를 건너뛴다
+        runner([designcraft, "run", "--in", str(doc), "--export", str(pdf)], check=True, log=log)
+    except Exception as exc:  # noqa: BLE001 - 실패를 게이트 결과로 옮긴다
         spec["checks"].append(
-            {"name": "pdf", "status": "skipped", "detail": str(exc)[:300]}
+            {"name": "pdf", "status": "fail", "detail": str(exc)[:300]}
         )
         return spec
 
     if not pdf.is_file():
         spec["checks"].append(
-            {"name": "pdf", "status": "skipped", "detail": "PDF 없음"}
+            {"name": "pdf", "status": "fail", "detail": "PDF가 만들어지지 않았다"}
         )
         return spec
     spec["pdf"] = {"path": pdf.name, "bytes": pdf.stat().st_size}
 
     gs = shutil.which("gs")
     if gs:
-        result = runner(
-            [gs, "-q", "-o", "-", "-sDEVICE=inkcov", str(pdf)], check=False, log=log
-        )
-        output = getattr(result, "stdout", "") or ""
-        match = re.search(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+CMYK", output)
-        if match:
-            spec["checks"].append(
-                {
-                    "name": "inkcov",
-                    "status": "pass",
-                    "detail": "CMYK " + " ".join(match.groups()),
-                    "cmyk": [float(value) for value in match.groups()],
-                }
+        output = None
+        try:
+            result = runner(
+                [gs, "-q", "-o", "-", "-sDEVICE=inkcov", str(pdf)], check=False, log=log
             )
-        else:
+            output = getattr(result, "stdout", "") or ""
+        except Exception as exc:  # noqa: BLE001 - 게이트 결과로 바꾼다
             spec["checks"].append(
-                {
-                    "name": "inkcov",
-                    "status": "fail",
-                    "detail": (output or "CMYK 라인 없음")[:300],
-                }
+                {"name": "inkcov", "status": "fail", "detail": str(exc)[:300]}
             )
+        if output is not None:
+            match = re.search(
+                r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+CMYK", output
+            )
+            if match:
+                spec["checks"].append(
+                    {
+                        "name": "inkcov",
+                        "status": "pass",
+                        "detail": "CMYK " + " ".join(match.groups()),
+                        "cmyk": [float(value) for value in match.groups()],
+                    }
+                )
+            else:
+                spec["checks"].append(
+                    {
+                        "name": "inkcov",
+                        "status": "fail",
+                        "detail": (output or "CMYK 라인 없음")[:300],
+                    }
+                )
     else:
         spec["checks"].append(
             {"name": "inkcov", "status": "skipped", "detail": "gs 없음"}
@@ -1021,8 +1088,16 @@ def _print_spec(
 
     pdffonts = shutil.which("pdffonts")
     if pdffonts:
-        result = runner([pdffonts, str(pdf)], check=False, log=log)
-        output = getattr(result, "stdout", "") or ""
+        try:
+            result = runner([pdffonts, str(pdf)], check=False, log=log)
+            output = getattr(result, "stdout", "") or ""
+        except Exception as exc:  # noqa: BLE001 - 게이트 결과로 바꾼다
+            spec["checks"].append(
+                {"name": "fonts", "status": "fail", "detail": str(exc)[:300]}
+            )
+            output = None
+        if output is None:
+            return spec
         not_embedded = []
         for line in output.splitlines()[2:]:
             parts = line.split()

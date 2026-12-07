@@ -102,9 +102,6 @@ def test_builtin_templates_exist_and_validate():
         template = mockups.load_template(name)
         assert template.id == name
         assert template.width % 2 == 0 and template.height % 2 == 0
-        assert (
-            template.sections_missing if hasattr(template, "sections_missing") else True
-        )
         # 게이트 크기는 캔버스에서 파생된다
         assert template.gate["width"] == template.width
         assert template.gate["height"] == template.height
@@ -471,6 +468,251 @@ def test_check_brief_matches_evidence():
     assert len(result["matched_proofs"]) + len(result["missing_proofs"]) == len(
         recipe.required_proofs
     )
+
+
+# ---------------------------------------------------- 실패 경로·회귀 가드
+
+
+def test_text_op_fill_overrides_style(tmp_path):
+    """오퍼레이션 fill이 스타일 기본색을 덮어쓴다(package_board 배지 회귀)."""
+    template = mockups.load_template("package_board")
+    inputs = {
+        "flat": str(_shot(tmp_path / "flat.png", size=(1200, 800))),
+        "detail1": str(_shot(tmp_path / "d1.png")),
+        "detail2": str(_shot(tmp_path / "d2.png")),
+    }
+    script, _ = mockups.build_script(template, inputs=inputs)
+    badge_style = next(line for line in script.splitlines() if '"name": "badge"' in line)
+    payload = json.loads(badge_style.split(" ", 1)[1])
+    assert payload["chars"]["fill"] == "paper"
+
+
+def test_load_template_rejects_undefined_stroke_swatch(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "web_thumb_1200x900.json").read_text())
+    for op in data["layout"]:
+        if op.get("name") == "mobile":
+            op["stroke"] = {"swatch": "undefined", "weight": 3}
+    (tmp_path / "web_thumb_1200x900.json").write_text(json.dumps(data))
+    with pytest.raises(mockups.MockupError, match="stroke"):
+        mockups.load_template("web_thumb_1200x900", tmp_path)
+
+
+def test_load_template_rejects_row_caption_style(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "mobile_board.json").read_text())
+    for op in data["layout"]:
+        if op.get("op") == "row":
+            op["caption"]["style"] = "missing"
+    (tmp_path / "mobile_board.json").write_text(json.dumps(data))
+    with pytest.raises(mockups.MockupError, match="caption"):
+        mockups.load_template("mobile_board", tmp_path)
+
+
+def test_missing_cli_raises_mockup_error(tmp_path):
+    """설치되지 않은 CLI는 traceback이 아니라 MockupError로 정규화한다."""
+    template = mockups.load_template("web_thumb_1200x900")
+    inputs = {
+        "desktop": str(_shot(tmp_path / "d.png", size=(1200, 800))),
+        "mobile": str(_shot(tmp_path / "m.png", size=(390, 844))),
+    }
+    with pytest.raises(mockups.MockupError, match="설치"):
+        mockups.render_board(
+            template,
+            inputs=inputs,
+            out_dir=tmp_path / "out",
+            designcraft="/nonexistent/designcraft-cli",
+        )
+
+
+def test_partial_script_output_fails_closed(tmp_path):
+    template = mockups.load_template("web_thumb_1200x900")
+    inputs = {
+        "desktop": str(_shot(tmp_path / "d.png", size=(1200, 800))),
+        "mobile": str(_shot(tmp_path / "m.png", size=(390, 844))),
+    }
+    _, meta = mockups.build_script(template, inputs=inputs)
+    stdout = json.dumps(
+        {"completed": meta["steps"] - 5, "results": [{} for _ in range(meta["steps"] - 5)]}
+    )
+
+    def runner(argv, **kwargs):
+        return SimpleNamespace(stdout=stdout, returncode=0)
+
+    with pytest.raises(mockups.MockupError, match="단계만"):
+        mockups.render_board(template, inputs=inputs, out_dir=tmp_path / "out", runner=runner)
+
+
+def test_overset_check_fails_closed_without_inspect(tmp_path):
+    """inspect 결과가 없으면 '오버셋 없음'으로 넘기지 않고 멈춘다."""
+    template = mockups.load_template("web_thumb_1200x900")
+    inputs = {
+        "desktop": str(_shot(tmp_path / "d.png", size=(1200, 800))),
+        "mobile": str(_shot(tmp_path / "m.png", size=(390, 844))),
+    }
+    _, meta = mockups.build_script(template, inputs=inputs)
+    stdout = json.dumps(
+        {"completed": meta["steps"], "results": [{} for _ in range(meta["steps"])]}
+    )
+
+    def runner(argv, **kwargs):
+        return SimpleNamespace(stdout=stdout, returncode=0)
+
+    with pytest.raises(mockups.MockupError, match="오버셋을 확인"):
+        mockups.render_board(template, inputs=inputs, out_dir=tmp_path / "out", runner=runner)
+
+
+def test_overset_shrink_retries_and_records_attempts(tmp_path):
+    """오버셋이면 크기를 줄여 다시 조립하고, 통과 시 attempts에 이력이 남는다."""
+    template = mockups.load_template("web_thumb_1200x900")
+    inputs = {
+        "desktop": str(_shot(tmp_path / "d.png", size=(1200, 800))),
+        "mobile": str(_shot(tmp_path / "m.png", size=(390, 844))),
+    }
+    _, meta = mockups.build_script(template, inputs=inputs)
+    title = next(item for item in meta["text_elements"] if item["name"] == "title")
+    title_id = 9001
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(kwargs.get("stdin_text", ""))
+        attempt = len(calls)
+        results = [{} for _ in range(meta["steps"] - 1)]
+        results[title["frame_step"]] = {"id": title_id}
+        inspect = {
+            "spreads": [{"items": [{"id": title_id, "kind": "<text frame>"}]}],
+            "stories": [{"frames": [title_id], "overset": attempt == 1}],
+        }
+        return SimpleNamespace(
+            stdout=json.dumps({"completed": meta["steps"], "results": results + [inspect]}),
+            returncode=0,
+        )
+
+    png = tmp_path / "out" / "web_thumb_1200x900.png"
+
+    def fake_export(argv, **kwargs):
+        if "run" in argv and "--export" in argv:
+            _shot(png, size=(template.width, template.height), background=(244, 241, 234), margin=40)
+        return SimpleNamespace(stdout="", returncode=0)
+
+    import graphs.adapters.mockups as mockups_module
+
+    original = mockups_module._call_cli
+
+    def dispatch(runner_fn, argv, what, **kwargs):
+        if "script" in argv:
+            return original(runner_fn, argv, what, **kwargs)
+        return fake_export(argv, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mockups_module, "_call_cli", dispatch)
+        result = mockups.render_board(template, inputs=inputs, out_dir=tmp_path / "out", runner=runner)
+
+    assert len(calls) == 2
+    assert result["sizes"]["title"] < title["base_size"]
+    assert [item["overset"] for item in result["attempts"]] == [["title"], []]
+
+
+def test_print_spec_marks_export_failure_as_fail(tmp_path):
+    """PDF 내보내기 실패는 '도구 없음(skipped)'이 아니라 fail이다."""
+    template = mockups.load_template("package_board")
+
+    def runner(argv, **kwargs):
+        if "run" in argv and "--export" in argv:
+            raise RuntimeError("export exploded")
+        return SimpleNamespace(stdout="", returncode=0)
+
+    spec = mockups._print_spec(
+        template, template.extras, designcraft="designcraft-cli", doc=tmp_path / "d.designcraft", runner=runner, log=None
+    )
+    assert spec is not None
+    assert spec["checks"][0]["name"] == "pdf"
+    assert spec["checks"][0]["status"] == "fail"
+
+
+def test_print_spec_parses_inkcov_and_fonts(tmp_path):
+    template = mockups.load_template("package_board")
+    doc = tmp_path / "d.designcraft"
+    pdf = tmp_path / "d.pdf"
+
+    def runner(argv, **kwargs):
+        if "run" in argv and "--export" in argv:
+            pdf.write_bytes(b"%PDF-1.4 test")
+        elif "inkcov" in " ".join(argv):
+            return SimpleNamespace(stdout=" 1.00000  1.00000  1.00000  0.25 CMYK OK\n", returncode=0)
+        elif "pdffonts" in argv[0]:
+            return SimpleNamespace(
+                stdout="name type encoding emb sub uni object ID\n---- ---- -------- --- --- --- ---------\nFont One CID Identity-H yes yes yes 3 0\n",
+                returncode=0,
+            )
+        return SimpleNamespace(stdout="", returncode=0)
+
+    spec = mockups._print_spec(
+        template, template.extras, designcraft="designcraft-cli", doc=doc, runner=runner, log=None
+    )
+    names = {check["name"]: check for check in spec["checks"]}
+    assert names["inkcov"]["status"] == "pass"
+    assert names["fonts"]["status"] == "pass"
+    assert names["inkcov"]["cmyk"] == [1.0, 1.0, 1.0, 0.25]
+
+
+def test_postprocess_extra_passes_args_to_script(tmp_path, monkeypatch):
+    """postprocess extra는 image_postprocess.py에 인자를 올바르게 넘긴다(회귀)."""
+    png = tmp_path / "board.png"
+    _shot(png, size=(200, 200))
+    script = tmp_path / "image_postprocess.py"
+    script.write_text("print('ok')\n")
+    captured = {}
+
+    def fake_run_python(script_path, args=(), **kwargs):
+        captured["script"] = str(script_path)
+        captured["args"] = list(args)
+        target = Path(args[args.index("--out") + 1])
+        _shot(target, size=(200, 200))
+        return SimpleNamespace(stdout="", returncode=0)
+
+    monkeypatch.setattr(mockups.core_exec, "run_python", fake_run_python)
+    produced = mockups._maybe_postprocess(
+        png,
+        [{"kind": "postprocess", "op": "grain", "script": str(script), "name": "grain"}],
+        photocraft="photocraft-cli",
+        runner=lambda *a, **k: SimpleNamespace(stdout="", returncode=0),
+        log=None,
+    )
+    assert captured["script"] == str(script)
+    assert captured["args"][0] == str(png)
+    assert "--op" in captured["args"]
+    assert Path(produced["grain"]).is_file()
+
+
+def test_genre_inputs_must_cover_template(tmp_path):
+    (tmp_path / "registry.json").write_text(
+        json.dumps(
+            {"version": 1, "recipes": [{"id": "d2c-commerce", "file": "d2c-commerce.json"}]}
+        )
+    )
+    data = json.loads((genres.CONFIG_DIR / "d2c-commerce.json").read_text())
+    data["package"]["inputs"] = ["shot1", "shot2"]  # shot3 누락
+    (tmp_path / "d2c-commerce.json").write_text(json.dumps(data))
+    with pytest.raises(genres.GenreError, match="필수 입력"):
+        genres.load_recipe("d2c-commerce", tmp_path)
+
+
+def test_genre_critique_asset_type_must_match(tmp_path):
+    (tmp_path / "registry.json").write_text(
+        json.dumps({"version": 1, "recipes": [{"id": "b2b-saas", "file": "b2b-saas.json"}]})
+    )
+    data = json.loads((genres.CONFIG_DIR / "b2b-saas.json").read_text())
+    data["critique"]["asset_type"] = "print"
+    (tmp_path / "b2b-saas.json").write_text(json.dumps(data))
+    with pytest.raises(genres.GenreError, match="critique.asset_type"):
+        genres.load_recipe("b2b-saas", tmp_path)
+
+
+def test_mockup_args_extras_are_informative():
+    args = genres.mockup_args("package-print")
+    assert args["template"] == "package_board"
+    # package()는 extras 인자를 받지 않는다 — 템플릿 extras를 별도 키로 노출한다
+    assert "template_extras" in args
+    assert "print_spec" in args["template_extras"]
 
 
 # ------------------------------------------------------- 실장비 스모크 (선택)

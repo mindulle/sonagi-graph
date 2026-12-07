@@ -108,7 +108,11 @@ def load_registry(root: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def list_recipes(root: Optional[Path] = None) -> List[str]:
-    return [entry["id"] for entry in load_registry(root)["recipes"]]
+    entries = load_registry(root)["recipes"]
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("id") or not entry.get("file"):
+            raise GenreError(f"장르 레지스트리 항목에 id/file이 없다: {entry!r}")
+    return [entry["id"] for entry in entries]
 
 
 def _require(value: Any, where: str) -> Any:
@@ -156,6 +160,11 @@ def _validate(data: Mapping[str, Any], path: Path) -> None:
     critique = data.get("critique")
     if not isinstance(critique, dict) or "asset_type" not in critique:
         raise GenreError(f"{path.name}.critique.asset_type이 필요하다")
+    if critique["asset_type"] != data["asset_type"]:
+        raise GenreError(
+            f"{path.name}: asset_type({data['asset_type']})과 "
+            f"critique.asset_type({critique['asset_type']})이 다르다 — 비평 팩이 어긋난다"
+        )
     package = data.get("package")
     if not isinstance(package, dict) or "template" not in package:
         raise GenreError(f"{path.name}.package.template이 필요하다")
@@ -164,6 +173,28 @@ def _validate(data: Mapping[str, Any], path: Path) -> None:
         raise GenreError(
             f"{path.name}.package.template={template!r}가 목업 템플릿에 없다 "
             f"(있는 것: {', '.join(mockups.list_templates())})"
+        )
+    # recipe의 입력 이름이 대상 템플릿의 필수 입력을 모두 덮는지 확인한다.
+    template_obj = mockups.load_template(template)
+    required = {
+        op["input"]
+        for op in template_obj.layout
+        if op["op"] == "image" and not op.get("optional")
+    }
+    required |= {
+        name
+        for op in template_obj.layout
+        if op["op"] == "row"
+        for name in op.get("inputs", [])
+    }
+    declared = set(package.get("inputs") or [])
+    if not declared:
+        raise GenreError(f"{path.name}.package.inputs가 비었다")
+    missing_inputs = sorted(required - declared)
+    if missing_inputs:
+        raise GenreError(
+            f"{path.name}.package.inputs에 템플릿 {template}의 필수 입력이 빠졌다: "
+            f"{', '.join(missing_inputs)}"
         )
 
 
@@ -215,12 +246,18 @@ def load_all(root: Optional[Path] = None) -> Dict[str, Recipe]:
 
 
 def mockup_args(name: str, root: Optional[Path] = None) -> Dict[str, Any]:
-    """`mockups.package()`에 넘길 템플릿·입력 이름·후처리를 돌려준다."""
+    """`mockups.package()` 호출에 필요한 템플릿·입력 이름·설명을 돌려준다.
+
+    `extras`는 **정보용**이다 — 실제 후처리는 템플릿 JSON(`graphs/config/mockups/
+    <template>.json`)의 `extras`가 결정한다(`package()`는 `extras` 인자를 받지 않는다).
+    """
     recipe = load_recipe(name, root)
+    template = mockups.load_template(recipe.mockup_template)
     return {
         "template": recipe.mockup_template,
         "inputs": list(recipe.package.get("inputs") or []),
         "extras": list(recipe.package.get("extras") or []),
+        "template_extras": [extra.get("kind") for extra in template.extras],
     }
 
 

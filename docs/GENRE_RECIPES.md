@@ -57,8 +57,10 @@ genres.mockup_args("package-print")   # {'template': 'package_board', ...}
 genres.check_brief("b2b-saas", brief) # 브리프 단계 누락·형용사 경고
 ```
 
-`load_recipe`는 스키마를 검증한다. 섹션 id 중복, 필수 증거 누락, 정의되지 않은
-색 역할·목업 템플릿 참조는 로드 시점에 `GenreError`로 멈춘다(조용히 넘기지 않음).
+`load_recipe`는 스키마를 검증한다. 섹션 id 중복, 필수 증거·금지 패턴 누락,
+목업 템플릿 참조 오류, 레지스트리↔파일의 `asset_type`/`mockup_template` 불일치는
+로드 시점에 `GenreError`로 멈춘다(조용히 넘기지 않음). `package.inputs`가 대상
+템플릿의 필수 입력을 모두 담았는지도 함께 확인한다.
 
 ## 정본·해설의 분리
 
