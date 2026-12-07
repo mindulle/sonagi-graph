@@ -628,10 +628,17 @@ def test_print_spec_marks_export_failure_as_fail(tmp_path):
     assert spec["checks"][0]["status"] == "fail"
 
 
-def test_print_spec_parses_inkcov_and_fonts(tmp_path):
+def test_print_spec_parses_inkcov_and_fonts(tmp_path, monkeypatch):
     template = mockups.load_template("package_board")
     doc = tmp_path / "d.designcraft"
     pdf = tmp_path / "d.pdf"
+
+    # 러너 환경에 gs·pdffonts가 없다고 가정한다 — 도구 발견을 고정한다.
+    monkeypatch.setattr(
+        mockups.shutil,
+        "which",
+        lambda name: "/usr/bin/gs" if name == "gs" else ("/usr/bin/pdffonts" if name == "pdffonts" else None),
+    )
 
     def runner(argv, **kwargs):
         if "run" in argv and "--export" in argv:
