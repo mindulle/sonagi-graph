@@ -1,0 +1,166 @@
+{
+  "id": "web_thumb_1200x900",
+  "title": "웹 대표 썸네일 1200×900",
+  "description": "데스크톱 캡처 + 모바일 뷰포트 프레임을 깨끗한 편집 매트 위에 얹고, 제목·부제·역할 메타를 붙인 4:3 대표 보드. 라우드소싱·99designs·Behance 목록 노출용.",
+  "canvas": {
+    "width": 1200,
+    "height": 900
+  },
+  "swatches": {
+    "mat": "#f4f1ea",
+    "ink": "#14161a",
+    "muted": "#6b6f76",
+    "accent": "#2f5d8a"
+  },
+  "text_styles": {
+    "title": {
+      "family": "Noto Sans CJK KR",
+      "style": "Bold",
+      "size": 44,
+      "fill": "ink"
+    },
+    "subtitle": {
+      "family": "Noto Sans CJK KR",
+      "style": "Regular",
+      "size": 17,
+      "fill": "muted"
+    },
+    "meta": {
+      "family": "Noto Sans CJK KR",
+      "style": "Regular",
+      "size": 13,
+      "fill": "accent"
+    }
+  },
+  "defaults": {
+    "title": "Operations dashboard",
+    "subtitle": "B2B SaaS · 제품 UI · 데스크톱 + 모바일",
+    "meta": "SONAGI STUDIO · 2026"
+  },
+  "layout": [
+    {
+      "op": "frame",
+      "name": "mat",
+      "rect": [
+        0,
+        0,
+        1200,
+        900
+      ],
+      "fill": "mat"
+    },
+    {
+      "op": "image",
+      "name": "desktop",
+      "input": "desktop",
+      "rect": [
+        64,
+        56,
+        1136,
+        656
+      ],
+      "fit": "fillProportionally",
+      "shadow": {
+        "distance": 14,
+        "angle": 90,
+        "opacity": 0.2,
+        "size": 26
+      }
+    },
+    {
+      "op": "image",
+      "name": "mobile",
+      "input": "mobile",
+      "rect": [
+        876,
+        96,
+        1116,
+        616
+      ],
+      "fit": "fillProportionally",
+      "stroke": {
+        "swatch": "ink",
+        "weight": 3
+      },
+      "shadow": {
+        "distance": 10,
+        "angle": 90,
+        "opacity": 0.24,
+        "size": 18
+      },
+      "optional": true
+    },
+    {
+      "op": "text",
+      "name": "title",
+      "rect": [
+        64,
+        712,
+        860,
+        772
+      ],
+      "style": "title",
+      "text": "$title",
+      "fit": {
+        "min_size": 22,
+        "max_size": 44,
+        "step": 2
+      }
+    },
+    {
+      "op": "text",
+      "name": "subtitle",
+      "rect": [
+        64,
+        786,
+        860,
+        820
+      ],
+      "style": "subtitle",
+      "text": "$subtitle",
+      "fit": {
+        "min_size": 11,
+        "max_size": 17,
+        "step": 1
+      }
+    },
+    {
+      "op": "text",
+      "name": "meta",
+      "rect": [
+        64,
+        834,
+        860,
+        862
+      ],
+      "style": "meta",
+      "text": "$meta"
+    }
+  ],
+  "extras": [
+    {
+      "kind": "webp",
+      "quality": 90
+    },
+    {
+      "kind": "photocraft_crop",
+      "name": "thumb_1x1",
+      "size": [
+        1000,
+        1000
+      ],
+      "resample": "lanczos"
+    }
+  ],
+  "gate": {
+    "width": 1200,
+    "height": 900,
+    "min_bytes": 5000,
+    "min_stddev": 8.0,
+    "min_colors": 16,
+    "min_content": 0.05,
+    "max_content": 0.95,
+    "border_bg_ratio": 0.9,
+    "corner_tolerance": 6
+  }
+}

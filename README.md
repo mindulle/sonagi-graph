@@ -454,3 +454,44 @@ report = craft.scout_references(craft.parse_brief("민들레 홀씨 유리 문�
 report["references"]   # name·role·score·matched·reason
 report["shortfall"]    # [{role, wanted, got, reason}]
 ```
+
+## 상업 장르 레시피 + 헤드리스 목업 (GRAPH-152)
+
+상업 외주 장르 4종의 **구조 계약**과, 검수 통과한 구현물을 플랫폼 제출용 보드로
+포장하는 **Craft CLI 헤드리스 템플릿 3종**이 있다. GUI·GPU·ComfyUI를 쓰지 않는다.
+
+| 장르 | 문서 | 레시피(JSON) | 목업 템플릿 |
+| --- | --- | --- | --- |
+| B2B SaaS / 테크 | `docs/genres/b2b-saas.md` | `graphs/config/genres/b2b-saas.json` | `web_thumb_1200x900` |
+| D2C 커머스 / 뷰티·F&B | `docs/genres/d2c-commerce.md` | `graphs/config/genres/d2c-commerce.json` | `mobile_board` |
+| 패키지 / 인쇄 라벨 | `docs/genres/package-print.md` | `graphs/config/genres/package-print.json` | `package_board` |
+| 스튜디오 / 크리에이티브 | `docs/genres/studio-creative.md` | `graphs/config/genres/studio-creative.json` | `web_thumb_1200x900` |
+
+공통 진입은 **레퍼런스-퍼스트 루틴**이다:
+`opendevbrowser`/자산 허브 레퍼런스 → 디자인 컨트랙트 고정 → HTML/CSS/SVG 직접
+구현 → `design_critique` 비평/검수(#139·#140) → Craft CLI 목업 포장.
+`docs/genres/reference-first-routine.md`가 순서와 체크리스트를 소유한다.
+
+```python
+from graphs.adapters import genres
+
+genres.list_recipes()                 # ['b2b-saas', 'd2c-commerce', 'package-print', 'studio-creative']
+recipe = genres.load_recipe("b2b-saas")
+recipe.sections                       # 섹션 순서·must_include·avoid
+recipe.design_contract                # 그리드·타이포·색 역할
+genres.mockup_args("b2b-saas")        # {'template': 'web_thumb_1200x900', ...}
+```
+
+목업은 `designcraft-cli`(레이아웃) + `photocraft-cli`(래스터)로 렌더하고, 정확한
+크기·비-blank·테두리 여백을 **픽셀 게이트**로 확인한다(실패 시 멈춤).
+
+```bash
+python3 scripts/mockup_pack.py --list
+python3 scripts/mockup_pack.py web_thumb_1200x900 \
+  --input desktop=shot-desktop.png --input mobile=shot-mobile.png \
+  --text title="Operations dashboard" --out out/web
+```
+
+문법·게이트·후처리 상세는 `docs/MOCKUP_PACKAGING.md`, 장르 색인은
+`docs/GENRE_RECIPES.md`에 있다. `mockups.package`는 `manifest.json`에 크기·해시·
+게이트 상세를 남기고, 큰 바이너리는 저장소에 커밋하지 않는다.

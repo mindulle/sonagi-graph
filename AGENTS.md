@@ -66,3 +66,27 @@ copywriting_craft), `approved:true`(design_token_sync), 선택 키(`selection[]`
 - research/knowledge_harvester는 네트워크 호출로 60~120초 걸릴 수 있음
 - `skip_knowledge=True`로 레퍼런스 수집을, `skip_llm=True`로 방향 생성을 건너뛸 수 있음 (entry_pack)
 - brand profile은 기본값이 `skip_knowledge`·`skip_llm`이라 네트워크·LLM 없이 결정론으로 돈다
+
+## 상업 장르 레시피 + 목업 (GRAPH-152)
+
+상업 외주물을 만들 때는 장르를 먼저 골라 `graphs/config/genres/`의 레시피를
+읽는다. 순서는 `docs/genres/reference-first-routine.md`가 정본이다:
+레퍼런스 수집(`opendevbrowser`/자산 허브) → 디자인 컨트랙트 고정 → HTML/CSS/SVG
+직접 구현 → `design_critique` 비평/검수 → Craft CLI 목업 포장.
+
+```python
+from graphs.adapters import genres, mockups
+
+genres.list_recipes()            # b2b-saas · d2c-commerce · package-print · studio-creative
+recipe = genres.load_recipe("b2b-saas")
+recipe.sections, recipe.design_contract, recipe.required_proofs
+mockups.package("web_thumb_1200x900", inputs={...}, out_dir="out/web")
+```
+
+- 레시피는 **구조 계약**만 소유한다. 비평 축·규칙은 `#139`/`#140`(design_critique)이
+  소유하며 레시피는 팩만 지목한다. 규칙을 여기서 고치지 않는다.
+- 목업은 `designcraft-cli` + `photocraft-cli`만 쓴다. GUI·GPU·ComfyUI 금지.
+- `mockups.package`는 픽셀 게이트(정확한 크기·비-blank·테두리)를 통과해야만
+  산출물을 남긴다. 게이트 실패는 `MockupGateError`로 멈춘다.
+- CLI 문법·게이트·후처리 정본: `docs/MOCKUP_PACKAGING.md`. 장르 색인:
+  `docs/GENRE_RECIPES.md`.
