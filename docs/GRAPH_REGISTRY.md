@@ -350,3 +350,28 @@ v1 explore가 브리프에서 기하 프리미티브를 새로 그려 "범용 �
   아이콘·락업)을 쓰되, 락업은 v2가 만든 마크 SVG를 그대로 앉힌다.
 
 
+
+---
+
+## 9. 장르 레시피 · 목업 어댑터 (GRAPH-152)
+
+그래프가 아니라 **재사용 어댑터**다. `entry_pack`/`design_critique`가 낸 구현물을
+상업 장르 구조로 점검하고, 플랫폼 제출용 보드로 포장한다.
+
+| 모듈 | 책임 |
+| --- | --- |
+| `graphs/adapters/genres.py` | 장르 구조 레시피 4종 로드·검증, 비평 팩 지목, 브리프 점검 |
+| `graphs/adapters/mockups.py` | Craft CLI 헤드리스 목업 3종 렌더·픽셀 게이트·포장 |
+| `scripts/mockup_pack.py` | 위 어댑터의 CLI 러너 |
+
+- 장르 레시피 정본은 `graphs/config/genres/*.json`, 색인은 `registry.json`이다.
+  비평 축·규칙은 소유하지 않는다 — `design_critique`(#139·#140)의 팩을 지목만 한다.
+- 목업 템플릿 정본은 `graphs/config/mockups/*.json`이다(`web_thumb_1200x900`·
+  `mobile_board`·`package_board`).
+- 렌더는 `designcraft-cli`(레이아웃) + `photocraft-cli`(래스터)만 쓴다. GUI·GPU·
+  ComfyUI를 쓰지 않는다. `vectorcraft-cli`는 SVG 변환이 필요할 때만 쓴다.
+- 게이트는 **픽셀 검사**다: 정확한 크기·비-blank(분산·색 수·내용 비율)·테두리 여백·
+  0바이트. 실패하면 `MockupGateError`로 멈춘다. `package_board`는 `print_spec`으로
+  §8.2 handoff 게이트(inkcov·pdffonts)를 보드와 함께 기록하고, 도구가 없으면 `skipped`.
+- 큰 바이너리는 커밋하지 않는다. 실장비 스모크는 `tmp_path`에 렌더하고 CLI가 없으면
+  skip한다(`test_mockups.py`).

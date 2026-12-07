@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "updated": "2026-12-07",
+  "issue": "mindulle/sonagi-graph#152",
+  "routine": "docs/genres/reference-first-routine.md",
+  "critique_note": "비평 축·규칙은 #139/#140이 소유한다. 이 레지스트리는 어떤 팩을 쓰는지만 지목하고 규칙 내용은 복제하지 않는다.",
+  "recipes": [
+    {
+      "id": "b2b-saas",
+      "file": "b2b-saas.json",
+      "docs": "docs/genres/b2b-saas.md",
+      "title": "B2B SaaS / 테크",
+      "asset_type": "landing",
+      "mockup_template": "web_thumb_1200x900"
+    },
+    {
+      "id": "d2c-commerce",
+      "file": "d2c-commerce.json",
+      "docs": "docs/genres/d2c-commerce.md",
+      "title": "D2C 커머스 / 뷰티 · F&B",
+      "asset_type": "landing",
+      "mockup_template": "mobile_board"
+    },
+    {
+      "id": "package-print",
+      "file": "package-print.json",
+      "docs": "docs/genres/package-print.md",
+      "title": "패키지 / 인쇄 라벨",
+      "asset_type": "print",
+      "mockup_template": "package_board"
+    },
+    {
+      "id": "studio-creative",
+      "file": "studio-creative.json",
+      "docs": "docs/genres/studio-creative.md",
+      "title": "스튜디오 / 크리에이티브",
+      "asset_type": "landing",
+      "mockup_template": "web_thumb_1200x900"
+    }
+  ]
+}

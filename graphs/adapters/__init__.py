@@ -7,6 +7,6 @@
 
 from __future__ import annotations
 
-from graphs.adapters import assets, preflight, remote_assets
+from graphs.adapters import assets, genres, mockups, preflight, remote_assets
 
-__all__ = ["assets", "preflight", "remote_assets"]
+__all__ = ["assets", "genres", "mockups", "preflight", "remote_assets"]

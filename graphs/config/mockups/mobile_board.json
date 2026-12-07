@@ -1,0 +1,158 @@
+{
+  "id": "mobile_board",
+  "title": "모바일 2~3컷 보드",
+  "description": "같은 프레이밍으로 자른 모바일 캡처 2~3장을 한 줄로 세우고 컷 캡션을 붙인 반응형 쇼케이스 보드. D2C·뷰티·F&B 상세페이지 제안용.",
+  "canvas": {
+    "width": 1600,
+    "height": 1000
+  },
+  "swatches": {
+    "mat": "#f6efe6",
+    "ink": "#1d1a17",
+    "muted": "#7a6a5c",
+    "accent": "#b4551f"
+  },
+  "text_styles": {
+    "title": {
+      "family": "Noto Sans CJK KR",
+      "style": "Bold",
+      "size": 42,
+      "fill": "ink"
+    },
+    "subtitle": {
+      "family": "Noto Sans CJK KR",
+      "style": "Regular",
+      "size": 18,
+      "fill": "muted"
+    },
+    "caption": {
+      "family": "Noto Sans CJK KR",
+      "style": "Bold",
+      "size": 15,
+      "fill": "muted"
+    },
+    "meta": {
+      "family": "Noto Sans CJK KR",
+      "style": "Regular",
+      "size": 13,
+      "fill": "accent"
+    }
+  },
+  "defaults": {
+    "title": "D2C 커머스 상세페이지",
+    "subtitle": "모바일 스크롤 리듬 · 에디토리얼 룩북",
+    "meta": "SONAGI STUDIO · MOBILE BOARD",
+    "captions": [
+      "히어로 · 제품 매크로",
+      "성분 · 효능",
+      "리뷰 · 구매"
+    ]
+  },
+  "layout": [
+    {
+      "op": "frame",
+      "name": "mat",
+      "rect": [
+        0,
+        0,
+        1600,
+        1000
+      ],
+      "fill": "mat"
+    },
+    {
+      "op": "text",
+      "name": "title",
+      "rect": [
+        120,
+        84,
+        1200,
+        148
+      ],
+      "style": "title",
+      "text": "$title",
+      "fit": {
+        "min_size": 22,
+        "max_size": 42,
+        "step": 2
+      }
+    },
+    {
+      "op": "text",
+      "name": "subtitle",
+      "rect": [
+        120,
+        156,
+        1200,
+        190
+      ],
+      "style": "subtitle",
+      "text": "$subtitle",
+      "fit": {
+        "min_size": 11,
+        "max_size": 18,
+        "step": 1
+      }
+    },
+    {
+      "op": "row",
+      "name": "shots",
+      "inputs": [
+        "shot1",
+        "shot2",
+        "shot3"
+      ],
+      "top": 226,
+      "height": 660,
+      "aspect": [
+        390,
+        844
+      ],
+      "gap": 120,
+      "stroke": {
+        "swatch": "ink",
+        "weight": 2
+      },
+      "shadow": {
+        "distance": 8,
+        "angle": 90,
+        "opacity": 0.16,
+        "size": 14
+      },
+      "caption": {
+        "style": "caption",
+        "gap": 16,
+        "height": 30
+      }
+    },
+    {
+      "op": "text",
+      "name": "meta",
+      "rect": [
+        120,
+        952,
+        1480,
+        982
+      ],
+      "style": "meta",
+      "text": "$meta"
+    }
+  ],
+  "extras": [
+    {
+      "kind": "webp",
+      "quality": 90
+    }
+  ],
+  "gate": {
+    "width": 1600,
+    "height": 1000,
+    "min_bytes": 6000,
+    "min_stddev": 8.0,
+    "min_colors": 16,
+    "min_content": 0.05,
+    "max_content": 0.95,
+    "border_bg_ratio": 0.9,
+    "corner_tolerance": 6
+  }
+}

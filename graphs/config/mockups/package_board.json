@@ -1,0 +1,127 @@
+{
+  "id": "package_board",
+  "title": "패키지·라벨 프레젠테이션 보드",
+  "description": "라벨 전개도(flat)를 히어로로 크게 두고 디테일 컷과 치수·도련 배지를 붙인 인쇄물 제안 보드. #138 인쇄 게이트(CMYK·inkcov·폰트) 점검 결과를 배지로 함께 보여준다.",
+  "canvas": { "width": 1600, "height": 1200 },
+  "swatches": {
+    "mat": "#eeeae2",
+    "ink": "#191919",
+    "muted": "#6f675c",
+    "accent": "#8a4b2a",
+    "paper": "#fbf7ef"
+  },
+  "text_styles": {
+    "title": {
+      "family": "Noto Sans CJK KR",
+      "style": "Bold",
+      "size": 40,
+      "fill": "ink"
+    },
+    "badge": {
+      "family": "Noto Sans CJK KR",
+      "style": "Bold",
+      "size": 18,
+      "fill": "paper"
+    },
+    "caption": {
+      "family": "Noto Sans CJK KR",
+      "style": "Regular",
+      "size": 15,
+      "fill": "muted"
+    },
+    "meta": {
+      "family": "Noto Sans CJK KR",
+      "style": "Regular",
+      "size": 13,
+      "fill": "accent"
+    }
+  },
+  "defaults": {
+    "title": "라벨 · 패키지",
+    "dimensions": "90 × 60 mm · 도련 3 mm · 안전 4 mm",
+    "caption": "전면/후면 타이포 위계 · CMYK 인쇄",
+    "meta": "SONAGI STUDIO · PACKAGE BOARD"
+  },
+  "layout": [
+    { "op": "frame", "name": "mat", "rect": [0, 0, 1600, 1200], "fill": "mat" },
+    {
+      "op": "image",
+      "name": "hero",
+      "input": "flat",
+      "rect": [84, 92, 1058, 1018],
+      "fit": "fitProportionally",
+      "shadow": { "distance": 14, "angle": 90, "opacity": 0.22, "size": 28 }
+    },
+    {
+      "op": "image",
+      "name": "hero_front",
+      "input": "flat",
+      "rect": [76, 84, 1050, 1010],
+      "fit": "fitProportionally",
+      "stroke": { "swatch": "ink", "weight": 2 }
+    },
+    {
+      "op": "image",
+      "name": "detail1",
+      "input": "detail1",
+      "rect": [1090, 84, 1524, 430],
+      "fit": "fitProportionally",
+      "stroke": { "swatch": "ink", "weight": 2 }
+    },
+    {
+      "op": "image",
+      "name": "detail2",
+      "input": "detail2",
+      "rect": [1090, 460, 1524, 806],
+      "fit": "fitProportionally",
+      "stroke": { "swatch": "ink", "weight": 2 }
+    },
+    {
+      "op": "text",
+      "name": "badge",
+      "rect": [1090, 842, 1524, 912],
+      "style": "badge",
+      "text": "$dimensions",
+      "fill": "accent",
+      "fit": { "min_size": 11, "max_size": 18, "step": 1 }
+    },
+    {
+      "op": "text",
+      "name": "title",
+      "rect": [1090, 940, 1524, 1010],
+      "style": "title",
+      "text": "$title",
+      "fit": { "min_size": 18, "max_size": 40, "step": 2 }
+    },
+    {
+      "op": "text",
+      "name": "caption",
+      "rect": [1090, 1024, 1524, 1076],
+      "style": "caption",
+      "text": "$caption",
+      "fit": { "min_size": 11, "max_size": 15, "step": 1 }
+    },
+    {
+      "op": "text",
+      "name": "meta",
+      "rect": [1090, 1090, 1524, 1120],
+      "style": "meta",
+      "text": "$meta"
+    }
+  ],
+  "extras": [
+    { "kind": "webp", "quality": 90 },
+    { "kind": "print_spec", "name": "print_spec.json" }
+  ],
+  "gate": {
+    "width": 1600,
+    "height": 1200,
+    "min_bytes": 8000,
+    "min_stddev": 8.0,
+    "min_colors": 16,
+    "min_content": 0.05,
+    "max_content": 0.95,
+    "border_bg_ratio": 0.9,
+    "corner_tolerance": 6
+  }
+}
