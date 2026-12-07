@@ -952,7 +952,6 @@ def _postprocess_script() -> Optional[str]:
 
 
 def _print_spec(
-    png: Path,
     template: Template,
     extras: Iterable[Mapping[str, Any]],
     *,
@@ -1076,7 +1075,6 @@ def package(
         png, template.extras, photocraft=photocraft, runner=runner, log=log
     )
     print_spec = _print_spec(
-        png,
         template,
         template.extras,
         designcraft=designcraft,
