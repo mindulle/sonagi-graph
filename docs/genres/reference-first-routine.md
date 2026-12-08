@@ -18,6 +18,10 @@ description: >
        ⑤ Craft CLI 목업 포장 ◀─ ④ 비평/검수 루프 ◀──┘
 ```
 
+- **②.5 소재 생성(선택)** — 사진 자리가 비어 있으면 `visual_hybrid`로 시연용 실사를
+  만든다. 화면 설계가 아니라 사진 자리를 채우는 단계이며, ③ 구현 **전이나 도중**에
+  낀다. 표면 계약(`surface_scope`·`svg_scope`·`rights_policy`)은 ②에서 고정한다.
+
 ## 0. 장르를 먼저 고정한다
 
 레퍼런스를 찾기 전에 장르를 고른다. 장르가 없으면 레퍼런스가 취향 수집으로
@@ -120,11 +124,28 @@ report["shortfall"]    # 못 채운 역할과 이유 — 억지로 메우지 않
 ```bash
 python3 scripts/visual_hybrid.py --list-presets
 python3 scripts/visual_hybrid.py --plan --genre studio-creative --mode guided-generate
+
+# 실 실행은 사람이 GPU 접근 권한으로 직접. CI·테스트는 실행하지 않는다
+python3 scripts/visual_hybrid.py --run --mode refine-tile --preset care-interior \
+  --input draft.png --output out/space.png \
+  --prompt "calm counseling interior, soft morning light"
 ```
 
-산출물은 `origin="generated"` + `ai_disclosure`를 manifest에 남긴다.
+- **GPU 가드**: `mindulle-gp66`은 공유 GPU다. 시작 전에 `nvidia-smi`로 외부 연산을
+  확인하고, 있으면 `GpuBusyError`로 아무 것도 시작하지 않는다. 끝나면
+  `ondemand.sh stop`을 `finally`로 내려 VRAM을 0 MiB로 돌려놓는다.
+- **Cloud 503 폴백**: `--draft-source cloud`는 초안을 **한 번만** 요청한다. `503
+  No capacity`·타임아웃이면 재시도 없이 로컬 입력으로 즉시 폴백하고, 무엇이었는지
+  `draft.reason`(`cloud_ok`·`http_503`·`timeout`…)에 남긴다.
+- **장르 LoRA(선택)**: `--lora <파일>.safetensors[:강도]`는 체크포인트 뒤에
+  `LoraLoader`를 끼운다. 없으면 기존 경로 그대로다.
+- **출처(provenance)**: 산출물 옆 `manifest.json`에 `origin="generated"`, `preset`·
+  `checkpoint`·`control_type`·`denoise`·`seed`·`lora`, `output_sha256`,
+  `ai_disclosure` 고지 문구를 남긴다.
+
 `rights_policy=ai_demo_disclosed`인 장르에서는 고지 문구가 화면·문서에 있어야
-비평 게이트가 통과한다.
+비평 게이트가 통과한다. 로고·일러스트·아이콘 콘테스트처럼 AI가 금지된 곳에는
+생성 소재를 쓰지 않는다([`docs/CONTEST_PLAYBOOK.md`](../CONTEST_PLAYBOOK.md) §2).
 
 ## ③ 직접 구현 (HTML/CSS/SVG)
 
@@ -169,10 +190,40 @@ python3 scripts/graph_cli.py run design_critique --input '{
 - 축 팩은 공통 4 + 자산별(logo·landing·portfolio·motion). 7축 루브릭 매핑은
   `docs/DESIGN_CRITIQUE_RUBRIC_MAP.md`가 정본이다
 
+### 라이브 감사 → 축 팩 순서 (제출·발행 전 필수)
+
+포장하거나 발행하기 **전에** 두 게이트를 순서대로 통과한다.
+
+1. **라이브 감사** — 헤드리스 Chromium으로 실제 렌더를 측정해 `dom_audit.json`을
+   만든다. 뷰포트 1440×900·768×1024·390×844, `?lang=ko`, `dark`를 훑는다.
+
+   ```bash
+   python3 scripts/live_design_audit.py \
+     --url https://preview.example/page --profile dom_static \
+     --radius-px 4 --lang ko --theme light \
+     --out dom_audit.json --fail-on-gate
+   ```
+
+   `--fail-on-gate`가 `summary.passed=false`에서 종료 코드 1을 낸다. 게이트 실패를
+   보고만 하고 넘기지 않는다. 미측정 지표는 `null`이며 `not_verified`로 남는다.
+
+2. **축 팩 판정** — 표면에 맞는 팩을 고른다.
+
+   | 표면 | 팩 | REJECT 게이트(축 판정 전 탈락) |
+   | --- | --- | --- |
+   | 포트폴리오·제출 보드 묶음 | `portfolio` | G1 기여도 불명 · G2 열람 불가 · G3 기밀·개인정보(연락처) 노출 |
+   | 모션·영상·UI 모션 | `motion` | G1 스펙 위반 · G2 재생 불가 · G3 안전영역 침범 |
+
+   REJECT 게이트에 걸린 후보는 다른 축에서 이겨도 승자가 될 수 없다. 고친 뒤
+   다시 판정한다. `portfolio`의 G3은
+   [`docs/CONTEST_PLAYBOOK.md`](../CONTEST_PLAYBOOK.md)의 연락처·외부 링크 금지와
+   같은 것을 본다. 점수는 없고, 자리 교환 재검으로 한쪽 쏠림을 확인한다.
+
 ## ⑤ Craft CLI 목업 포장
 
-검수를 통과한 구현물을 플랫폼 제출용 보드로 포장한다. 헤드리스 Craft CLI만
-쓴다(GUI·GPU·ComfyUI 없음).
+검수를 통과한 구현물을 플랫폼 제출용 보드로 포장한다. **검수 뒤에** 포장한다 —
+보드는 검수를 대체하지 않고, 포장을 먼저 하면 구현이 보드에 맞춰 왜곡된다.
+헤드리스 Craft CLI만 쓴다(GUI·GPU·ComfyUI 없음).
 
 ```bash
 python3 scripts/mockup_pack.py --list
@@ -181,17 +232,55 @@ python3 scripts/mockup_pack.py web_thumb_1200x900 \
   --input desktop=shot-desktop.png --input mobile=shot-mobile.png \
   --text title="Operations dashboard" --text subtitle="B2B SaaS · 제품 UI" \
   --out out/web
+
+# 라우드소싱·99designs 1:1 대표 커버 (풀블리드)
+python3 scripts/mockup_pack.py loud_cover_1200x1200 \
+  --input desktop=shot-desktop.png --input mobile=shot-mobile.png \
+  --out out/cover
+
+# 스튜디오 프로필 상단 배너 (좌측 470px 안전 구역)
+python3 scripts/mockup_pack.py studio_banner_1920x240 \
+  --input mood=studio-mood.png --out out/banner
+
+# 제출 풀 패키지 (1:1 썸네일 + 1920px 세로 보드 + 오버뷰 + WebP)
+python3 scripts/mockup_pack.py storyboard_1920 \
+  --input desktop=shot-desktop.png --input desktop_full=shot-full.png \
+  --input mobile=shot-mobile.png --out out/storyboard
 ```
 
-| 장르 | 목업 템플릿 | 크기 |
-| --- | --- | --- |
-| `b2b-saas` | `web_thumb_1200x900` | 1200×900 |
-| `d2c-commerce` | `mobile_board` | 1600×1000 |
-| `package-print` | `package_board` | 1600×1200 |
-| `studio-creative` | `web_thumb_1200x900` | 1200×900 |
+| 장르·표면 | 목업 템플릿 | 크기 | 엔진 |
+| --- | --- | --- | --- |
+| `b2b-saas` | `web_thumb_1200x900` | 1200×900 | `designcraft` |
+| `d2c-commerce` | `mobile_board` | 1600×1000 | `designcraft` |
+| `package-print` | `package_board` | 1600×1200 | `designcraft` |
+| `studio-creative` | `web_thumb_1200x900` | 1200×900 | `designcraft` |
+| 라우드소싱·99designs 목록 | `loud_cover_1200x1200` | 1200×1200 | `html` |
+| 스튜디오 프로필 상단 | `studio_banner_1920x240` | 1920×240 | `html` |
+| 제출 풀 패키지 | `storyboard_1920` | 1920×auto | `html_bundle` |
 
 템플릿은 `graphs/config/mockups/*.json`에 있고, 러너는 `graphs/adapters/mockups.py`다.
-자세한 문법·게이트는 `docs/MOCKUP_PACKAGING.md`를 본다.
+
+### `bleed_mode` 게이트는 fail-closed다
+
+HTML 템플릿 3종(`loud_cover_1200x1200`·`studio_banner_1920x240`·`storyboard_1920`)은
+`bleed_mode="full_bleed"`다. 액자형(`framed`) 보드처럼 외곽 매트를 두지 않고 캔버스를
+작품 색으로 채우므로 검사가 다르다.
+
+- `content_ratio`는 배경 아닌 픽셀 비율 0.05~**0.995** (전면 배경 허용)
+- `edge_band_variance`는 16px 가장자리 밴드 분산 ≥ 0.5(단색 크롭·빈 여백 방지)
+- `no_dom_overflow`는 `scrollWidth ≤ viewportWidth`, `scrollHeight ≤ viewportHeight`,
+  하단 클리핑 0건 — `storyboard_1920`의 동적 높이 보드에 필수
+- `safe_left_zone`은 전경 최소 X ≥ `safe_left_px`(`studio_banner_1920x240` = 470px)
+- `dimensions`는 목표 크기와 정확히 일치(`auto` 높이는 렌더 후 확정값)
+
+하나라도 어긋나면 `MockupGateError`로 **멈춘다**. 게이트를 통과하지 못한 PNG는
+"보기엔 괜찮다"며 올리지 않는다. 실측값·`dom_metrics`는 `manifest.json`에 남는다.
+
+`storyboard_1920`은 입력 이미지 비율로 높이를 계산한 뒤 Chromium에서
+`scrollHeight`와 `.board` 마지막 자식 하단을 실측해 짝수 뷰포트로 다시 캡처한다
+(`03-desktop-full-1920x{h}`는 `fullpage`/`scenes4` 모드, `04-multiview-mobile-1920x{h}`).
+`scrollHeight > viewportHeight`이거나 자식이 뷰포트 아래로 잘리면 `no_dom_overflow`가
+즉시 차단한다. 자세한 문법·게이트는 `docs/MOCKUP_PACKAGING.md`를 본다.
 
 ## 순서를 지키는 이유
 
@@ -210,5 +299,8 @@ python3 scripts/mockup_pack.py web_thumb_1200x900 \
 - [ ] `scripts/live_design_audit.py`로 `dom_audit.json`을 만들어 `render` 규칙을 실행했다
       (1440·768·390 + `?lang=ko`·dark) — 미측정(`null`) 항목만 `not_verified`로 남았다
 - [ ] `render`·`human` 규칙의 `not_verified`를 사람이 확인했다
-- [ ] 목업이 게이트(정확한 크기·비-blank)를 통과했다
+- [ ] 표면 계약(`surface_scope`·`svg_scope`·`rights_policy`)을 컨트랙트에 적었다
+- [ ] `client-bespoke`면 하우스 토큰·내부 티켓·로컬 경로·연락처가 남지 않았다
+- [ ] 제출 표면이면 `portfolio`(또는 `motion`) 팩 REJECT 게이트에 걸린 후보가 없다
+- [ ] 목업이 게이트(정확한 크기·비-blank·`bleed_mode`·DOM 오버플로 0)를 통과했다
 - [ ] 연락처·제3자 소재 정책을 지켰다(`docs/CONTEST_PLAYBOOK.md`)
