@@ -27,7 +27,7 @@
  ],
  "fileKey": "AEoW19jmlUh3rFgzhhV1vH",
  "fileName": "Mindulle Design System v0.1.0",
- "note": "실서비스 파일에서 2026-11-24에 읽은 Colors(29)+Color Primitives(54) 발췌. 값·별칭 사슬은 실측 그대로이고 id는 합성(Fig 파일 id는 세션마다 재할당). FLOAT 컬렉션(Spacing·Radius·Opacity·Component·Breakpoints)은 색 감사 범위 밖이라 뺐다.",
+ "note": "실서비스 파일에서 2026-11-24에 읽고, 2026-12-08 MDS Batch 1(438052c — token contrast·2px stems)의 text/muted Dark AA 보정(slate/500→slate/400)을 반영한 Colors(29)+Color Primitives(54) 발췌. 값·별칭 사슬은 실측 그대로이고 id는 합성(Fig 파일 id는 세션마다 재할당). FLOAT 컬렉션(Spacing·Radius·Opacity·Component·Breakpoints)은 색 감사 범위 밖이라 뺐다.",
  "schema": "sonagi.figma.snapshot/1",
  "variables": [
   {
@@ -791,7 +791,7 @@
      "alias": "VariableID:p:neutral-500"
     },
     "31:1": {
-     "alias": "VariableID:p:slate-500"
+     "alias": "VariableID:p:slate-400"
     }
    }
   },
