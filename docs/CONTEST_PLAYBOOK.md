@@ -2,6 +2,9 @@
 
 콘테스트 엔트리를 만들고 제출할 때 지키는 규칙. 실행 방법은
 `routines/contest-entry.md`, 렌더 경로는 `docs/REMOTE_RENDER.md`를 본다.
+보드·커버·배너 포장은 [`docs/MOCKUP_PACKAGING.md`](MOCKUP_PACKAGING.md),
+표면 계약·2.5단계 소재는 [`docs/DESIGN_PIPELINE.md`](DESIGN_PIPELINE.md),
+라이브 감사는 [`docs/LIVE_DESIGN_AUDIT.md`](LIVE_DESIGN_AUDIT.md)가 정본이다.
 
 > 플랫폼 약관은 바뀐다. 제출 직전에 콘테스트 브리프와 플랫폼 고객센터의 최신
 > 안내를 다시 읽는다. 이 문서는 그때 확인할 항목을 고정한다.
@@ -17,6 +20,10 @@
   있지만, 우리는 내부 원칙으로 넣지 않는다.
 - 같은 작품을 서로 다른 콘테스트에 재사용하지 않는다(내부 원칙). 플랫폼은
   참여작이 독창적이고 제3자 권리를 침해하지 않는다고 요구한다.
+
+> 아래 §3~§5의 패키징·표면 계약·검증 게이트는 이 원칙을 **대체하지 않고 강화한다**.
+> 보드를 예쁘게 만드는 일과 연락처·외부 링크·AI 고지 규칙을 지키는 일은 별개이며,
+> 어느 한쪽도 다른 쪽의 예외가 되지 않는다.
 
 ## 2. 플랫폼 규칙
 
@@ -45,7 +52,186 @@
 > 99designs의 픽셀·용량 수치는 고객센터 문서마다 표현이 다르다. 숫자를 외우지
 > 말고 제출 화면에 표시된 상한을 그대로 따른다.
 
-## 3. 파일 이름 규칙
+## 3. 시각 패키징 — 제출 화면에 올릴 보드
+
+콘테스트는 "작품 파일"만 받지 않는다. 목록용 1:1 썸네일, 상세 보드, 프로필
+배너까지 한 묶음으로 본다. 이 묶음을 만드는 정본은
+[`docs/MOCKUP_PACKAGING.md`](MOCKUP_PACKAGING.md)이고, 여기서는 콘테스트에서
+어떤 템플릿을 쓰는지만 고정한다.
+
+```bash
+python3 scripts/mockup_pack.py --list
+
+# 1:1 풀블리드 대표 커버 (라우드소싱·99designs 목록 그리드)
+python3 scripts/mockup_pack.py loud_cover_1200x1200 \
+  --input desktop=shot-desktop.png --input mobile=shot-mobile.png \
+  --text title="브랜드의 서사를\n*작동하는 웹*으로." --out out/cover
+
+# 스튜디오 프로필 상단 배너 (좌측 470px 안전 구역)
+python3 scripts/mockup_pack.py studio_banner_1920x240 \
+  --input mood=studio-mood.png --out out/banner
+
+# 제출 풀 패키지: 1:1 썸네일 + 1920px 세로 보드 + 오버뷰 + WebP
+python3 scripts/mockup_pack.py storyboard_1920 \
+  --input desktop=shot-desktop.png --input desktop_full=shot-full.png \
+  --input mobile=shot-mobile.png --out out/storyboard
+```
+
+| 표면 | 템플릿 | 크기 | 무엇을 올리나 |
+| --- | --- | --- | --- |
+| 콘테스트 목록 썸네일 | `loud_cover_1200x1200` | 1200×1200 | 브랜드 색으로 꽉 채운 1:1 대표 커버 + 핵심 카피 + 데스크톱/모바일 목업 |
+| 스튜디오·프로필 상단 | `studio_banner_1920x240` | 1920×240 | 좌측 470px를 비운 배너 + 스튜디오 정체성·스펙 필 |
+| 제출 풀 패키지 | `storyboard_1920` | 1920×auto | 1:1 썸네일 + 1920px 세로 보드 5장(동적 높이 2장 포함) + 오버뷰 시트 + WebP |
+
+`storyboard_1920`은 **동적 높이**다. 입력 이미지 비율로 높이를 계산한 뒤
+Chromium에서 `scrollHeight`와 마지막 자식 하단을 실측해 짝수 높이로 다시
+캡처한다. `03-desktop-full-1920x{h}`·`04-multiview-mobile-1920x{h}`가 여기
+해당하고, `fullpage`·`scenes4` 두 모드를 쓴다.
+
+### `bleed_mode` 게이트는 fail-closed다
+
+세 HTML 템플릿은 모두 `bleed_mode="full_bleed"`다. 액자형(`framed`) 보드처럼
+외곽에 매트를 두지 않고 캔버스를 작품 색으로 채우므로, 검사 항목이 다르다.
+
+| 검사 | `full_bleed`에서 보는 것 |
+| --- | --- |
+| `dimensions` | 목표 크기와 정확히 일치(`auto` 높이는 렌더 후 확정값) |
+| `content_ratio` | 배경 아닌 픽셀 비율이 0.05~**0.995** (전면 배경 허용) |
+| `edge_band_variance` | 16px 가장자리 밴드 분산 ≥ 0.5 — 단색 크롭·빈 여백 방지 |
+| `no_dom_overflow` | `scrollWidth ≤ viewportWidth`, `scrollHeight ≤ viewportHeight`, 하단 클리핑 0건 |
+| `safe_left_zone` | 전경 최소 X ≥ `safe_left_px` (`studio_banner_1920x240` = 470px) |
+| `stddev`·`colors`·`bytes` | 비-blank·색 수·최소 용량(공통) |
+
+하나라도 어긋나면 `MockupGateError`로 **멈춘다**. 게이트를 통과하지 못한 PNG를
+"보기엔 괜찮다"며 올리지 않는다. 실측값과 `dom_metrics`는 `manifest.json`에
+남으므로, 제출 기록과 함께 보관한다.
+
+> 보드는 검수를 대체하지 않는다. §5의 검증 게이트를 통과한 구현물만 포장한다.
+> 포장을 먼저 하면 구현이 보드에 맞춰 왜곡된다.
+
+포장 결과물 중 **플랫폼이 요구한 이미지(PNG/JPG/WebP)만** 올린다. 재현 원본
+(`*.designcraft`), `manifest.json`, 합성 소재의 `manifest.json`은 내부 기록용이며
+수상·결제 전에는 넘기지 않는다(§1·§7). `manifest.json`은 제출 기록과 함께
+보관하되 업로드 목록에는 넣지 않는다.
+
+## 4. 표면 계약과 2.5단계 소재
+
+콘테스트 출품작의 표면은 **의뢰자에게 보이는 표면**이다. 내부 작업물과 같은
+규칙으로 만들면 하우스 토큰·내부 티켓·로컬 경로가 새어 나간다. 그래서 장르
+레시피의 표면 계약을 출품작에도 그대로 적용하고, 출품작은 `client-bespoke`로
+취급한다.
+
+| 키 | 값 | 콘테스트에서의 뜻 |
+| --- | --- | --- |
+| `surface_scope` | `client-bespoke` | 의뢰자·플랫폼에 보이는 표면. 하우스 흔적을 지운다 |
+| `svg_scope` | `diagrams_and_icons_only` | SVG는 도식·아이콘 전용. 히어로·공간·제품 자리를 대형 일러스트 SVG로 채우지 않는다 |
+| `rights_policy` | `client_assets_only` \| `ai_demo_disclosed` | 고객 자산만 / AI 시연물 고지 후 사용 |
+| `style_separation_rule` | 문장 | 어떤 민들레 하우스 스타일(2px 선·오프셋 섀도우·모노스페이스 코드 등)을 해제하는지 |
+| `hybrid_preset` | 화풍 프리셋 id | 2.5단계 소재 생성 프리셋 |
+
+`client-bespoke` 표면에서 `--mds-*` 하우스 토큰, `MDS-*`·`GRAPH-*` 내부 티켓,
+`/home/ubuntu/` 로컬 경로, 하우스 연락처·URL이 최종 산출물에 남으면
+`design_critique`가 blocker로 떨어뜨린다. 규칙 정본은
+`graphs/config/design_critique/rules/client_bespoke.json`, 흐름은
+[`docs/DESIGN_PIPELINE.md`](DESIGN_PIPELINE.md) §4다.
+
+> **기본 텍스트 주의**: `studio_banner_1920x240`의 기본 카피에는 하우스 스튜디오
+> 이름이 들어 있다. 고객 출품작을 포장할 때는 `--text`로 의뢰 브랜드 카피로
+> 덮어쓴다. 하우스 이름·연락처·URL이 보드에 남으면 하우스 누출 규칙에 걸린다.
+
+### ②.5단계 — 시연용 실사 만들기 (`visual_hybrid`)
+
+공간·제품·질감 사진이 없으면 `scripts/visual_hybrid.py`로 시연용 실사를 만든다.
+이 단계는 화면을 설계하는 일이 아니라 **사진 자리를 채우는 일**이다.
+
+```bash
+# 프리셋 목록 / GPU 없이 계획만
+python3 scripts/visual_hybrid.py --list-presets
+python3 scripts/visual_hybrid.py --plan --mode refine-tile --genre studio-creative
+
+# 장르 LoRA + ControlNet (계획 확인)
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --genre studio-creative --control-type canny --lora editorial-ink.safetensors:0.85
+
+# 실 실행 — 사람이 GPU 접근 권한으로 직접. CI·테스트는 절대 실행하지 않는다
+python3 scripts/visual_hybrid.py --run --mode refine-tile --preset care-interior \
+  --input draft.png --output out/space.png \
+  --prompt "calm counseling room, soft morning light"
+```
+
+- **GPU 가드**: `mindulle-gp66`은 공유 GPU다. 시작 전에 `nvidia-smi`로 외부 연산
+  프로세스를 확인하고, 있으면 `GpuBusyError`로 **아무 것도 시작하지 않는다**.
+  끝나면 `ondemand.sh stop`을 `finally`로 내려 VRAM을 0 MiB로 돌려놓는다.
+- **Cloud 503 폴백**: `--draft-source cloud`는 초안을 **한 번만** 요청한다.
+  `503 No capacity`나 타임아웃이면 재시도하지 않고 로컬 입력으로 즉시 폴백한다.
+  `draft.reason`에 `cloud_ok`·`http_503`·`timeout` 중 무엇이었는지 남는다.
+- **장르 LoRA (선택)**: `--lora <파일>.safetensors[:강도]`는 체크포인트 뒤에
+  `LoraLoader`를 끼운다. 없으면 기존 경로 그대로다.
+- **출처(provenance)**: 산출물 옆 `manifest.json`에 `origin="generated"`,
+  `preset`·`checkpoint`·`control_type`·`denoise`·`seed`·`lora`, `output_sha256`,
+  그리고 `ai_disclosure` 고지 문구가 남는다.
+
+`rights_policy=ai_demo_disclosed`인 표면에서는 화면·문서에 AI 고지가 있어야
+비평 게이트가 통과한다. 고지는 `manifest.json`의 `ai_disclosure` 문구를 그대로
+쓰고, 플랫폼 신고 절차(§2)와 어긋나지 않는지 제출 전에 확인한다. 로고·일러스트·
+버튼/아이콘 콘테스트처럼 AI가 금지된 곳에는 생성 소재를 쓰지 않는다.
+
+## 5. 제출 전 검증 게이트
+
+포장 전에 두 층으로 검증한다. 순서를 바꾸지 않는다: **규칙 층 blocker → 라이브
+감사 → 축 판정(사람) → 포장 → 제출**.
+
+### 5.1 라이브 감사 (`scripts/live_design_audit.py`)
+
+소스 규칙은 코드에 적힌 값만 본다. 실제 브라우저 렌더를 헤드리스 Chromium으로
+열어 `dom_audit.json`을 만든다.
+
+```bash
+python3 scripts/live_design_audit.py \
+  --url https://preview.example/page --profile dom_static \
+  --radius-px 4 --lang ko --theme light \
+  --out dom_audit.json --fail-on-gate
+```
+
+- 뷰포트 1440×900·768×1024·390×844, `?lang=ko`, `dark`를 기본으로 훑는다.
+- `overflow`·`consoleErrors`·`brokenImages`·`koreanWordBreakOk`·`smallTargetsCount`·
+  `internalLeaks`·`keyboardReachable` 같은 항목을 결정론으로 측정한다.
+- `--fail-on-gate`는 `summary.passed=false`일 때 종료 코드 1이다. 게이트 실패를
+  "보고만" 하고 넘기지 않는다.
+- 측정하지 못한 항목은 `null`이다. `null`은 통과도 실패도 아니며, 규칙 층이
+  `not_verified`로 분리한다("검사 못 했으면 발견 아님"). 사람이 따로 확인한다.
+
+정본은 [`docs/LIVE_DESIGN_AUDIT.md`](LIVE_DESIGN_AUDIT.md)다.
+
+### 5.2 `design_critique` — `portfolio`·`motion` 팩
+
+제출 표면에 맞는 축 팩을 고른다. 공통 4축(brief_fit·concept_logic·form_craft·
+distinctiveness) 위에 얹는다. 점수는 없다.
+
+| 표면 | 팩 | 축 | REJECT 게이트 |
+| --- | --- | --- | --- |
+| 포트폴리오·제출 보드 묶음 | `portfolio` | target_fit·selection·role_clarity·narrative·visual_craft·evidence·scannability | G1 기여도 불명 · G2 열람 불가 · G3 기밀·개인정보 노출 |
+| 모션 자산(영상·UI 모션) | `motion` | easing·stagger·audio_sync·composition·anticipation·continuity | G1 스펙 위반 · G2 재생 불가 · G3 안전영역 침범 |
+
+```bash
+python3 scripts/graph_cli.py run design_critique --input '{
+  "brief": "핸드메이드 티 브랜드 랜딩 — 차분하고 고급스러운",
+  "asset_type": "landing",
+  "genre": "studio-creative",
+  "candidate_a": {"id": "A", "image": "/path/a.png"},
+  "candidate_b": {"id": "B", "image": "/path/b.png"}
+}' --wait
+```
+
+- REJECT 게이트가 걸린 후보는 다른 축에서 이겨도 승자가 될 수 없다. 먼저 고친다.
+- `portfolio`의 G3은 §1·§8의 연락처·외부 링크 금지와 같은 것을 본다: 제출물에
+  기밀·개인정보·연락처가 섞이면 축 판정 전에 탈락이다.
+- 축 팩은 규칙을 복제하지 않는다. 규칙·축 정의는 `#139`/`#140`이 소유하고,
+  이 플레이북은 **어떤 팩을 언제 쓰는지**만 정한다.
+- `dom_audit.json`이 있으면 `render` 규칙이 결정론으로 평가되고, 없거나 미측정이면
+  `not_verified`로 남는다.
+
+## 6. 파일 이름 규칙
 
 팩 안의 파일 이름은 그래프가 정한다. 사람이 붙이는 이름은 브리프·런 기록에 쓴다.
 
@@ -64,7 +250,7 @@
 `<id>-front.png`·`<id>.jpg`, brand는 `mark-<width>.png`·`mark.jpg`다. 제출 화면에서
 이름을 바꿔야 하면 플랫폼 규칙을 따르되, 로컬 팩과 manifest는 원래 이름을 보존한다.
 
-## 4. 보존
+## 7. 보존
 
 | 대상 | 보존 |
 |---|---|
@@ -81,7 +267,7 @@
   빠뜨리지 않는다.
 - 원본 SVG는 수상 전까지 공개 저장소·CDN에 올리지 않는다.
 
-## 5. 외부 링크 주의
+## 8. 외부 링크 주의
 
 - 엔트리 이미지·설명·댓글에 포트폴리오, 노션, 드라이브, 개인 사이트 링크를 넣지
   않는다. 플랫폼은 이를 외부 거래 유도로 볼 수 있다.
@@ -91,7 +277,7 @@
   허용되지 않았으면 텍스트 설명으로 대체한다.
 - QR 코드도 연락처·외부 링크와 같게 취급한다.
 
-## 6. 제출 전 체크리스트
+## 9. 제출 전 체크리스트
 
 - [ ] 콘테스트 브리프의 필수 이미지·장수·비율·형식을 다시 읽었다
 - [ ] print·brand: `meta.json`의 `gates_ok`가 `true`이고 `ok: false` gate가 없다
@@ -103,11 +289,15 @@
 - [ ] 이미지에 이메일·전화·SNS·QR·외부 URL이 없다
 - [ ] 플랫폼이 요구한 이미지를 모두 준비했다 (미리보기 링크로 대체하지 않았다)
 - [ ] 플랫폼이 요구하지 않은 원본 파일은 올리지 않았다
-- [ ] 생성형 AI 사용 여부를 플랫폼 절차대로 밝혔다
+- [ ] 생성형 AI 사용 여부를 플랫폼 절차대로 밝혔다 (`manifest.json`의 `ai_disclosure` 문구와 일치)
+- [ ] AI가 금지된 콘테스트(로고·일러스트·아이콘)에 생성 소재를 쓰지 않았다
+- [ ] 보드·커버·배너가 `bleed_mode`·`no_dom_overflow`·`safe_left_zone` 게이트를 통과했다
+- [ ] 보드에 `MINDULLE STUDIO` 같은 하우스 이름·연락처·URL이 남지 않았다(기본 카피를 덮어썼다)
+- [ ] `design_critique` `portfolio`(또는 `motion`) 팩의 REJECT 게이트에 걸린 후보가 없다
 - [ ] 제출할 팩과 `manifest.json`을 백업했다
 - [ ] thread_id·run_id·digest·플랫폼 URL을 기록했다
 
-## 7. 제출 후
+## 10. 제출 후
 
 1. 플랫폼에서 수정 요청이 오면 같은 `spec.seed`로 재실행해 계보를 유지한다.
 2. 수상하면 원본 전달 절차를 플랫폼 안에서만 진행한다.
