@@ -55,7 +55,9 @@ def _shot(
         draw.line([(inner[0], y), (inner[2], y)], fill=tint)
     left = margin + int(width * 0.04)
     right = width - margin - int(width * 0.04)
-    draw.rectangle([left, margin, right, margin + max(2, height // 14)], fill=foreground)
+    draw.rectangle(
+        [left, margin, right, margin + max(2, height // 14)], fill=foreground
+    )
     for row in range(bars):
         top = int(height * (0.2 + row * (0.66 / bars)))
         draw.rectangle(
@@ -74,6 +76,7 @@ def _shot(
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path, "PNG")
     return path
+
 
 @pytest.fixture
 def board_png(tmp_path):
@@ -94,20 +97,78 @@ def board_png(tmp_path):
 
 def test_builtin_templates_exist_and_validate():
     assert mockups.list_templates() == [
+        "loud_cover_1200x1200",
         "mobile_board",
         "package_board",
+        "storyboard_1920",
+        "studio_banner_1920x240",
         "web_thumb_1200x900",
     ]
     for name in mockups.list_templates():
         template = mockups.load_template(name)
         assert template.id == name
-        assert template.width % 2 == 0 and template.height % 2 == 0
-        # 게이트 크기는 캔버스에서 파생된다
+        assert template.engine in mockups.ENGINES
+        assert template.width % 2 == 0
+        if template.is_dynamic_height:
+            assert template.min_height % 2 == 0
+            assert template.max_height % 2 == 0
+            assert template.gate["height"] == "auto"
+        else:
+            assert template.height % 2 == 0
+            # 게이트 크기는 캔버스에서 파생된다
+            assert template.gate["height"] == template.height
         assert template.gate["width"] == template.width
-        assert template.gate["height"] == template.height
         # 모든 텍스트 스타일 색이 스와치로 정의돼 있다
         for style in template.text_styles.values():
             assert style["fill"] in template.swatches
+
+
+def test_template_engines_and_bleed_modes():
+    engines = {
+        "web_thumb_1200x900": "designcraft",
+        "mobile_board": "designcraft",
+        "package_board": "designcraft",
+        "loud_cover_1200x1200": "html",
+        "studio_banner_1920x240": "html",
+        "storyboard_1920": "html_bundle",
+    }
+    for name, engine in engines.items():
+        template = mockups.load_template(name)
+        assert template.engine == engine
+        # 신규 3종은 full_bleed, 고정 보드 3종은 framed
+        expected_bleed = "framed" if engine == "designcraft" else "full_bleed"
+        assert template.gate["bleed_mode"] == expected_bleed
+
+    # full_bleed는 외곽 매트 대신 가장자리 밴드 분산을 요구한다
+    cover = mockups.load_template("loud_cover_1200x1200")
+    assert cover.gate["min_edge_stddev"] > 0
+    assert cover.gate["max_content"] == pytest.approx(0.995)
+
+
+def test_studio_banner_safe_left_zone():
+    template = mockups.load_template("studio_banner_1920x240")
+    assert template.safe_left_px == 470
+    # 게이트에도 안전 구역이 전파된다
+    assert template.gate["safe_left_px"] == 470
+
+
+def test_storyboard_boards_spec():
+    template = mockups.load_template("storyboard_1920")
+    ids = [b["id"] for b in template.boards]
+    assert ids == ["thumb", "cover", "strategy", "desktop_full", "multiview", "closing"]
+    by_id = {b["id"]: b for b in template.boards}
+    assert by_id["thumb"]["width"] == 1200 and by_id["thumb"]["height"] == 1200
+    # 동적 높이 보드는 height="auto" + min/max/padding을 갖는다
+    for dynamic_id in ("desktop_full", "multiview"):
+        board = by_id[dynamic_id]
+        assert board["height"] == "auto"
+        assert board["min_height"] % 2 == 0
+        assert board["max_height"] > board["min_height"]
+        assert board["padding_bottom"] > 0
+    # 파일명 규칙
+    assert by_id["cover"]["filename"] == "01-cover-1920x1360"
+    assert by_id["desktop_full"]["filename_prefix"] == "03-desktop-full-1920x"
+    assert by_id["multiview"]["filename_prefix"] == "04-multiview-mobile-1920x"
 
 
 def test_expected_canvases():
@@ -115,10 +176,16 @@ def test_expected_canvases():
         "web_thumb_1200x900": (1200, 900),
         "mobile_board": (1600, 1000),
         "package_board": (1600, 1200),
+        "loud_cover_1200x1200": (1200, 1200),
+        "studio_banner_1920x240": (1920, 240),
     }
     for name, size in expected.items():
         template = mockups.load_template(name)
         assert (template.width, template.height) == size
+    # 동적 높이 보드는 height가 min_height로 대체된다
+    storyboard = mockups.load_template("storyboard_1920")
+    assert storyboard.is_dynamic_height
+    assert (storyboard.width, storyboard.height) == (1920, storyboard.min_height)
 
 
 def test_load_missing_template_raises():
@@ -272,6 +339,493 @@ def test_pixel_stats_reports_background_and_border(board_png):
     assert stats["border_ratio"] <= 0.5
 
 
+def test_pixel_stats_reports_edge_bands(board_png):
+    stats = mockups.pixel_stats(board_png)
+    assert set(stats["edge_bands"]) == {"top", "bottom", "left", "right"}
+    assert stats["edge_band_max"] == max(stats["edge_bands"].values())
+
+
+# --------------------------------------------------- bleed_mode · 풀블리드 게이트
+
+
+def _full_bleed_png(path: Path) -> Path:
+    """가장자리까지 콘텐츠가 닿는 풀블리드 PNG(매트 없음)."""
+    _shot(
+        path,
+        size=(1200, 1200),
+        background=(17, 20, 25),
+        foreground=(226, 181, 108),
+        bars=8,
+    )
+    return path
+
+
+def test_full_bleed_passes_without_border_and_with_dom_metrics(tmp_path):
+    png = _full_bleed_png(tmp_path / "cover.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+        "min_edge_stddev": 0.5,
+        "require_dom_metrics": True,
+    }
+    dom = {
+        "viewport_width": 1200,
+        "viewport_height": 1200,
+        "scroll_width": 1200,
+        "scroll_height": 1200,
+        "clipped": False,
+    }
+    result = mockups.verify_png(png, gate, dom_metrics=dom)
+    assert result["ok"], [c for c in result["checks"] if not c["ok"]]
+    names = {c["name"] for c in result["checks"]}
+    assert "clean_border" not in names
+    assert "edge_band_variance" in names
+    assert "no_dom_overflow" in names
+
+
+def test_full_bleed_rejects_flat_edges(tmp_path):
+    """가장자리 밴드가 완전 평면(단색)이면 풀블리드도 차단한다 — fail-closed."""
+    flat = tmp_path / "flat.png"
+    Image.new("RGB", (1200, 1200), (24, 26, 30)).save(flat, "PNG")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+        "min_stddev": 0.0,
+        "min_colors": 1,
+        "min_content": 0.0,
+        "min_edge_stddev": 1.5,
+    }
+    result = mockups.verify_png(flat, gate)
+    assert not result["ok"]
+    failed = {c["name"] for c in result["checks"] if not c["ok"]}
+    assert "edge_band_variance" in failed
+
+
+def test_full_bleed_relaxes_max_content_but_still_caps(tmp_path):
+    """full_bleed는 매트가 없어 content가 0.95를 넘는다 — 기본 상한을 0.995로 완화한다."""
+    # 외곽 6px만 매트색, 나머지는 다른 색(예: 실사 캡처) — content_ratio ≈ 0.99
+    from PIL import ImageDraw
+
+    image = Image.new("RGB", (1200, 1200), (244, 241, 234))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([6, 6, 1193, 1193], fill=(38, 66, 104))
+    # 단조롭지 않도록 내부에 밴드를 몇 개 넣어 stddev도 확보한다
+    for i in range(12):
+        top = 40 + i * 90
+        draw.rectangle([40, top, 1160, top + 40], fill=(176, 84, 36))
+    dense = tmp_path / "dense.png"
+    image.save(dense, "PNG")
+
+    stats = mockups.pixel_stats(dense)
+    assert 0.95 < stats["content_ratio"] <= 0.995
+
+    full_bleed_gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+        "max_content": 0.995,
+        "min_edge_stddev": 0.0,
+    }
+    result = mockups.verify_png(dense, full_bleed_gate)
+    content = next(c for c in result["checks"] if c["name"] == "content_ratio")
+    assert content["ok"]
+
+    # 같은 이미지를 framed 기본 상한(0.95)으로 보면 content_ratio가 실패한다
+    framed_gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+        "max_content": 0.95,
+        "min_edge_stddev": 0.0,
+    }
+    framed_result = mockups.verify_png(dense, framed_gate)
+    assert not framed_result["ok"]
+    assert any(
+        c["name"] == "content_ratio" and not c["ok"] for c in framed_result["checks"]
+    )
+
+
+def test_framed_mode_requires_border(board_png):
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 900,
+        "bleed_mode": "framed",
+    }
+    result = mockups.verify_png(board_png, gate)
+    assert result["ok"], [c for c in result["checks"] if not c["ok"]]
+    names = {c["name"] for c in result["checks"]}
+    assert "clean_border" in names
+    assert "edge_band_variance" not in names
+
+
+def test_framed_rejects_full_bleed_image(tmp_path):
+    """가장자리에 콘텐츠가 닿으면 framed 게이트의 clean_border가 실패한다."""
+    png = _full_bleed_png(tmp_path / "bleed.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "framed",
+        "border_bg_ratio": 0.9,
+    }
+    result = mockups.verify_png(png, gate)
+    failed = {c["name"] for c in result["checks"] if not c["ok"]}
+    assert "clean_border" in failed
+
+
+def test_unknown_bleed_mode_fails_closed(tmp_path):
+    png = _full_bleed_png(tmp_path / "x.png")
+    gate = {**mockups.DEFAULT_GATE, "width": 1200, "height": 1200, "bleed_mode": "wide"}
+    result = mockups.verify_png(png, gate)
+    assert not result["ok"]
+    assert result["checks"][0]["name"] == "bleed_mode"
+
+
+def test_auto_height_unresolved_fails_closed(tmp_path):
+    png = _full_bleed_png(tmp_path / "x.png")
+    gate = {**mockups.DEFAULT_GATE, "width": 1200, "height": "auto"}
+    result = mockups.verify_png(png, gate)
+    assert not result["ok"]
+    dim = next(c for c in result["checks"] if c["name"] == "dimensions")
+    assert dim["detail"] == "unresolved_auto_height"
+
+
+# ------------------------------------------------------- DOM 오버플로 · 안전 구역
+
+
+def test_dom_overflow_horizontal_fails(tmp_path):
+    png = _full_bleed_png(tmp_path / "x.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+    }
+    dom = {
+        "viewport_width": 1200,
+        "viewport_height": 1200,
+        "scroll_width": 1240,
+        "scroll_height": 1200,
+        "clipped": False,
+    }
+    result = mockups.verify_png(png, gate, dom_metrics=dom)
+    failed = {c["name"] for c in result["checks"] if not c["ok"]}
+    assert "no_dom_overflow" in failed
+
+
+def test_dom_overflow_vertical_after_resize_fails(tmp_path):
+    """동적 높이 리사이즈 후 scrollHeight가 뷰포트를 넘으면 차단한다."""
+    png = _full_bleed_png(tmp_path / "x.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+    }
+    dom = {
+        "viewport_width": 1200,
+        "viewport_height": 2400,
+        "scroll_width": 1200,
+        "scroll_height": 2412,
+        "clipped": True,
+    }
+    result = mockups.verify_png(png, gate, dom_metrics=dom)
+    failed = {c["name"] for c in result["checks"] if not c["ok"]}
+    assert "no_dom_overflow" in failed
+
+
+def test_require_dom_metrics_fails_without_metrics(tmp_path):
+    png = _full_bleed_png(tmp_path / "x.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+        "require_dom_metrics": True,
+    }
+    result = mockups.verify_png(png, gate)
+    failed = {c["name"] for c in result["checks"] if not c["ok"]}
+    assert "no_dom_overflow" in failed
+
+
+def test_safe_left_zone_enforced(tmp_path):
+    png = _full_bleed_png(tmp_path / "banner.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+        "safe_left_px": 470,
+        "min_edge_stddev": 0.0,
+    }
+    ok_dom = {
+        "viewport_width": 1200,
+        "viewport_height": 1200,
+        "scroll_width": 1200,
+        "scroll_height": 1200,
+        "clipped": False,
+        "min_content_left": 470.0,
+    }
+    result = mockups.verify_png(png, gate, dom_metrics=ok_dom)
+    safe = next(c for c in result["checks"] if c["name"] == "safe_left_zone")
+    assert safe["ok"]
+
+    bad_dom = dict(ok_dom, min_content_left=320.0)
+    result_bad = mockups.verify_png(png, gate, dom_metrics=bad_dom)
+    failed = {c["name"] for c in result_bad["checks"] if not c["ok"]}
+    assert "safe_left_zone" in failed
+
+
+def test_safe_left_zone_fails_when_missing(tmp_path):
+    png = _full_bleed_png(tmp_path / "banner.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+        "safe_left_px": 470,
+        "min_edge_stddev": 0.0,
+    }
+    dom = {
+        "viewport_width": 1200,
+        "viewport_height": 1200,
+        "scroll_width": 1200,
+        "scroll_height": 1200,
+        "clipped": False,
+    }
+    result = mockups.verify_png(png, gate, dom_metrics=dom)
+    failed = {c["name"] for c in result["checks"] if not c["ok"]}
+    assert "safe_left_zone" in failed
+
+
+def test_gate_or_raise_carries_dom_failure_detail(tmp_path):
+    png = _full_bleed_png(tmp_path / "x.png")
+    gate = {
+        **mockups.DEFAULT_GATE,
+        "width": 1200,
+        "height": 1200,
+        "bleed_mode": "full_bleed",
+    }
+    dom = {
+        "viewport_width": 1200,
+        "viewport_height": 1200,
+        "scroll_width": 1200,
+        "scroll_height": 1300,
+        "clipped": True,
+    }
+    with pytest.raises(mockups.MockupGateError) as excinfo:
+        mockups.gate_or_raise(png, gate, dom_metrics=dom)
+    assert any(c["name"] == "no_dom_overflow" for c in excinfo.value.result["checks"])
+
+
+# ------------------------------------------------ 템플릿 스키마(신규 3종) 오류
+
+
+def test_html_template_requires_html_template_field(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "loud_cover_1200x1200.json").read_text())
+    data["html_template"] = ""
+    path = tmp_path / "loud_cover_1200x1200.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(mockups.MockupError, match="html_template"):
+        mockups.load_template("loud_cover_1200x1200", tmp_path)
+
+
+def test_unknown_engine_rejected(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "loud_cover_1200x1200.json").read_text())
+    data["engine"] = "canvas2d"
+    path = tmp_path / "loud_cover_1200x1200.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(mockups.MockupError, match="engine"):
+        mockups.load_template("loud_cover_1200x1200", tmp_path)
+
+
+def test_designcraft_engine_cannot_be_auto_height(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "web_thumb_1200x900.json").read_text())
+    data["canvas"]["height"] = "auto"
+    path = tmp_path / "web_thumb_1200x900.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(mockups.MockupError, match="auto"):
+        mockups.load_template("web_thumb_1200x900", tmp_path)
+
+
+def test_unknown_bleed_mode_rejected_at_load(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "loud_cover_1200x1200.json").read_text())
+    data["gate"]["bleed_mode"] = "edge"
+    path = tmp_path / "loud_cover_1200x1200.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(mockups.MockupError, match="bleed_mode"):
+        mockups.load_template("loud_cover_1200x1200", tmp_path)
+
+
+def test_odd_min_height_rejected(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "storyboard_1920.json").read_text())
+    data["canvas"]["min_height"] = 661
+    path = tmp_path / "storyboard_1920.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(mockups.MockupError, match="min_height"):
+        mockups.load_template("storyboard_1920", tmp_path)
+
+
+def test_html_bundle_requires_boards(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "storyboard_1920.json").read_text())
+    data["boards"] = []
+    path = tmp_path / "storyboard_1920.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(mockups.MockupError, match="boards"):
+        mockups.load_template("storyboard_1920", tmp_path)
+
+
+def test_html_bundle_board_odd_height_rejected(tmp_path):
+    data = json.loads((mockups.TEMPLATES_DIR / "storyboard_1920.json").read_text())
+    data["boards"][1]["height"] = 1361
+    path = tmp_path / "storyboard_1920.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(mockups.MockupError, match="boards\\[1\\]"):
+        mockups.load_template("storyboard_1920", tmp_path)
+
+
+# --------------------------------------------------- HTML 보드 빌더(순수 함수)
+
+
+def test_ceil_even():
+    assert mockups._ceil_even(1200) == 1200
+    assert mockups._ceil_even(1201) == 1202
+    assert mockups._ceil_even(0) == 2
+    assert mockups._ceil_even(1199.2) == 1200
+
+
+def test_build_loud_cover_html_inlines_inputs_and_headline(tmp_path):
+    desktop = _shot(tmp_path / "desktop.png", size=(1440, 900))
+    mobile = _shot(tmp_path / "mobile.png", size=(390, 844))
+    template = mockups.load_template("loud_cover_1200x1200")
+    html = mockups.build_loud_cover_html(
+        template,
+        inputs={"desktop": str(desktop), "mobile": str(mobile)},
+        texts={**template.defaults, "title": "브랜드의 서사를\n*작동하는 웹*으로."},
+    )
+    assert desktop.resolve().as_uri() in html
+    assert mobile.resolve().as_uri() in html
+    # 강조·줄바꿈이 HTML로 변환된다
+    assert "<em>작동하는 웹</em>" in html
+    assert "1200px" in html and "height: 1200px" in html
+
+
+def test_build_loud_cover_escapes_text(tmp_path):
+    desktop = _shot(tmp_path / "desktop.png", size=(1440, 900))
+    template = mockups.load_template("loud_cover_1200x1200")
+    html = mockups.build_loud_cover_html(
+        template,
+        inputs={"desktop": str(desktop)},
+        texts={"title": "<script>alert(1)</script>", "eyebrow": "A & B"},
+    )
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html
+    assert "A &amp; B" in html
+
+
+def test_build_studio_banner_html_marks_safe_content(tmp_path):
+    template = mockups.load_template("studio_banner_1920x240")
+    html = mockups.build_studio_banner_html(
+        template, inputs={}, texts={**template.defaults}
+    )
+    # 안전 구역 기준 요소가 측정 훅으로 표시된다
+    assert html.count("data-safe-content") >= 2
+    # safe_left_px가 좌측 패딩으로 반영된다
+    assert "padding: 0 100px 0 470px" in html
+    assert "1920px" in html and "240px" in html
+
+
+def test_build_storyboard_boards_fullpage(tmp_path):
+    template = mockups.load_template("storyboard_1920")
+    inputs = {
+        "desktop": str(_shot(tmp_path / "d.png", size=(1440, 900))),
+        "mobile": str(_shot(tmp_path / "m.png", size=(390, 844))),
+        "desktop_full": str(_shot(tmp_path / "f.png", size=(1440, 3600))),
+    }
+    boards = mockups.build_storyboard_boards(
+        template, inputs=inputs, texts={**template.defaults}
+    )
+    ids = [b["id"] for b in boards]
+    assert ids == ["thumb", "cover", "strategy", "desktop_full", "multiview", "closing"]
+    desktop_full = next(b for b in boards if b["id"] == "desktop_full")
+    assert desktop_full["auto_height"] is True
+    assert desktop_full["b3_mode"] == "fullpage"
+    # 초기 높이는 full height(3600) 기반으로 min 이상
+    assert desktop_full["height"] >= desktop_full["min_height"]
+    # 클로징·커버는 고정 높이
+    assert next(b for b in boards if b["id"] == "cover")["height"] == 1360
+    assert next(b for b in boards if b["id"] == "closing")["height"] == 660
+
+
+def test_build_storyboard_boards_scenes4(tmp_path):
+    template = mockups.load_template("storyboard_1920")
+    inputs = {
+        "desktop": str(_shot(tmp_path / "d.png", size=(1440, 900))),
+        "scene1": str(_shot(tmp_path / "s1.png", size=(1440, 1200))),
+        "scene2": str(_shot(tmp_path / "s2.png", size=(1440, 1200))),
+        "scene3": str(_shot(tmp_path / "s3.png", size=(1440, 1200))),
+        "scene4": str(_shot(tmp_path / "s4.png", size=(1440, 1200))),
+    }
+    boards = mockups.build_storyboard_boards(
+        template,
+        inputs=inputs,
+        texts={**template.defaults, "b3_mode": "auto"},
+    )
+    desktop_full = next(b for b in boards if b["id"] == "desktop_full")
+    assert desktop_full["b3_mode"] == "scenes4"
+    assert "SCENE 01" in desktop_full["html"]
+
+
+def test_build_storyboard_scenes4_requires_inputs(tmp_path):
+    template = mockups.load_template("storyboard_1920")
+    inputs = {"desktop": str(_shot(tmp_path / "d.png", size=(1440, 900)))}
+    with pytest.raises(mockups.MockupError, match="scenes4"):
+        mockups.build_storyboard_boards(
+            template,
+            inputs=inputs,
+            texts={**template.defaults, "b3_mode": "scenes4"},
+        )
+
+
+def test_build_html_jobs_dispatch(tmp_path):
+    desktop = str(_shot(tmp_path / "d.png", size=(1440, 900)))
+    mobile = str(_shot(tmp_path / "m.png", size=(390, 844)))
+    cover = mockups.load_template("loud_cover_1200x1200")
+    jobs = mockups.build_html_jobs(cover, inputs={"desktop": desktop, "mobile": mobile})
+    assert len(jobs) == 1 and jobs[0]["id"] == cover.id
+    assert jobs[0]["bleed_mode"] == "full_bleed"
+    assert jobs[0]["auto_height"] is False
+
+    banner = mockups.load_template("studio_banner_1920x240")
+    jobs_b = mockups.build_html_jobs(banner, inputs={})
+    assert jobs_b[0]["safe_left_px"] == 470
+
+
+def test_build_html_jobs_requires_input(tmp_path):
+    cover = mockups.load_template("loud_cover_1200x1200")
+    with pytest.raises(mockups.MockupError, match="desktop"):
+        mockups.build_html_jobs(cover, inputs={})
+
+
+def test_dynamic_height_html_uses_min_height_and_padding(tmp_path):
+    template = mockups.load_template("storyboard_1920")
+    inputs = {"desktop": str(_shot(tmp_path / "d.png", size=(1440, 900)))}
+    boards = mockups.build_storyboard_boards(
+        template, inputs=inputs, texts={**template.defaults}
+    )
+    multiview = next(b for b in boards if b["id"] == "multiview")
+    # 동적 보드 HTML은 min-height로 시작하고 padding-bottom을 갖는다
+    assert f"min-height: {multiview['min_height']}px" in multiview["html"]
+    assert f"{multiview['padding_bottom']}px" in multiview["html"]
+
+
 # ------------------------------------------------------------ 렌더 오케스트레이션
 
 
@@ -377,7 +931,9 @@ def test_render_board_reports_overset_at_floor(tmp_path):
         return SimpleNamespace(stdout=stdout, returncode=0)
 
     with pytest.raises(mockups.MockupError, match="오버셋"):
-        mockups.render_board(template, inputs=inputs, out_dir=tmp_path / "out", runner=runner)
+        mockups.render_board(
+            template, inputs=inputs, out_dir=tmp_path / "out", runner=runner
+        )
 
 
 # ------------------------------------------------------------------ 장르 레시피
@@ -482,7 +1038,9 @@ def test_text_op_fill_overrides_style(tmp_path):
         "detail2": str(_shot(tmp_path / "d2.png")),
     }
     script, _ = mockups.build_script(template, inputs=inputs)
-    badge_style = next(line for line in script.splitlines() if '"name": "badge"' in line)
+    badge_style = next(
+        line for line in script.splitlines() if '"name": "badge"' in line
+    )
     payload = json.loads(badge_style.split(" ", 1)[1])
     assert payload["chars"]["fill"] == "paper"
 
@@ -531,14 +1089,19 @@ def test_partial_script_output_fails_closed(tmp_path):
     }
     _, meta = mockups.build_script(template, inputs=inputs)
     stdout = json.dumps(
-        {"completed": meta["steps"] - 5, "results": [{} for _ in range(meta["steps"] - 5)]}
+        {
+            "completed": meta["steps"] - 5,
+            "results": [{} for _ in range(meta["steps"] - 5)],
+        }
     )
 
     def runner(argv, **kwargs):
         return SimpleNamespace(stdout=stdout, returncode=0)
 
     with pytest.raises(mockups.MockupError, match="단계만"):
-        mockups.render_board(template, inputs=inputs, out_dir=tmp_path / "out", runner=runner)
+        mockups.render_board(
+            template, inputs=inputs, out_dir=tmp_path / "out", runner=runner
+        )
 
 
 def test_overset_check_fails_closed_without_inspect(tmp_path):
@@ -557,7 +1120,9 @@ def test_overset_check_fails_closed_without_inspect(tmp_path):
         return SimpleNamespace(stdout=stdout, returncode=0)
 
     with pytest.raises(mockups.MockupError, match="오버셋을 확인"):
-        mockups.render_board(template, inputs=inputs, out_dir=tmp_path / "out", runner=runner)
+        mockups.render_board(
+            template, inputs=inputs, out_dir=tmp_path / "out", runner=runner
+        )
 
 
 def test_overset_shrink_retries_and_records_attempts(tmp_path):
@@ -582,7 +1147,9 @@ def test_overset_shrink_retries_and_records_attempts(tmp_path):
             "stories": [{"frames": [title_id], "overset": attempt == 1}],
         }
         return SimpleNamespace(
-            stdout=json.dumps({"completed": meta["steps"], "results": results + [inspect]}),
+            stdout=json.dumps(
+                {"completed": meta["steps"], "results": results + [inspect]}
+            ),
             returncode=0,
         )
 
@@ -590,7 +1157,12 @@ def test_overset_shrink_retries_and_records_attempts(tmp_path):
 
     def fake_export(argv, **kwargs):
         if "run" in argv and "--export" in argv:
-            _shot(png, size=(template.width, template.height), background=(244, 241, 234), margin=40)
+            _shot(
+                png,
+                size=(template.width, template.height),
+                background=(244, 241, 234),
+                margin=40,
+            )
         return SimpleNamespace(stdout="", returncode=0)
 
     import graphs.adapters.mockups as mockups_module
@@ -604,7 +1176,9 @@ def test_overset_shrink_retries_and_records_attempts(tmp_path):
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(mockups_module, "_call_cli", dispatch)
-        result = mockups.render_board(template, inputs=inputs, out_dir=tmp_path / "out", runner=runner)
+        result = mockups.render_board(
+            template, inputs=inputs, out_dir=tmp_path / "out", runner=runner
+        )
 
     assert len(calls) == 2
     assert result["sizes"]["title"] < title["base_size"]
@@ -621,7 +1195,12 @@ def test_print_spec_marks_export_failure_as_fail(tmp_path):
         return SimpleNamespace(stdout="", returncode=0)
 
     spec = mockups._print_spec(
-        template, template.extras, designcraft="designcraft-cli", doc=tmp_path / "d.designcraft", runner=runner, log=None
+        template,
+        template.extras,
+        designcraft="designcraft-cli",
+        doc=tmp_path / "d.designcraft",
+        runner=runner,
+        log=None,
     )
     assert spec is not None
     assert spec["checks"][0]["name"] == "pdf"
@@ -637,14 +1216,20 @@ def test_print_spec_parses_inkcov_and_fonts(tmp_path, monkeypatch):
     monkeypatch.setattr(
         mockups.shutil,
         "which",
-        lambda name: "/usr/bin/gs" if name == "gs" else ("/usr/bin/pdffonts" if name == "pdffonts" else None),
+        lambda name: (
+            "/usr/bin/gs"
+            if name == "gs"
+            else ("/usr/bin/pdffonts" if name == "pdffonts" else None)
+        ),
     )
 
     def runner(argv, **kwargs):
         if "run" in argv and "--export" in argv:
             pdf.write_bytes(b"%PDF-1.4 test")
         elif "inkcov" in " ".join(argv):
-            return SimpleNamespace(stdout=" 1.00000  1.00000  1.00000  0.25 CMYK OK\n", returncode=0)
+            return SimpleNamespace(
+                stdout=" 1.00000  1.00000  1.00000  0.25 CMYK OK\n", returncode=0
+            )
         elif "pdffonts" in argv[0]:
             return SimpleNamespace(
                 stdout="name type encoding emb sub uni object ID\n---- ---- -------- --- --- --- ---------\nFont One CID Identity-H yes yes yes 3 0\n",
@@ -653,7 +1238,12 @@ def test_print_spec_parses_inkcov_and_fonts(tmp_path, monkeypatch):
         return SimpleNamespace(stdout="", returncode=0)
 
     spec = mockups._print_spec(
-        template, template.extras, designcraft="designcraft-cli", doc=doc, runner=runner, log=None
+        template,
+        template.extras,
+        designcraft="designcraft-cli",
+        doc=doc,
+        runner=runner,
+        log=None,
     )
     names = {check["name"]: check for check in spec["checks"]}
     assert names["inkcov"]["status"] == "pass"
@@ -679,7 +1269,14 @@ def test_postprocess_extra_passes_args_to_script(tmp_path, monkeypatch):
     monkeypatch.setattr(mockups.core_exec, "run_python", fake_run_python)
     produced = mockups._maybe_postprocess(
         png,
-        [{"kind": "postprocess", "op": "grain", "script": str(script), "name": "grain"}],
+        [
+            {
+                "kind": "postprocess",
+                "op": "grain",
+                "script": str(script),
+                "name": "grain",
+            }
+        ],
         photocraft="photocraft-cli",
         runner=lambda *a, **k: SimpleNamespace(stdout="", returncode=0),
         log=None,
@@ -693,7 +1290,10 @@ def test_postprocess_extra_passes_args_to_script(tmp_path, monkeypatch):
 def test_genre_inputs_must_cover_template(tmp_path):
     (tmp_path / "registry.json").write_text(
         json.dumps(
-            {"version": 1, "recipes": [{"id": "d2c-commerce", "file": "d2c-commerce.json"}]}
+            {
+                "version": 1,
+                "recipes": [{"id": "d2c-commerce", "file": "d2c-commerce.json"}],
+            }
         )
     )
     data = json.loads((genres.CONFIG_DIR / "d2c-commerce.json").read_text())
@@ -705,7 +1305,9 @@ def test_genre_inputs_must_cover_template(tmp_path):
 
 def test_genre_critique_asset_type_must_match(tmp_path):
     (tmp_path / "registry.json").write_text(
-        json.dumps({"version": 1, "recipes": [{"id": "b2b-saas", "file": "b2b-saas.json"}]})
+        json.dumps(
+            {"version": 1, "recipes": [{"id": "b2b-saas", "file": "b2b-saas.json"}]}
+        )
     )
     data = json.loads((genres.CONFIG_DIR / "b2b-saas.json").read_text())
     data["critique"]["asset_type"] = "print"
@@ -726,9 +1328,24 @@ def test_mockup_args_extras_are_informative():
 
 
 HAS_CRAFT = bool(shutil.which("designcraft-cli") and shutil.which("photocraft-cli"))
+
+
+def _has_playwright() -> bool:
+    try:
+        from playwright.sync_api import sync_playwright  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+HAS_PLAYWRIGHT = _has_playwright()
 smoke = pytest.mark.skipif(
     not HAS_CRAFT,
     reason="designcraft-cli·photocraft-cli가 없어 실장비 스모크를 건너뛴다",
+)
+html_smoke = pytest.mark.skipif(
+    not (HAS_CRAFT and HAS_PLAYWRIGHT),
+    reason="Craft CLI·Playwright(Chromium)가 없어 HTML 스모크를 건너뛴다",
 )
 
 
@@ -747,6 +1364,19 @@ def _sample_inputs(template_id: str, directory: Path):
             "flat": ((1200, 800), (240, 235, 228), (40, 40, 40)),
             "detail1": ((800, 600), (176, 84, 36), (250, 250, 250)),
             "detail2": ((800, 600), (38, 66, 104), (250, 250, 250)),
+        },
+        "loud_cover_1200x1200": {
+            "desktop": ((1440, 900), (246, 248, 250), (38, 66, 104)),
+            "mobile": ((390, 844), (250, 247, 242), (176, 84, 36)),
+        },
+        "studio_banner_1920x240": {
+            "mood": ((1920, 480), (24, 20, 16), (212, 163, 89)),
+        },
+        "storyboard_1920": {
+            "desktop": ((1440, 900), (246, 248, 250), (38, 66, 104)),
+            "mobile": ((390, 844), (250, 247, 242), (176, 84, 36)),
+            "desktop_full": ((1440, 3000), (246, 248, 250), (38, 66, 104)),
+            "mood": ((1200, 800), (32, 36, 44), (212, 163, 89)),
         },
     }[template_id]
     paths = {}
@@ -791,3 +1421,161 @@ def test_smoke_cli_lists_templates(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert "web_thumb_1200x900" in result.stdout
+
+
+# --------------------------------------------- HTML/Playwright 실장비 스모크
+
+
+@html_smoke
+def test_smoke_loud_cover_renders_full_bleed(tmp_path):
+    inputs = _sample_inputs("loud_cover_1200x1200", tmp_path)
+    out = tmp_path / "out"
+    manifest = mockups.package("loud_cover_1200x1200", inputs=inputs, out_dir=out)
+    png = Path(manifest["paths"]["png"])
+    assert png.is_file()
+    with Image.open(png) as image:
+        assert image.size == (1200, 1200)
+    assert manifest["engine"] == "html"
+    assert manifest["gate"]["ok"], [
+        c for c in manifest["gate"]["checks"] if not c["ok"]
+    ]
+    check_names = {c["name"] for c in manifest["gate"]["checks"]}
+    assert "edge_band_variance" in check_names
+    assert "clean_border" not in check_names
+    # DOM 오버플로 0건
+    dom = manifest["dom_metrics"]
+    assert dom["no_dom_overflow"] is True
+    assert dom["scroll_width"] <= dom["viewport_width"]
+    assert dom["scroll_height"] <= dom["viewport_height"]
+    # WebP 경량본도 생성된다
+    assert "webp" in manifest["paths"]
+    assert Path(manifest["paths"]["webp"]).is_file()
+
+
+@html_smoke
+def test_smoke_studio_banner_safe_left_zone(tmp_path):
+    inputs = _sample_inputs("studio_banner_1920x240", tmp_path)
+    manifest = mockups.package(
+        "studio_banner_1920x240", inputs=inputs, out_dir=tmp_path / "out"
+    )
+    png = Path(manifest["paths"]["png"])
+    with Image.open(png) as image:
+        assert image.size == (1920, 240)
+    assert manifest["gate"]["ok"], [
+        c for c in manifest["gate"]["checks"] if not c["ok"]
+    ]
+    safe = next(c for c in manifest["gate"]["checks"] if c["name"] == "safe_left_zone")
+    assert safe["ok"]
+    assert manifest["dom_metrics"]["min_content_left"] >= 470
+
+
+@html_smoke
+def test_smoke_storyboard_renders_six_boards_with_no_clipping(tmp_path):
+    inputs = _sample_inputs("storyboard_1920", tmp_path)
+    out = tmp_path / "out"
+    manifest = mockups.package("storyboard_1920", inputs=inputs, out_dir=out)
+    assert manifest["engine"] == "html_bundle"
+
+    boards = manifest["boards"]
+    assert set(boards) == {
+        "thumb",
+        "cover",
+        "strategy",
+        "desktop_full",
+        "multiview",
+        "closing",
+    }
+    expected_sizes = {
+        "thumb": (1200, 1200),
+        "cover": (1920, 1360),
+        "strategy": (1920, 1480),
+        "closing": (1920, 660),
+    }
+    for bid, size in expected_sizes.items():
+        png = Path(boards[bid]["png"])
+        with Image.open(png) as image:
+            assert image.size == size, f"{bid} size"
+        assert boards[bid]["gate"]["ok"], [
+            c for c in boards[bid]["gate"]["checks"] if not c["ok"]
+        ]
+
+    # 동적 높이 보드: 렌더 후 높이가 짝수이고 min_height 이상, DOM 오버플로 0건
+    for bid in ("desktop_full", "multiview"):
+        rec = boards[bid]
+        width, height = rec["canvas"]
+        assert width == 1920
+        assert height % 2 == 0
+        template = mockups.load_template("storyboard_1920")
+        spec = next(b for b in template.boards if b["id"] == bid)
+        assert height >= int(spec["min_height"])
+        dom = rec["dom_metrics"]
+        assert dom["no_dom_overflow"] is True, f"{bid} clipped"
+        assert dom["scroll_height"] <= dom["viewport_height"], f"{bid} vertical clip"
+        assert dom["scroll_width"] <= dom["viewport_width"], f"{bid} horizontal clip"
+        # 마지막 자식이 뷰포트 안에 들어온다(하단 잘림 0)
+        assert dom["last_child_bottom"] <= dom["viewport_height"] + 1.0
+        png = Path(rec["png"])
+        with Image.open(png) as image:
+            assert image.size == (width, height)
+        # WebP 경량본도 함께 생성된다
+        assert rec["webp"] and Path(rec["webp"]).is_file()
+
+    # 오버뷰 시트와 파일명 규칙
+    assert "overview" in manifest["paths"]
+    assert Path(manifest["paths"]["overview"]).is_file()
+    assert Path(manifest["paths"]["thumb_png"]).name == "00-thumb-1200x1200.png"
+    desktop_png = Path(manifest["paths"]["desktop_full_png"])
+    assert desktop_png.name.startswith("03-desktop-full-1920x")
+    assert desktop_png.name.endswith(".png")
+    assert Path(manifest["paths"]["multiview_png"]).name.startswith(
+        "04-multiview-mobile-1920x"
+    )
+    assert manifest["gate"]["ok"] is True
+
+
+@html_smoke
+def test_smoke_storyboard_scenes4_mode(tmp_path):
+    """`b3_mode=scenes4`는 장면 입력 4장으로 동적 높이 보드를 만든다."""
+    inputs = {
+        "desktop": str(_shot(tmp_path / "d.png", size=(1440, 900))),
+        "mobile": str(_shot(tmp_path / "m.png", size=(390, 844))),
+        "scene1": str(_shot(tmp_path / "s1.png", size=(1440, 1100))),
+        "scene2": str(_shot(tmp_path / "s2.png", size=(1440, 1100))),
+        "scene3": str(_shot(tmp_path / "s3.png", size=(1440, 1100))),
+        "scene4": str(_shot(tmp_path / "s4.png", size=(1440, 1100))),
+    }
+    manifest = mockups.package(
+        "storyboard_1920",
+        inputs=inputs,
+        texts={"b3_mode": "scenes4"},
+        out_dir=tmp_path / "out",
+    )
+    desktop = manifest["boards"]["desktop_full"]
+    assert desktop["mode"] == "scenes4"
+    assert desktop["gate"]["ok"]
+    assert desktop["dom_metrics"]["no_dom_overflow"] is True
+    assert desktop["canvas"][1] % 2 == 0
+    assert desktop["canvas"][1] >= 1200
+
+
+@html_smoke
+def test_smoke_cli_renders_html_template(tmp_path):
+    script = ROOT / "scripts" / "mockup_pack.py"
+    result = subprocess.run(
+        [
+            shutil.which("python3") or "python3",
+            str(script),
+            "loud_cover_1200x1200",
+            "--sample",
+            "--out",
+            str(tmp_path / "cli-out"),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["template"] == "loud_cover_1200x1200"
+    assert payload["gate"]["ok"] is True
