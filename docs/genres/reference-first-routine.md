@@ -91,6 +91,41 @@ report["shortfall"]    # 못 채운 역할과 이유 — 억지로 메우지 않
 색은 브랜드 토큰(`brand.design_palette` / `sonagi-assets` SSOT)에서 가져온다.
 임의 hex를 발명하지 않는다. 컨트랙트에 적은 역할 이름만 구현에서 쓴다.
 
+### 표면·SVG 계약을 컨트랙트에 함께 적는다 (#151)
+
+장르 레시피의 `surface_scope`·`svg_scope`·`rights_policy`를 그대로 컨트랙트에
+옮긴다. 고객 맞춤(`client-bespoke`)이면 구현 전에 하우스 흔적을 지울 목록을
+정한다.
+
+```jsonc
+{
+  "surface_scope": "client-bespoke",
+  "svg_scope": "diagrams_and_icons_only",
+  "style_separation_rule": "민들레 2px·오프셋 섀도우·모노스페이스 코드 해제.",
+  "rights_policy": "ai_demo_disclosed",
+  "hybrid_preset": "care-interior"
+}
+```
+
+- `client-bespoke`면 `--mds-*`·`MDS-*`/`GRAPH-*`·`/home/ubuntu/`·하우스 연락처가
+  최종 산출물에 남으면 비평 게이트가 blocker로 떨어뜨린다.
+- `svg_scope`가 `diagrams_and_icons_only`이면 히어로·공간·제품 자리를 대형
+  일러스트 SVG로 채우지 않는다. 사진 자리는 실사 또는 생성 실사로 채운다.
+
+## ②.5 소재 생성 (선택 — `visual_hybrid`)
+
+공간·제품·질감 사진이 없으면 `graphs/adapters/visual_hybrid.py`로 시연용 실사를
+만든다. 정본은 [`docs/DESIGN_PIPELINE.md`](../DESIGN_PIPELINE.md)다.
+
+```bash
+python3 scripts/visual_hybrid.py --list-presets
+python3 scripts/visual_hybrid.py --plan --genre studio-creative --mode guided-generate
+```
+
+산출물은 `origin="generated"` + `ai_disclosure`를 manifest에 남긴다.
+`rights_policy=ai_demo_disclosed`인 장르에서는 고지 문구가 화면·문서에 있어야
+비평 게이트가 통과한다.
+
 ## ③ 직접 구현 (HTML/CSS/SVG)
 
 `entry_pack`의 고정 SVG 스킨을 흉내 내지 않는다. **실제 HTML/CSS/SVG로 직접

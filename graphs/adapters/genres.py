@@ -12,6 +12,13 @@ JSON으로 고정한다. 비평 축·규칙 자체는 `design_critique`(#139·#1
 | `package-print` | `package-print.json` | print(규칙 층) | `package_board` |
 | `studio-creative` | `studio-creative.json` | landing | `web_thumb_1200x900` |
 
+표면 계약(#151): 각 레시피는 `surface_scope`(`internal`|`client-bespoke`),
+`svg_scope`(`diagrams_and_icons_only`), `style_separation_rule`, `rights_policy`
+(`client_assets_only`|`ai_demo_disclosed`), `hybrid_preset`(2.5단계 화풍 프리셋)을
+함께 선언한다. `client-bespoke`면 `design_critique`가 하우스 토큰·내부 흔적·연락처/URL
+누출·비도식 대형 일러스트 SVG를 blocker/major로 검사한다
+(`graphs/config/design_critique/rules/client_bespoke.json`).
+
 `graphs/config/genres/registry.json`가 색인이고, 각 파일은 같은 스키마를 따른다.
 
 사용::
@@ -23,6 +30,8 @@ JSON으로 고정한다. 비평 축·규칙 자체는 `design_critique`(#139·#1
     recipe.sections[0]["id"]              # 'hero'
     genres.check_brief("b2b-saas", "..." ) # 빠진 필수 증거·금지 패턴 힌트
     genres.mockup_args("b2b-saas")         # {'template': 'web_thumb_1200x900', ...}
+    genres.scope_summary("studio-creative") # surface/svg/rights/hybrid 프리셋
+    genres.hybrid_preset_for("b2b-saas")   # 'b2b-tech-object' (visual_hybrid)
 """
 
 from __future__ import annotations
@@ -30,7 +39,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from graphs.adapters import mockups
 
@@ -53,6 +62,48 @@ REQUIRED_KEYS = (
 
 #: 섹션이 반드시 가져야 하는 키.
 SECTION_KEYS = ("id", "role", "intent", "layout", "must_include", "avoid")
+
+#: 표면 범위 — 이 산출물이 내부 작업물인지, 고객 맞춤(client-bespoke)인지(#151).
+VALID_SURFACE_SCOPES = ("internal", "client-bespoke")
+#: SVG 사용 범위 — 일러스트·도형 키비주얼은 금지하고 도식·아이콘만.
+VALID_SVG_SCOPES = ("diagrams_and_icons_only",)
+#: 권리 정책 — 고객 자산만 쓰는지, AI 시연물을 고지하고 쓰는지.
+VALID_RIGHTS_POLICIES = ("client_assets_only", "ai_demo_disclosed")
+
+#: `hybrid_preset`가 가리킬 수 있는 2.5단계 화풍 프리셋(`graphs/adapters/visual_hybrid.py`).
+VALID_HYBRID_PRESETS = (
+    "care-interior",
+    "d2c-product-studio",
+    "b2b-tech-object",
+    "package-material",
+    "editorial-brand",
+)
+
+#: 장르 → 화풍 프리셋 기본 매핑. `studio-creative`는 브랜드 성격에 따라 둘 중
+#: 하나를 JSON에서 고른다(`editorial-brand` 또는 `care-interior`).
+HYBRID_PRESET_DEFAULTS: Dict[str, str] = {
+    "b2b-saas": "b2b-tech-object",
+    "d2c-commerce": "d2c-product-studio",
+    "package-print": "package-material",
+    "studio-creative": "editorial-brand",
+}
+
+#: 장르별로 허용되는 프리셋(studio-creative만 두 가지).
+GENRE_HYBRID_PRESETS: Dict[str, Tuple[str, ...]] = {
+    "b2b-saas": ("b2b-tech-object",),
+    "d2c-commerce": ("d2c-product-studio",),
+    "package-print": ("package-material",),
+    "studio-creative": ("editorial-brand", "care-interior"),
+}
+
+#: 표면·SVG·권리·화풍 계약 키(#151). 레시피는 이 블록을 반드시 가진다.
+SCOPE_KEYS = (
+    "surface_scope",
+    "svg_scope",
+    "style_separation_rule",
+    "rights_policy",
+    "hybrid_preset",
+)
 
 
 class GenreError(RuntimeError):
@@ -78,10 +129,20 @@ class Recipe:
     qa_checklist: List[str]
     raw: Dict[str, Any]
     source: Path
+    surface_scope: str = "internal"
+    svg_scope: str = "diagrams_and_icons_only"
+    style_separation_rule: str = ""
+    rights_policy: str = "client_assets_only"
+    hybrid_preset: str = ""
 
     @property
     def mockup_template(self) -> str:
         return str(self.package.get("template", "web_thumb_1200x900"))
+
+    @property
+    def is_client_bespoke(self) -> bool:
+        """고객 맞춤 표면인가 — 하우스 토큰·내부 흔적 누출이 blocker가 된다."""
+        return self.surface_scope == "client-bespoke"
 
     def section(self, section_id: str) -> Dict[str, Any]:
         for section in self.sections:
@@ -196,6 +257,63 @@ def _validate(data: Mapping[str, Any], path: Path) -> None:
             f"{path.name}.package.inputs에 템플릿 {template}의 필수 입력이 빠졌다: "
             f"{', '.join(missing_inputs)}"
         )
+    _validate_scope(data, path)
+
+
+def _validate_scope(data: Mapping[str, Any], path: Path) -> None:
+    """표면·SVG·권리·화풍 계약을 검증한다(#151).
+
+    기존 호출부·테스트가 깨지지 않도록 키가 **없으면** 통과시키되(하위 호환),
+    키가 있으면 값이 계약 안에 있어야 하고 장르↔프리셋 매핑도 맞아야 한다.
+    """
+    genre_id = str(data.get("id") or "")
+
+    surface_scope = data.get("surface_scope")
+    if surface_scope is not None and surface_scope not in VALID_SURFACE_SCOPES:
+        raise GenreError(
+            f"{path.name}.surface_scope={surface_scope!r}가 계약에 없다 "
+            f"(가능: {', '.join(VALID_SURFACE_SCOPES)})"
+        )
+
+    svg_scope = data.get("svg_scope")
+    if svg_scope is not None and svg_scope not in VALID_SVG_SCOPES:
+        raise GenreError(
+            f"{path.name}.svg_scope={svg_scope!r}는 허용되지 않는다 — "
+            f"SVG는 도식·아이콘에만 쓴다({', '.join(VALID_SVG_SCOPES)})"
+        )
+
+    rights_policy = data.get("rights_policy")
+    if rights_policy is not None and rights_policy not in VALID_RIGHTS_POLICIES:
+        raise GenreError(
+            f"{path.name}.rights_policy={rights_policy!r}가 계약에 없다 "
+            f"(가능: {', '.join(VALID_RIGHTS_POLICIES)})"
+        )
+
+    rule = data.get("style_separation_rule")
+    if rule is not None and not str(rule).strip():
+        raise GenreError(
+            f"{path.name}.style_separation_rule가 비었다 — 어떤 하우스 스타일을 "
+            "해제하는지 적어라"
+        )
+
+    preset = data.get("hybrid_preset")
+    if preset is not None:
+        if preset not in VALID_HYBRID_PRESETS:
+            raise GenreError(
+                f"{path.name}.hybrid_preset={preset!r}가 화풍 프리셋에 없다 "
+                f"(가능: {', '.join(VALID_HYBRID_PRESETS)})"
+            )
+        allowed = GENRE_HYBRID_PRESETS.get(genre_id)
+        if allowed is not None and preset not in allowed:
+            raise GenreError(
+                f"{path.name}: 장르 {genre_id}의 hybrid_preset는 "
+                f"{', '.join(allowed)} 중 하나여야 한다(현재 {preset!r})"
+            )
+        if surface_scope == "client-bespoke" and not str(rule or "").strip():
+            raise GenreError(
+                f"{path.name}: client-bespoke 레시피는 style_separation_rule이 필요하다 "
+                "(하우스 스타일 해제 근거 없이 고객 맞춤을 선언할 수 없다)"
+            )
 
 
 def load_recipe(name: str, root: Optional[Path] = None) -> Recipe:
@@ -238,11 +356,50 @@ def load_recipe(name: str, root: Optional[Path] = None) -> Recipe:
         qa_checklist=list(data.get("qa_checklist") or []),
         raw=dict(data),
         source=path,
+        surface_scope=str(data.get("surface_scope") or "internal"),
+        svg_scope=str(data.get("svg_scope") or VALID_SVG_SCOPES[0]),
+        style_separation_rule=str(data.get("style_separation_rule") or ""),
+        rights_policy=str(data.get("rights_policy") or "client_assets_only"),
+        hybrid_preset=str(
+            data.get("hybrid_preset") or HYBRID_PRESET_DEFAULTS.get(str(data["id"]), "")
+        ),
     )
 
 
 def load_all(root: Optional[Path] = None) -> Dict[str, Recipe]:
     return {name: load_recipe(name, root) for name in list_recipes(root)}
+
+
+def hybrid_preset_for(name: str, root: Optional[Path] = None) -> str:
+    """장르 id → 2.5단계 화풍 프리셋 id(`graphs/adapters/visual_hybrid.py`).
+
+    레시피의 `hybrid_preset`가 정본이고, 없으면 기본 매핑으로 떨어진다.
+    프리셋이 없는 장르는 `GenreError`.
+    """
+    recipe = load_recipe(name, root)
+    preset = recipe.hybrid_preset or HYBRID_PRESET_DEFAULTS.get(recipe.id, "")
+    if not preset:
+        raise GenreError(f"{recipe.id}: hybrid_preset가 없다 — 화풍 프리셋을 지정하라")
+    return preset
+
+
+def scope_summary(name: str, root: Optional[Path] = None) -> Dict[str, Any]:
+    """표면·SVG·권리·화풍 계약을 한 덩어리로 돌려준다(검수·문서·CLI 공용).
+
+    `client_bespoke=True`면 `design_critique`가 하우스 토큰 누출·내부 흔적을
+    blocker로 본다(`graphs/config/design_critique/rules/*.json`의
+    `client_bespoke_scope` 규칙).
+    """
+    recipe = load_recipe(name, root)
+    return {
+        "genre": recipe.id,
+        "surface_scope": recipe.surface_scope,
+        "svg_scope": recipe.svg_scope,
+        "style_separation_rule": recipe.style_separation_rule,
+        "rights_policy": recipe.rights_policy,
+        "hybrid_preset": recipe.hybrid_preset,
+        "client_bespoke": recipe.is_client_bespoke,
+    }
 
 
 def mockup_args(name: str, root: Optional[Path] = None) -> Dict[str, Any]:

@@ -23,7 +23,7 @@ import os
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 VALID_RULE_KINDS = ("attribute", "source")
 VALID_CHECKABLE_BY = ("grep", "ast", "token", "render", "human")
@@ -96,6 +96,30 @@ def normalize_rule_kind(rule: Dict[str, Any]) -> str:
     """kind가 없는 기존 룰은 attribute로 하위 호환한다."""
     kind = rule.get("kind")
     return str(kind) if kind else "attribute"
+
+
+#: `surface_scope`가 `client-bespoke`인 장르에서만 도는 규칙 표식.
+CLIENT_BESPOKE_SCOPE = "client-bespoke"
+
+
+def resolve_surface_scope(ruleset: Dict[str, Any]) -> str:
+    """룰셋의 표면 범위. `scope.surface_scope` 또는 룰셋 최상위 `surface_scope`.
+
+    없으면 `internal`이다 — 기존 룰셋(하우스 내부)은 어떤 규칙도 새로 켜지지 않는다.
+    """
+    scope = ruleset.get("scope") or {}
+    raw = scope.get("surface_scope") or ruleset.get("surface_scope")
+    return str(raw or "internal")
+
+
+def rule_applies_to_scope(rule: Dict[str, Any], surface_scope: str) -> bool:
+    """`when_scope`가 있으면 그 표면에서만 규칙을 적용한다(없으면 항상)."""
+    required = rule.get("when_scope")
+    if not required:
+        return True
+    if isinstance(required, (list, tuple)):
+        return surface_scope in {str(v) for v in required}
+    return surface_scope == str(required)
 
 
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
@@ -492,6 +516,9 @@ def _evaluate_grep_rule(
     skip_positive_tracking = bool(rule.get("skip_if_positive_tracking"))
     skip_string_svg = bool(rule.get("skip_if_string_literal_svg"))
     hover_disclosure_only = bool(rule.get("hover_disclosure_only"))
+    # `must_match=True`면 "패턴이 없을 때"가 발견이다(예: AI 시연물 고지 문구 필수).
+    must_match = bool(rule.get("must_match"))
+    matched_any = False
 
     for rel_path, content in sorted(source_files.items()):
         if global_includes and not matches_any_glob(rel_path, global_includes):
@@ -530,6 +557,9 @@ def _evaluate_grep_rule(
                 continue
             if hover_disclosure_only and not _hover_block_discloses_content(lines, idx):
                 continue
+            matched_any = True
+            if must_match:
+                continue
             findings.append(
                 {
                     "rule_id": rule_id,
@@ -538,7 +568,55 @@ def _evaluate_grep_rule(
                     "fix": fix_msg,
                 }
             )
+
+    if must_match and not matched_any:
+        findings.append(
+            {
+                "rule_id": rule_id,
+                "severity": severity,
+                "location": f"{candidate_label}:{rule.get('location', rule_id)}",
+                "fix": fix_msg,
+            }
+        )
     return findings
+
+
+#: 도식/일러스트 판별에 쓰는 SVG 도형 태그.
+_SVG_SHAPE_TAGS = frozenset(
+    {
+        "path",
+        "circle",
+        "ellipse",
+        "rect",
+        "line",
+        "polyline",
+        "polygon",
+        "text",
+        "tspan",
+        "use",
+        "g",
+    }
+)
+
+
+def _viewbox_width(viewbox: str) -> Optional[float]:
+    parts = re.split(r"[\s,]+", viewbox.strip())
+    if len(parts) != 4:
+        return None
+    try:
+        return float(parts[2])
+    except ValueError:
+        return None
+
+
+def _svg_node_is_drawn(attrs: Mapping[str, Optional[str]]) -> bool:
+    """칠·선·문자 중 하나라도 실제로 그리는 도형인가(빈 <g>·참조만 제외)."""
+    if (attrs.get("href") or attrs.get("xlink:href") or "").strip():
+        return True
+    for key in ("d", "points", "x", "y", "cx", "cy", "r", "width", "height"):
+        if attrs.get(key):
+            return True
+    return False
 
 
 class _MarkupScanner(HTMLParser):
@@ -640,6 +718,33 @@ def _evaluate_ast_rule(
                                 }
                             )
                             break
+        elif ast_check == "svg_illustration_oversize":
+            # 히어로·사진 슬롯을 대신하는 대형 비도식 일러스트 SVG를 잡는다(#151).
+            # viewBox 폭이 threshold 이상이고 도식 신호(작은 노드 수)가 없으면 발견.
+            min_width = float(rule.get("min_viewbox_width") or 640)
+            max_shapes = int(rule.get("max_diagram_shapes") or 12)
+            tags = scanner.tags
+            svg_starts = [i for i, (t, _a, _l) in enumerate(tags) if t == "svg"]
+            for pos, start in enumerate(svg_starts):
+                _tag, attrs, line = tags[start]
+                width = _viewbox_width(attrs.get("viewbox") or "")
+                if width is None or width < min_width:
+                    continue
+                stop = svg_starts[pos + 1] if pos + 1 < len(svg_starts) else len(tags)
+                shape_count = sum(
+                    1
+                    for t, a, _l in tags[start:stop]
+                    if t in _SVG_SHAPE_TAGS and _svg_node_is_drawn(a)
+                )
+                if shape_count > max_shapes:
+                    findings.append(
+                        {
+                            "rule_id": rule_id,
+                            "severity": severity,
+                            "location": f"{candidate_label}:{rel_path}:{line}",
+                            "fix": fix_msg,
+                        }
+                    )
         elif ast_check == "svg_raster_embed":
             for tag, attrs, line in scanner.tags:
                 if tag == "image":
@@ -1213,6 +1318,7 @@ def evaluate_ruleset_for_candidate(
     scope = ruleset.get("scope") or {}
     global_includes: List[str] = list(scope.get("include") or [])
     global_excludes: List[str] = list(scope.get("exclude") or [])
+    surface_scope = resolve_surface_scope(ruleset)
 
     findings: List[Dict[str, str]] = []
     not_verified: List[Dict[str, str]] = []
@@ -1223,6 +1329,15 @@ def evaluate_ruleset_for_candidate(
 
     for rule in ruleset.get("rules", []):
         if not isinstance(rule, dict):
+            continue
+        if not rule_applies_to_scope(rule, surface_scope):
+            # `client-bespoke` 전용 규칙은 내부 표면 후보에서는 돌지 않는다.
+            continue
+        gate = rule.get("required_when_field")
+        if isinstance(gate, dict) and candidate.get(str(gate.get("field"))) != gate.get(
+            "value"
+        ):
+            # 예: rights_policy=ai_demo_disclosed일 때만 AI 고지 규칙을 켠다.
             continue
         rule_id = str(rule.get("id") or rule.get("field") or "unknown")
         checkable_by = str(rule.get("checkable_by") or "token")

@@ -4,6 +4,7 @@
   "issue": "mindulle/sonagi-graph#152",
   "routine": "docs/genres/reference-first-routine.md",
   "critique_note": "비평 축·규칙은 #139/#140이 소유한다. 이 레지스트리는 어떤 팩을 쓰는지만 지목하고 규칙 내용은 복제하지 않는다.",
+  "scope_note": "surface_scope·svg_scope·rights_policy·hybrid_preset는 #151 계약이다. client-bespoke 장르는 design_critique의 client_bespoke 규칙(하우스 토큰·내부 흔적·연락처/URL 누출·비도식 대형 일러스트 SVG)을 받는다.",
   "recipes": [
     {
       "id": "b2b-saas",
