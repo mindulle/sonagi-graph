@@ -1,0 +1,88 @@
+{
+  "id": "studio_banner_1920x240",
+  "title": "스튜디오 프로필 상단 배너 1920×240",
+  "description": "라우드소싱 프로필 상단 배너(1920×240). 좌측 프로필 카드·아바타와의 충돌을 피하기 위해 safe_left_px(기본 470px) 안전 구역을 비우고 우측 영역에 스튜디오 정체성과 스펙 필을 배치한다.",
+  "engine": "html",
+  "html_template": "studio_banner",
+  "canvas": {
+    "width": 1920,
+    "height": 240
+  },
+  "safe_left_px": 470,
+  "required_inputs": [],
+  "optional_inputs": [
+    "mood"
+  ],
+  "swatches": {
+    "bg": "#141210",
+    "bg_end": "#221C16",
+    "ink": "#FAF8F4",
+    "muted": "#CFC8BC",
+    "accent": "#E5B974",
+    "note": "#ABA296"
+  },
+  "text_styles": {
+    "tag": {
+      "family": "JetBrains Mono",
+      "style": "SemiBold",
+      "size": 11,
+      "fill": "accent"
+    },
+    "headline": {
+      "family": "Noto Serif CJK KR",
+      "style": "SemiBold",
+      "size": 36,
+      "fill": "ink"
+    },
+    "subline": {
+      "family": "Pretendard",
+      "style": "Regular",
+      "size": 16,
+      "fill": "muted"
+    },
+    "pill": {
+      "family": "JetBrains Mono",
+      "style": "Medium",
+      "size": 12,
+      "fill": "ink"
+    },
+    "note": {
+      "family": "Pretendard",
+      "style": "Regular",
+      "size": 13,
+      "fill": "note"
+    }
+  },
+  "defaults": {
+    "tag": "MINDULLE STUDIO · DESIGN & ENGINEERING",
+    "headline": "화면 설계부터 *작동하는 코드*까지, 한 손으로.",
+    "subline": "업종에 맞춘 비주얼 디렉션과 3브레이크포인트 실구현 · 브랜드 웹 · 디자인 시스템 · 상세·패키지",
+    "pills": [
+      "2px STEM · 4px RADIUS",
+      "NEXT.JS / THREE.JS / FIGMA",
+      "LIVE PRODUCTS"
+    ],
+    "note": "시안과 실제 브라우저 화면이 어긋나지 않는 스튜디오"
+  },
+  "layout": [],
+  "extras": [
+    {
+      "kind": "webp",
+      "quality": 88
+    }
+  ],
+  "gate": {
+    "width": 1920,
+    "height": 240,
+    "bleed_mode": "full_bleed",
+    "safe_left_px": 470,
+    "min_bytes": 5000,
+    "min_stddev": 8.0,
+    "min_colors": 16,
+    "min_content": 0.02,
+    "max_content": 0.995,
+    "min_edge_stddev": 0.5,
+    "corner_tolerance": 8,
+    "require_dom_metrics": true
+  }
+}

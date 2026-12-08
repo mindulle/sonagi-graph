@@ -1,0 +1,71 @@
+{
+  "id": "loud_cover_1200x1200",
+  "title": "라우드소싱 1:1 풀블리드 커버 1200×1200",
+  "description": "라우드소싱 포트폴리오·콘테스트 목록(1:1 그리드)용 풀블리드 대표 썸네일. 외곽 매트와 하단 URL 바 없이 작품 고유의 브랜드 색·분위기로 1200×1200을 채우고 핵심 카피와 데스크톱·모바일 목업을 배치한다.",
+  "engine": "html",
+  "html_template": "loud_cover",
+  "canvas": {
+    "width": 1200,
+    "height": 1200
+  },
+  "required_inputs": [
+    "desktop"
+  ],
+  "optional_inputs": [
+    "mobile",
+    "mood"
+  ],
+  "swatches": {
+    "bg": "#111419",
+    "bg_end": "#1C222B",
+    "ink": "#FAF8F4",
+    "muted": "#C2BBB0",
+    "accent": "#E2B56C",
+    "chrome": "#1B1E24"
+  },
+  "text_styles": {
+    "eyebrow": {
+      "family": "Pretendard",
+      "style": "SemiBold",
+      "size": 20,
+      "fill": "accent"
+    },
+    "title": {
+      "family": "Noto Serif CJK KR",
+      "style": "SemiBold",
+      "size": 66,
+      "fill": "ink"
+    },
+    "subtitle": {
+      "family": "Pretendard",
+      "style": "Medium",
+      "size": 23,
+      "fill": "muted"
+    }
+  },
+  "defaults": {
+    "eyebrow": "WEB SHOWROOM · LIVE PRODUCT",
+    "title": "브랜드의 서사를\n*작동하는 웹*으로.",
+    "subtitle": "1440px 데스크톱 · 390px 모바일 · 실구현 검증"
+  },
+  "layout": [],
+  "extras": [
+    {
+      "kind": "webp",
+      "quality": 88
+    }
+  ],
+  "gate": {
+    "width": 1200,
+    "height": 1200,
+    "bleed_mode": "full_bleed",
+    "min_bytes": 5000,
+    "min_stddev": 8.0,
+    "min_colors": 16,
+    "min_content": 0.05,
+    "max_content": 0.995,
+    "min_edge_stddev": 0.5,
+    "corner_tolerance": 8,
+    "require_dom_metrics": true
+  }
+}

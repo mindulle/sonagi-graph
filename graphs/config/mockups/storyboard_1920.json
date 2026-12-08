@@ -1,0 +1,195 @@
+{
+  "id": "storyboard_1920",
+  "title": "1920px 멀티보드 세로 스토리보드 패키지",
+  "description": "라우드소싱·비핸스·노트폴리오 제출용 풀 패키지: 1:1 풀블리드 썸네일(1200×1200) + 1920px 세로 스토리보드 5종(동적 높이 계산·하단 클리핑 방지 포함) + 오버뷰 시트 + WebP 경량본.",
+  "engine": "html_bundle",
+  "html_template": "storyboard_1920",
+  "canvas": {
+    "width": 1920,
+    "height": "auto",
+    "min_height": 660,
+    "max_height": 24000,
+    "padding_bottom": 76
+  },
+  "required_inputs": [
+    "desktop"
+  ],
+  "optional_inputs": [
+    "mobile",
+    "desktop_full",
+    "mood",
+    "scene1",
+    "scene2",
+    "scene3",
+    "scene4",
+    "multiview1",
+    "multiview2",
+    "multiview3"
+  ],
+  "boards": [
+    {
+      "id": "thumb",
+      "filename": "00-thumb-1200x1200",
+      "width": 1200,
+      "height": 1200,
+      "bleed_mode": "full_bleed"
+    },
+    {
+      "id": "cover",
+      "filename": "01-cover-1920x1360",
+      "width": 1920,
+      "height": 1360,
+      "bleed_mode": "full_bleed"
+    },
+    {
+      "id": "strategy",
+      "filename": "02-strategy-system-1920x1480",
+      "width": 1920,
+      "height": 1480,
+      "bleed_mode": "full_bleed"
+    },
+    {
+      "id": "desktop_full",
+      "filename_prefix": "03-desktop-full-1920x",
+      "width": 1920,
+      "height": "auto",
+      "min_height": 1200,
+      "max_height": 24000,
+      "padding_bottom": 76,
+      "bleed_mode": "full_bleed"
+    },
+    {
+      "id": "multiview",
+      "filename_prefix": "04-multiview-mobile-1920x",
+      "width": 1920,
+      "height": "auto",
+      "min_height": 1380,
+      "max_height": 6000,
+      "padding_bottom": 72,
+      "bleed_mode": "full_bleed"
+    },
+    {
+      "id": "closing",
+      "filename": "05-closing-1920x660",
+      "width": 1920,
+      "height": 660,
+      "bleed_mode": "full_bleed"
+    }
+  ],
+  "swatches": {
+    "bg": "#111419",
+    "bg_end": "#1B212A",
+    "paper": "#F4F1EB",
+    "paper_end": "#E8E2D6",
+    "ink": "#161616",
+    "light_ink": "#FAF8F4",
+    "muted": "#666058",
+    "light_muted": "#B5AEA2",
+    "accent": "#D4A359",
+    "accent_dark": "#9E5A03"
+  },
+  "text_styles": {
+    "title": {
+      "family": "Noto Serif CJK KR",
+      "style": "SemiBold",
+      "size": 62,
+      "fill": "ink"
+    },
+    "subtitle": {
+      "family": "Pretendard",
+      "style": "Medium",
+      "size": 22,
+      "fill": "muted"
+    },
+    "meta": {
+      "family": "JetBrains Mono",
+      "style": "SemiBold",
+      "size": 13,
+      "fill": "accent_dark"
+    }
+  },
+  "defaults": {
+    "eyebrow": "PORTFOLIO CASE · WEB & PRODUCT",
+    "title": "브랜드의 서사를\n*작동하는 웹*으로.",
+    "subtitle": "1440px 데스크톱 · 390px 모바일 · 실구현 검증",
+    "case_label": "PORTFOLIO CASE · INTERACTIVE WEB ARCHITECTURE",
+    "brand_en": "Studio Showcase",
+    "brand_ko": "반응형 브랜드 웹 — 설계부터 실구현까지",
+    "lead_desc": "업종에 맞춘 디자인 컨트랙트와 실제 브라우저 구현을 하나의 파이프라인으로 묶어 데스크톱과 모바일 모두에서 일관된 밀도를 유지합니다.",
+    "cover_meta": [
+      ["구현 범위", "정보 설계 · UI/UX · 프론트엔드"],
+      ["해상도 검증", "1440px · 768px · 390px"],
+      ["에셋 물성", "실사 · SVG 도식 · 토큰 통합"],
+      ["품질 게이트", "DOM 오버플로 0 · 픽셀 검증"]
+    ],
+    "b2_h1": "핵심 정보 위계와 브랜드 디자인 시스템",
+    "pillars": [
+      ["01 · 서사 구조", "5초 안에 읽히는 가치 제안", "첫 화면에서 무엇을 제공하는지 즉시 전달하고, 시각 증거와 수치로 신뢰를 고정합니다."],
+      ["02 · 도식과 증거", "설명 대신 구조 도식", "복잡한 워크플로를 4단계 SVG 도식과 실제 화면 캡처로 압축해 이해 비용을 낮춥니다."],
+      ["03 · 반응형 완성도", "3브레이크포인트 실구현", "데스크톱·태블릿·모바일에서 폰트 크기와 여백 리듬이 무너지지 않도록 검증합니다."]
+    ],
+    "svg_title": "사용자 여정 & 디자인 토큰 파이프라인",
+    "svg_nodes": [
+      ["STEP 01", "레퍼런스 고정", "장르 구조·여백 비율 정의"],
+      ["STEP 02", "디자인 컨트랙트", "색 역할·타이포 스케일 잠금"],
+      ["STEP 03", "실구현 & 검수", "HTML/CSS/SVG · DOM 게이트"],
+      ["STEP 04", "패키징 & 납품", "1:1 커버 · 1920px 스토리보드"]
+    ],
+    "mood_caption": ["소재·무드 레퍼런스", "질감·색온도 통일 및 톤 매칭"],
+    "swatches": [
+      ["#111419", "Primary Dark", "히어로 · 고대비 배경"],
+      ["#F4F1EB", "Warm Paper", "본문 · 리듬 여백"],
+      ["#D4A359", "Brand Accent", "핵심 행동 · 활성 상태"],
+      ["#161616", "2px Ink", "타이포 · 선 규칙"]
+    ],
+    "typo_sample": ["문장이 먼저 읽히고, 구조가 뒤를 받친다.", "Noto Serif CJK KR + Pretendard + JetBrains Mono"],
+    "b3_mode": "auto",
+    "b3_title": "전체 화면 구성 및 섹션 리듬 (Desktop 1440px)",
+    "b3_sub": "실제 브라우저에서 캡처한 전체 화면과 좌측 섹션별 설계 의도입니다.",
+    "b3_notes": [
+      ["01 · HERO", "핵심 가치 제안 & 첫 화면 증거", "가장 먼저 보이는 영역에 가치 문장과 실제 화면 프레임을 배치했습니다."],
+      ["02 · ARCHITECTURE", "구조 도식 & 기능 분해", "복잡한 기능을 단순한 도식과 대비 카드로 정리했습니다."],
+      ["03 · PROOF", "실사용 맥락 & 신뢰 지표", "구체적인 조건과 증거를 붙여 설득력을 높였습니다."],
+      ["04 · ACTION", "전환 동선 & 모바일 대응", "마지막 행동까지 시선이 끊기지 않도록 마무리했습니다."]
+    ],
+    "b3_scenes": [
+      ["SCENE 01", "히어로 오프닝", "첫 진입 화면의 시선 흐름과 핵심 가치 문장 배치입니다."],
+      ["SCENE 02", "핵심 기능 · 도식", "주요 워크플로와 구조 도식을 한눈에 파악하도록 구성했습니다."],
+      ["SCENE 03", "증거 · 비교 섹션", "전후 비교와 실제 화면 디테일을 정돈된 그리드로 배치했습니다."],
+      ["SCENE 04", "전환 · 클로징", "하단 CTA와 다음 탐색 경로로 자연스럽게 연결됩니다."]
+    ],
+    "b4_title": "멀티뷰 · 반응형 모바일 검증",
+    "b4_tags": ["1440px · 390px 검증", "가로 오버플로 0건", "동적 높이 클리핑 차단"],
+    "b5_headline": "설계한 시안이 그대로 브라우저에서 동작하도록,\n끝까지 책임지고 구현합니다.",
+    "b5_desc": "기획·비주얼 디렉션·프론트엔드 구현과 자동 품질 게이트까지 한 흐름으로 완성한 포트폴리오 패키지입니다.",
+    "b5_deliverables": [
+      ["DIRECTION", "장르 레시피 · 디자인 컨트랙트"],
+      ["ENGINEERING", "반응형 HTML/CSS · SVG 도식"],
+      ["QA & PACK", "1:1 커버 · 1920px 5단 보드"]
+    ]
+  },
+  "layout": [],
+  "extras": [
+    {
+      "kind": "webp",
+      "quality": 88
+    },
+    {
+      "kind": "work_overview",
+      "filename": "00-work-overview.png"
+    }
+  ],
+  "gate": {
+    "width": 1920,
+    "height": "auto",
+    "bleed_mode": "full_bleed",
+    "min_bytes": 5000,
+    "min_stddev": 8.0,
+    "min_colors": 16,
+    "min_content": 0.05,
+    "max_content": 0.995,
+    "min_edge_stddev": 0.5,
+    "corner_tolerance": 8,
+    "require_dom_metrics": true
+  }
+}
