@@ -257,12 +257,46 @@ def load_axis_pack(
 
 
 def load_ruleset(asset_type: str, rules_dir: Path) -> Dict[str, Any]:
-    """자산 종류에 맞는 JSON 룰셋을 읽고, 없으면 default.json으로 폴백한다."""
+    """자산 종류에 맞는 JSON 룰셋을 읽는다.
+
+    룰셋에 `extends`가 있으면 그 부모 룰셋을 먼저 읽어 규칙을 합친다(자식 규칙이 id로
+    부모를 덮어쓴다). portfolio·motion처럼 landing의 웹 규칙(a11y·layout·render)을 그대로
+    쓰면서 자산 고유 규칙만 더하고 싶을 때 쓴다. 없으면 default.json으로 폴백한다.
+    """
     normalized_type = (asset_type or "").strip().lower()
-    if normalized_type:
-        specific = _read_json(rules_dir / f"{normalized_type}.json")
-        if specific is not None:
-            return specific
+
+    def _load(name: str, seen: Tuple[str, ...] = ()) -> Optional[Dict[str, Any]]:
+        if not name or name in seen:
+            return None
+        data = _read_json(rules_dir / f"{name}.json")
+        if data is None:
+            return None
+        parent_name = str(data.get("extends") or "").strip().lower()
+        if not parent_name:
+            return data
+        parent = _load(parent_name, seen + (name,))
+        if parent is None:
+            return data
+        merged_rules = list(parent.get("rules", []))
+        override_ids = {
+            str(r.get("id")) for r in data.get("rules", []) if isinstance(r, dict)
+        }
+        merged_rules = [
+            r
+            for r in merged_rules
+            if not (isinstance(r, dict) and str(r.get("id")) in override_ids)
+        ]
+        merged_rules.extend(data.get("rules", []))
+        merged = dict(parent)
+        merged.update({k: v for k, v in data.items() if k not in ("rules", "extends")})
+        merged["rules"] = merged_rules
+        merged["asset_type"] = data.get("asset_type", normalized_type)
+        merged["extends"] = parent_name
+        return merged
+
+    specific = _load(normalized_type) if normalized_type else None
+    if specific is not None:
+        return specific
     return _read_json(rules_dir / "default.json") or {
         "asset_type": "default",
         "rules": [],
@@ -382,17 +416,139 @@ def get_llm(
     )
 
 
+def attach_motion_features(
+    candidate: Dict[str, Any],
+    *,
+    extractor: Any = None,
+) -> Dict[str, Any]:
+    """모션 후보에 `motion_features`를 결정론적으로 부착한다(GRAPH-52/#140).
+
+    후보에 `motion_path`(영상/프레임 디렉터리)나 이미 `motion_features`가 있으면
+    그 값을 쓰고, 없으면 사본을 그대로 돌려준다. 추출 실패·경로 없음은 조용히
+    넘기지 않고 `motion_features`를 붙이지 않은 채 원본을 유지한다.
+    """
+    if "motion_features" in candidate or not candidate.get("motion_path"):
+        return candidate
+    if extractor is None:
+        from graphs.taste import motion_features as _mf
+
+        extractor = _mf.safe_extract_features
+    features = extractor(candidate["motion_path"])
+    if not features:
+        return candidate
+    out = dict(candidate)
+    out["motion_features"] = features
+    return out
+
+
+def evaluate_motion_axes(
+    candidate_a: Dict[str, Any],
+    candidate_b: Dict[str, Any],
+    active_axes: List[Dict[str, Any]],
+) -> Dict[str, str]:
+    """motion 팩 축을 `motion_features` 수치로 결정론 판정한다(LLM 없음).
+
+    수치가 있는 후보만 비교한다. 한쪽만 수치가 있거나 둘 다 없으면 해당 축은
+    판정을 만들지 않고 빠진다(호출자는 나머지 축으로 집계). `easing` 하드 제약은
+    linear_ratio 차이가 0.25 이상일 때 확정 패로 만든다.
+    """
+
+    def _num(cand: Dict[str, Any], key: str) -> Optional[float]:
+        feats = cand.get("motion_features")
+        if not isinstance(feats, dict):
+            return None
+        val = feats.get(key)
+        return float(val) if isinstance(val, (int, float)) else None
+
+    def _min_seam(cand: Dict[str, Any]) -> Optional[float]:
+        return _num(cand, "loop_seam_diff")
+
+    def _abs_audio(cand: Dict[str, Any]) -> Optional[float]:
+        val = _num(cand, "audio_offset")
+        return abs(val) if val is not None else None
+
+    def _mean_stagger(cand: Dict[str, Any]) -> Optional[float]:
+        feats = cand.get("motion_features")
+        if not isinstance(feats, dict):
+            return None
+        offsets = feats.get("stagger_offsets")
+        if not isinstance(offsets, list) or len(offsets) < 2:
+            return None
+        vals = [float(v) for v in offsets if isinstance(v, (int, float))]
+        if len(vals) < 2:
+            return None
+        return sum(vals) / len(vals)
+
+    def _overshoot(cand: Dict[str, Any]) -> Optional[float]:
+        return _num(cand, "overshoot_ratio")
+
+    metric_getters = {
+        # 축: (getter, higher_is_better)
+        "easing": (lambda c: _num(c, "linear_ratio"), False),
+        "stagger": (_mean_stagger, True),
+        "audio_sync": (_abs_audio, False),
+        "anticipation": (_overshoot, True),
+        "continuity": (_min_seam, False),
+    }
+
+    verdicts: Dict[str, str] = {}
+    for axis in active_axes:
+        axis_id = str(axis.get("id"))
+        getter_info = metric_getters.get(axis_id)
+        if getter_info is None:
+            continue
+        getter, higher_better = getter_info
+        a_val, b_val = getter(candidate_a), getter(candidate_b)
+        if a_val is None or b_val is None:
+            continue
+        if abs(a_val - b_val) < 1e-6:
+            verdicts[axis_id] = "TIE"
+        elif (a_val > b_val) == higher_better:
+            verdicts[axis_id] = "A"
+        else:
+            verdicts[axis_id] = "B"
+
+    # easing 하드 제약: 한쪽이 등속 위주(linear_ratio>=0.75)이고 차이가 크면 확정 패.
+    a_lin, b_lin = _num(candidate_a, "linear_ratio"), _num(candidate_b, "linear_ratio")
+    if verdicts.get("easing") in ("A", "B") and a_lin is not None and b_lin is not None:
+        if abs(a_lin - b_lin) >= 0.25:
+            constant_side = "A" if a_lin > b_lin else "B"
+            winner = verdicts["easing"]
+            if winner == constant_side:
+                verdicts["easing"] = "B" if constant_side == "A" else "A"
+    # audio_sync 0.1초 초과는 partial reject (어긋난 후보 패 확정).
+    a_audio, b_audio = _abs_audio(candidate_a), _abs_audio(candidate_b)
+    if "audio_sync" in verdicts:
+        a_reject = a_audio is not None and a_audio >= 0.1
+        b_reject = b_audio is not None and b_audio >= 0.1
+        if a_reject and not b_reject:
+            verdicts["audio_sync"] = "B"
+        elif b_reject and not a_reject:
+            verdicts["audio_sync"] = "A"
+        elif a_reject and b_reject:
+            verdicts["audio_sync"] = "TIE"
+
+    return verdicts
+
+
 def prepare_context(state: DesignCritiqueState) -> Dict[str, Any]:
     """설정, 재료 인덱스, 자산별 축 팩을 로드한다. 재료가 비어 있어도 통과한다."""
     settings = resolve_settings(state.get("config"))
     asset_type = state.get("asset_type") or "logo"
     materials = load_materials(settings.material_index_path, state.get("tags"))
     active_axes, pack_mode = load_axis_pack(asset_type, settings.axis_packs_dir)
+    cand_a = state.get("candidate_a") or {}
+    cand_b = state.get("candidate_b") or {}
+    if str(asset_type).strip().lower() == "motion":
+        cand_a = attach_motion_features(cand_a)
+        cand_b = attach_motion_features(cand_b)
     return {
         "asset_type": asset_type,
         "materials": materials,
         "active_axes": active_axes,
         "pack_mode": pack_mode,
+        "candidate_a": cand_a,
+        "candidate_b": cand_b,
         "status": "context_prepared",
     }
 
@@ -464,8 +620,13 @@ def extract_image_refs(candidate: Dict[str, Any]) -> List[Any]:
 
 
 def strip_image_fields(candidate: Dict[str, Any]) -> Dict[str, Any]:
-    """텍스트 프롬프트에 파일 경로가 새지 않도록 이미지 필드만 뺀 사본."""
-    return {k: v for k, v in candidate.items() if k not in IMAGE_FIELD_NAMES}
+    """텍스트 프롬프트에 파일 경로가 새지 않도록 이미지·감사 필드만 뺀 사본.
+
+    `dom_audit`·`motion_features`는 수십 KB짜리 결정론 감사 원본이라 LLM 프롬프트에
+    넣지 않는다. 규칙 층과 motion 축 판정이 직접 소비한다.
+    """
+    excluded = set(IMAGE_FIELD_NAMES) | {"dom_audit", "motion_features", "motion_path"}
+    return {k: v for k, v in candidate.items() if k not in excluded}
 
 
 def _image_ref_value(ref: Any) -> str:
@@ -602,8 +763,38 @@ def _invoke_axis_pair(
 
 
 def judge_axis(state: AxisTaskState) -> Dict[str, Any]:
-    """단일 축 판정 노드: (A, B) 정방향 + (B, A) 자리 바꿈 재판정을 수행한다."""
+    """단일 축 판정 노드: (A, B) 정방향 + (B, A) 자리 바꿈 재판정을 수행한다.
+
+    motion 팩 축은 `motion_features` 수치가 양쪽에 있으면 LLM 없이 결정론으로
+    판정한다(수치가 이기고 LLM이 뒤집지 않는다 — 루브릭 4조).
+    """
     axis = state["axis"]
+    cand_a = state.get("candidate_a") or {}
+    cand_b = state.get("candidate_b") or {}
+    asset_type = str(state.get("asset_type") or "").strip().lower()
+
+    if asset_type == "motion":
+        deterministic = evaluate_motion_axes(cand_a, cand_b, [axis])
+        axis_id = str(axis.get("id", "unknown"))
+        if axis_id in deterministic:
+            verdict = deterministic[axis_id]
+            return {
+                "axis_results": [
+                    {
+                        "axis_id": axis_id,
+                        "layer": axis.get("layer", "core"),
+                        "verdict": verdict,
+                        "forward_winner": verdict,
+                        "swapped_winner_raw": verdict,
+                        "swapped_winner_mapped": verdict,
+                        "swap_consistent": True,
+                        "rationale": f"motion_features 결정론 판정 ({axis_id}) -> {verdict}",
+                        "findings": [],
+                        "deterministic": True,
+                    }
+                ]
+            }
+
     settings = resolve_settings(state.get("config"))
     system_tpl, user_tpl = load_prompts(settings.prompts_path, settings)
 
@@ -617,8 +808,6 @@ def judge_axis(state: AxisTaskState) -> Dict[str, Any]:
     )
     evaluator = llm.with_structured_output(AxisJudgementOutput)
 
-    cand_a = state.get("candidate_a") or {}
-    cand_b = state.get("candidate_b") or {}
     brief = state.get("brief") or ""
     materials = state.get("materials") or []
 

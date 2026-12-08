@@ -1,0 +1,34 @@
+{
+  "asset_type": "motion",
+  "version": "1.0.0",
+  "extends": "landing",
+  "source_note": "모션 클립은 웹 구현·코드 스니펫 위에서 돈다. landing의 웹 규칙을 상속하고, 모션 고유 규칙(등속·지속·will-change)만 더한다. 축은 packs/motion.json이 소유한다. (#140)",
+  "rules": [
+    {
+      "id": "motion.linear.constant",
+      "kind": "source",
+      "checkable_by": "grep",
+      "path_globs": ["**/*.css", "**/*.scss", "**/*.tsx", "**/*.jsx"],
+      "pattern": "animation-timing-function:\\s*linear\\b",
+      "jakub_severity": "HIGH",
+      "source": "motion-rubric / easing 하드 제약",
+      "fix": "주 모션 이동에 linear 대신 가감속 이징(cubic-bezier)을 사용하세요. 등속 위주는 easing 축 확정 패다.",
+      "exceptions": [
+        { "glob": "**/*marquee*.*", "reason": "무한 루프 마키는 등속이 적절", "basis": "better-motion / Continuous loop exception" }
+      ]
+    },
+    {
+      "id": "motion.loop.seam",
+      "kind": "attribute",
+      "checkable_by": "token",
+      "field": "loop_seam_diff",
+      "op": "gte",
+      "value": 0,
+      "when_present": true,
+      "jakub_severity": "LOW",
+      "location": "loop_seam_diff",
+      "fix": "루프 이음의 첫·끝 프레임 차이(loop_seam_diff)를 기록하고 0에 가깝게 맞추세요.",
+      "exceptions": []
+    }
+  ]
+}

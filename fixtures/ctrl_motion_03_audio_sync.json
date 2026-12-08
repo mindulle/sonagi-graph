@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_motion_03_audio_sync",
+  "brief": "사운드가 붙은 10초 인트로 모션. 타깃: 브랜드 캠페인. SFX 트랜지언트가 정점에 붙어야 한다.",
+  "asset_type": "motion",
+  "candidate_a": {
+    "description": "SFX 트랜지언트가 정점 프레임에 0.01초 이내로 붙는 모션. audio_offset ≈ 0.01.",
+    "colors": ["#0B0B0B", "#EAE6DD"],
+    "min_size_px": 1920,
+    "versions": ["intro_10s"],
+    "concept_sentence": "사운드와 모션이 한 몸으로 정렬된다."
+  },
+  "candidate_b": {
+    "description": "SFX가 정점보다 0.2초 늦게 들려 모션과 따로 노는 모션. audio_offset ≈ 0.20.",
+    "colors": ["#0B0B0B", "#EAE6DD"],
+    "min_size_px": 1920,
+    "versions": ["intro_10s"],
+    "concept_sentence": "사운드와 모션이 어긋난다."
+  },
+  "gold": {
+    "verdict": "A",
+    "decisive_axes": ["audio_sync"]
+  },
+  "source_note": "controlled(합성): 오디오 오프셋 0.01 vs 0.2초만 바꿔 audio_sync 단일 축을 검증한다(motion_features.audio_offset)"
+}

@@ -5,7 +5,9 @@
 - 규칙 kind: attribute(기존 후보 dict 속성 검사) | source(신규: path glob + grep/ast/token).
   kind가 없는 기존 룰셋은 attribute로 하위 호환한다.
 - 모든 규칙은 checkable_by(grep | ast | token | render | human)를 가진다.
-- render·human 규칙은 실행하지 않고 not_verified 배열로 분리 보고한다("검사 못 했으면 발견 아님").
+- render 규칙은 후보 dict에 `dom_audit`가 제공되면 결정론적으로 평가하고,
+  없거나 해당 지표가 측정되지 않았으면 `not_verified` 배열로 분리 보고한다("검사 못 했으면 발견 아님").
+- human 규칙은 실행하지 않고 `not_verified` 배열로 분리 보고한다.
 - exceptions(path glob + 면제 이유 + 근거)에 걸리면 발견을 만들지 않는다.
 - 심각도 매핑(HIGH/MEDIUM/LOW → blocker/major/minor)은 severity_map.json 데이터에서 읽는다.
 - JSX/TSX는 파이썬 표준 라이브러리로 정확히 파싱할 수 없으므로 grep 규칙으로 내리고 주석/메타에 남긴다.
@@ -209,7 +211,9 @@ def _collect_source_files(candidate: Dict[str, Any]) -> Optional[Dict[str, str]]
                         if fpath.stat().st_size > _MAX_SOURCE_BYTES:
                             continue
                         rel = fpath.relative_to(root).as_posix()
-                        collected[rel] = fpath.read_text(encoding="utf-8", errors="ignore")
+                        collected[rel] = fpath.read_text(
+                            encoding="utf-8", errors="ignore"
+                        )
                     except OSError:
                         continue
             return collected
@@ -615,7 +619,15 @@ def _evaluate_ast_rule(
                     )
         elif ast_check == "svg_hardcoded_hex":
             for tag, attrs, line in scanner.tags:
-                if tag in ("svg", "path", "circle", "rect", "polygon", "line", "polyline"):
+                if tag in (
+                    "svg",
+                    "path",
+                    "circle",
+                    "rect",
+                    "polygon",
+                    "line",
+                    "polyline",
+                ):
                     for attr_name in ("fill", "stroke"):
                         val = attrs.get(attr_name) or ""
                         if val.startswith("#"):
@@ -693,7 +705,9 @@ def _rel_luminance(rgb: Tuple[float, float, float]) -> float:
     return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
 
 
-def _contrast_ratio(c1: Tuple[float, float, float], c2: Tuple[float, float, float]) -> float:
+def _contrast_ratio(
+    c1: Tuple[float, float, float], c2: Tuple[float, float, float]
+) -> float:
     l1, l2 = _rel_luminance(c1), _rel_luminance(c2)
     hi, lo = max(l1, l2), min(l1, l2)
     return (hi + 0.05) / (lo + 0.05)
@@ -763,7 +777,10 @@ def _evaluate_token_rule(
                 lname = name.lower()
                 if any(k in lname for k in ("accent", "primary", "brand")):
                     accents.append((name, hue, line))
-                elif any(k in lname for k in ("error", "danger", "warning", "success", "destructive")):
+                elif any(
+                    k in lname
+                    for k in ("error", "danger", "warning", "success", "destructive")
+                ):
                     statuses.append((name, hue, line))
             for sname, shue, sline in statuses:
                 for aname, ahue, _ in accents:
@@ -781,7 +798,14 @@ def _evaluate_token_rule(
         elif token_check == "pure_black_white":
             for name, val, line in tokens:
                 lval = val.lower()
-                if lval in ("#000", "#000000", "#fff", "#ffffff", "rgb(0, 0, 0)", "rgb(255, 255, 255)"):
+                if lval in (
+                    "#000",
+                    "#000000",
+                    "#fff",
+                    "#ffffff",
+                    "rgb(0, 0, 0)",
+                    "rgb(255, 255, 255)",
+                ):
                     findings.append(
                         {
                             "rule_id": rule_id,
@@ -840,19 +864,352 @@ def _evaluate_token_rule(
     return findings
 
 
+_RENDER_RULE_CHECK_ALIASES: Dict[str, str] = {
+    "render.zoom.320px_clipping": "zoom_clipping",
+    "render.focus.ring_visible": "focus_ring_visible",
+    "render.keyboard.reachability": "keyboard_reachability",
+    "render.contrast.translucent_bg": "scrim_contrast",
+    "render.screenreader.name_role": "screenreader_name_role",
+    "render.motion.state_only": "motion_state_only",
+    "render.layout.horizontal_overflow": "horizontal_overflow",
+    "render.runtime.console_errors": "console_errors",
+    "render.media.broken_images": "broken_images",
+    "render.fonts.not_ready": "fonts_ready",
+    "render.webgl.blank_canvas": "webgl_canvas",
+    "render.css.radius_parity": "radius_parity",
+    "render.type.korean_keep_all": "korean_keep_all",
+    "render.a11y.tap_target_size": "tap_target_size",
+    "render.type.micro_text": "micro_text",
+    "render.layout.text_overlap": "text_overlap",
+    "render.a11y.duplicate_h1": "duplicate_h1",
+    "render.content.internal_leak": "internal_leak",
+    "render.layout.viewport_clipping": "viewport_clipping",
+    "render.i18n.ko_chrome_purity": "ko_chrome_purity",
+    "render.scroll.end_state_opacity": "end_state_opacity",
+    "render.scroll.stepper_sync": "stepper_sync",
+    "render.parity.cross_route": "cross_route_parity",
+}
+
+
+def _extract_dom_audit(
+    candidate: Dict[str, Any],
+) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    raw = candidate.get("dom_audit")
+    if not isinstance(raw, dict) or not raw:
+        return None, []
+    if isinstance(raw.get("entries"), list):
+        entries = [e for e in raw["entries"] if isinstance(e, dict)]
+        return raw, entries
+    return raw, [raw]
+
+
+def _render_check_metrics(
+    entry: Dict[str, Any], check_name: str
+) -> Optional[Tuple[bool, str]]:
+    """entry 하나에서 `check_name` 지표를 읽는다.
+
+    반환: `None` = 이 항목에서는 측정되지 않음, `(violated, detail)` = 측정됨.
+    \"검사 못 했으면 발견 아님\" 원칙에 따라 지표가 없으면 통과로도 실패로도 세지 않는다.
+    """
+    if check_name == "horizontal_overflow":
+        sw, cw = entry.get("scrollWidth"), entry.get("clientWidth")
+        if "overflow" not in entry and not (
+            isinstance(sw, (int, float)) and isinstance(cw, (int, float))
+        ):
+            return None
+        violated = bool(entry.get("overflow")) or (
+            isinstance(sw, (int, float)) and isinstance(cw, (int, float)) and sw > cw
+        )
+        detail = f" (scrollWidth={sw} > clientWidth={cw})" if violated else ""
+        return violated, detail
+
+    if check_name == "console_errors":
+        if "consoleErrors" not in entry and "pageErrors" not in entry:
+            return None
+        errs = list(entry.get("consoleErrors") or []) + list(
+            entry.get("pageErrors") or []
+        )
+        detail = f" ({len(errs)}건: {str(errs[0])[:60]})" if errs else ""
+        return bool(errs), detail
+
+    if check_name == "broken_images":
+        if "brokenImages" not in entry:
+            return None
+        broken = entry.get("brokenImages") or []
+        return bool(broken), (f" (깨진 이미지 {len(broken)}개)" if broken else "")
+
+    if check_name == "fonts_ready":
+        if entry.get("fontsReady") is None:
+            return None
+        return entry.get("fontsReady") is False, ""
+
+    if check_name == "radius_parity":
+        if entry.get("radiusChecked") is False:
+            return None
+        if "radiusMismatches" not in entry and entry.get("radiusChecked") is None:
+            return None
+        mismatches = entry.get("radiusMismatches") or []
+        return bool(mismatches), (
+            f" (불일치 {len(mismatches)}건)" if mismatches else ""
+        )
+
+    if check_name == "korean_keep_all":
+        if entry.get("koreanWordBreakOk") is None:
+            return None
+        missing = entry.get("koreanKeepAllMissing") or []
+        return entry.get("koreanWordBreakOk") is False, (
+            f" (미적용 {len(missing)}건)" if missing else ""
+        )
+
+    if check_name == "tap_target_size":
+        if not isinstance(entry.get("smallTargetsCount"), int):
+            return None
+        cnt = int(entry.get("smallTargetsCount"))
+        return cnt > 0, (f" (기준 미달 타깃 {cnt}개)" if cnt else "")
+
+    if check_name == "micro_text":
+        if not isinstance(entry.get("smallTextCount"), int):
+            return None
+        cnt = int(entry.get("smallTextCount"))
+        return cnt > 0, (f" (<12px 텍스트 {cnt}개)" if cnt else "")
+
+    if check_name == "text_overlap":
+        if "overlaps" not in entry:
+            return None
+        overlaps = entry.get("overlaps") or []
+        return bool(overlaps), (f" (겹침 {len(overlaps)}건)" if overlaps else "")
+
+    if check_name == "duplicate_h1":
+        if "h1Count" not in entry and "duplicateH1" not in entry:
+            return None
+        violated = bool(entry.get("duplicateH1")) or int(entry.get("h1Count") or 0) > 1
+        return violated, (f" (h1Count={entry.get('h1Count')})" if violated else "")
+
+    if check_name == "internal_leak":
+        if "internalLeaks" not in entry:
+            return None
+        leaks = entry.get("internalLeaks") or []
+        detail = ""
+        if leaks:
+            first = leaks[0]
+            match = first.get("match") if isinstance(first, dict) else str(first)
+            detail = f" (노출 {len(leaks)}건: {match})"
+        return bool(leaks), detail
+
+    if check_name == "viewport_clipping":
+        if "clippingDetected" not in entry:
+            return None
+        violated = bool(entry.get("clippingDetected"))
+        return violated, ""
+
+    if check_name == "ko_chrome_purity":
+        if entry.get("koChromePurityOk") is None:
+            return None
+        untranslated = entry.get("koChromeUntranslated") or []
+        return entry.get("koChromePurityOk") is False, (
+            f" (미번역 크롬 {len(untranslated)}건)" if untranslated else ""
+        )
+
+    if check_name == "end_state_opacity":
+        if entry.get("endStateHeadingOpacityOk") is None:
+            return None
+        low = entry.get("lowOpacityHeadings") or []
+        return entry.get("endStateHeadingOpacityOk") is False, (
+            f" (opacity<0.85 헤딩 {len(low)}개)" if low else ""
+        )
+
+    if check_name == "stepper_sync":
+        if entry.get("stepperSyncOk") is None:
+            return None
+        return entry.get("stepperSyncOk") is False, ""
+
+    if check_name == "zoom_clipping":
+        if entry.get("narrowViewport") is not True:
+            return None
+        violated = (
+            bool(entry.get("overflow"))
+            or bool(entry.get("clippingDetected"))
+            or bool(entry.get("overlaps"))
+        )
+        return violated, ""
+
+    if check_name == "scrim_contrast":
+        if entry.get("scrimContrastOk") is None:
+            return None
+        fails = entry.get("scrimContrastFailures") or []
+        return entry.get("scrimContrastOk") is False, (
+            f" (대비 미달 {len(fails)}건)" if fails else ""
+        )
+
+    if check_name == "focus_ring_visible":
+        if entry.get("focusRingVisible") is None:
+            return None
+        return entry.get("focusRingVisible") is False, ""
+
+    if check_name == "keyboard_reachability":
+        if entry.get("keyboardReachable") is None:
+            return None
+        unreachable = entry.get("keyboardUnreachable") or []
+        return entry.get("keyboardReachable") is False, (
+            f" (포커스 불가 {len(unreachable)}개)" if unreachable else ""
+        )
+
+    if check_name == "screenreader_name_role":
+        if entry.get("screenreaderNameRoleOk") is None:
+            return None
+        missing = entry.get("missingAccessibleNames") or []
+        return entry.get("screenreaderNameRoleOk") is False, (
+            f" (이름 없음 {len(missing)}개)" if missing else ""
+        )
+
+    if check_name == "motion_state_only":
+        if "motionStateOnlyViolations" not in entry:
+            return None
+        violations = entry.get("motionStateOnlyViolations") or []
+        return bool(violations), (
+            f" (모션 단독 상태 {len(violations)}건)" if violations else ""
+        )
+
+    return None
+
+
+def _evaluate_render_rule(
+    rule: Dict[str, Any],
+    dom_audit: Optional[Dict[str, Any]],
+    entries: List[Dict[str, Any]],
+    candidate_label: str,
+    severity: str,
+    global_excludes: List[str],
+) -> Tuple[List[Dict[str, str]], Optional[Dict[str, str]]]:
+    """`checkable_by: render` 규칙을 `candidate["dom_audit"]` 기준으로 결정론 평가한다.
+
+    지표가 있는 항목에서 위반이 하나라도 나오면 발견을 만들고,
+    dom_audit 자체가 없거나 이 규칙이 보는 지표가 모든 항목에서 측정되지 않았으면
+    not_verified로 분리한다. 측정된 항목이 하나라도 위반 없이 통과하면 발견은 없다.
+    """
+    rule_id = str(rule.get("id") or rule.get("field") or "unknown")
+    fix_msg = str(rule.get("fix", f"{rule_id} 렌더 규칙을 충족하도록 수정하세요."))
+
+    def _unverified(reason: str) -> Dict[str, str]:
+        return {
+            "rule_id": rule_id,
+            "checkable_by": "render",
+            "severity": severity,
+            "location": f"{candidate_label}:{rule.get('location', rule_id)}",
+            "reason": reason,
+        }
+
+    if dom_audit is None or not entries:
+        return [], _unverified("requires_render_or_human_verification")
+
+    check_name = str(
+        rule.get("render_check") or _RENDER_RULE_CHECK_ALIASES.get(rule_id) or ""
+    )
+    if not check_name:
+        return [], _unverified("unsupported_render_check")
+
+    if check_name == "cross_route_parity":
+        parity = dom_audit.get("cross_route_parity")
+        if not isinstance(parity, dict):
+            return [], _unverified("not_measured_in_dom_audit")
+        findings: List[Dict[str, str]] = []
+        if parity.get("consistent") is False or bool(parity.get("deltas")):
+            deltas = parity.get("deltas") or []
+            detail = f" (차이 {len(deltas)}건)" if deltas else ""
+            findings.append(
+                {
+                    "rule_id": rule_id,
+                    "severity": severity,
+                    "location": f"{candidate_label}:cross_route:{rule_id}",
+                    "fix": f"{fix_msg}{detail}",
+                }
+            )
+        return findings, None
+
+    if check_name == "webgl_canvas":
+        is_webgl = dom_audit.get("profile") == "webgl" or any(
+            e.get("profile") == "webgl"
+            or e.get("webglCanvasOk") is not None
+            or e.get("nonBlank") is not None
+            for e in entries
+        )
+        if not is_webgl:
+            return [], _unverified("requires_webgl_profile")
+        stddev_min = 8.0
+        findings = []
+        measured_any = False
+        for idx, entry in enumerate(entries):
+            stddev = entry.get("screenshotStddev")
+            canvas_count = int(entry.get("canvasCount") or 0)
+            if entry.get("webglCanvasOk") is None and stddev is None:
+                continue
+            measured_any = True
+            violated = (
+                entry.get("webglCanvasOk") is False
+                or entry.get("nonBlank") is False
+                or canvas_count == 0
+                or (isinstance(stddev, (int, float)) and stddev < stddev_min)
+            )
+            if violated:
+                tag = str(entry.get("tag") or entry.get("route") or f"entry_{idx}")
+                detail = f" (canvasCount={canvas_count}, stddev={stddev})"
+                findings.append(
+                    {
+                        "rule_id": rule_id,
+                        "severity": severity,
+                        "location": f"{candidate_label}:{tag}:{rule_id}",
+                        "fix": f"{fix_msg}{detail}",
+                    }
+                )
+        if not measured_any:
+            return [], _unverified("not_measured_in_dom_audit")
+        return findings, None
+
+    findings = []
+    measured_any = False
+    for idx, entry in enumerate(entries):
+        result = _render_check_metrics(entry, check_name)
+        if result is None:
+            continue
+        measured_any = True
+        violated, detail = result
+        if not violated:
+            continue
+        tag = str(entry.get("tag") or entry.get("route") or f"entry_{idx}")
+        route_path = str(entry.get("route") or tag).lstrip("/")
+        if find_exception_match(route_path, rule, global_excludes) is not None:
+            continue
+        findings.append(
+            {
+                "rule_id": rule_id,
+                "severity": severity,
+                "location": f"{candidate_label}:{tag}:{rule_id}",
+                "fix": f"{fix_msg}{detail}",
+            }
+        )
+
+    if not measured_any:
+        return [], _unverified("not_measured_in_dom_audit")
+    return findings, None
+
+
 def evaluate_ruleset_for_candidate(
     candidate: Dict[str, Any],
     candidate_label: str,
     ruleset: Dict[str, Any],
     rules_dir: Optional[Path] = None,
 ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
-    """단일 후보에 대해 attribute 및 source 규칙을 평가한다.
+    """단일 후보에 대해 attribute, source 및 render(dom_audit) 규칙을 평가한다.
 
     반환: (findings, not_verified)
-    - render/human 규칙은 실행하지 않고 not_verified에 분리한다.
+    - human 규칙은 실행하지 않고 not_verified에 분리한다.
+    - render 규칙은 `candidate["dom_audit"]`가 있으면 결정론적으로 평가하고,
+      없거나 해당 지표가 측정되지 않았으면 not_verified에 분리한다.
     - 검사하지 못한 source 규칙(소스 입력 없음)도 findings에 넣지 않고 not_verified에 분리한다.
     """
-    severity_map = load_severity_map(rules_dir) if rules_dir else {"map": {}, "default": "major"}
+    severity_map = (
+        load_severity_map(rules_dir) if rules_dir else {"map": {}, "default": "major"}
+    )
     scope = ruleset.get("scope") or {}
     global_includes: List[str] = list(scope.get("include") or [])
     global_excludes: List[str] = list(scope.get("exclude") or [])
@@ -862,6 +1219,7 @@ def evaluate_ruleset_for_candidate(
 
     source_files: Optional[Dict[str, str]] = None
     source_checked = False
+    dom_audit, dom_entries = _extract_dom_audit(candidate)
 
     for rule in ruleset.get("rules", []):
         if not isinstance(rule, dict):
@@ -871,7 +1229,7 @@ def evaluate_ruleset_for_candidate(
         severity = resolve_severity(rule, severity_map)
         kind = normalize_rule_kind(rule)
 
-        if checkable_by in NON_EXECUTABLE_CHECKERS:
+        if checkable_by == "human":
             not_verified.append(
                 {
                     "rule_id": rule_id,
@@ -881,6 +1239,20 @@ def evaluate_ruleset_for_candidate(
                     "reason": "requires_render_or_human_verification",
                 }
             )
+            continue
+
+        if checkable_by == "render":
+            render_findings, unverified_item = _evaluate_render_rule(
+                rule,
+                dom_audit,
+                dom_entries,
+                candidate_label,
+                severity,
+                global_excludes,
+            )
+            findings.extend(render_findings)
+            if unverified_item is not None:
+                not_verified.append(unverified_item)
             continue
 
         if kind == "attribute":
@@ -900,7 +1272,9 @@ def evaluate_ruleset_for_candidate(
                     {
                         "severity": severity,
                         "location": f"{candidate_label}:{rule.get('location', field)}",
-                        "fix": str(rule.get("fix", f"{field} 규칙을 충족하도록 수정하세요.")),
+                        "fix": str(
+                            rule.get("fix", f"{field} 규칙을 충족하도록 수정하세요.")
+                        ),
                     }
                 )
             continue

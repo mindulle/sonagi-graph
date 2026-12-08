@@ -152,3 +152,50 @@ class TestAssetTypeWidening(unittest.TestCase):
             expected_axes_for(fixture),
             COMMON_AXES + ASSET_PACK_AXES["landing"],
         )
+
+    def test_portfolio_and_motion_fixtures_validate(self):
+        """GRAPH-51: portfolio(7)·motion(6) 픽스처가 스키마를 통과한다."""
+        fixtures, errors = load_fixtures(FIXTURES_DIR)
+        self.assertEqual(errors, [])
+        portfolios = [f for f in fixtures.values() if f["asset_type"] == "portfolio"]
+        motions = [f for f in fixtures.values() if f["asset_type"] == "motion"]
+        self.assertGreaterEqual(len(portfolios), 8)
+        self.assertGreaterEqual(len(motions), 8)
+        for fixture in portfolios + motions:
+            self.assertEqual(validate_fixture(fixture, fixture["id"]), [])
+            # decisive_axes는 해당 팩 축이어야 한다.
+            for axis in fixture["gold"]["decisive_axes"]:
+                self.assertIn(axis, expected_axes_for(fixture))
+
+    def test_portfolio_and_motion_axes_registered(self):
+        self.assertEqual(
+            ASSET_PACK_AXES["portfolio"],
+            (
+                "target_fit",
+                "selection",
+                "role_clarity",
+                "narrative",
+                "visual_craft",
+                "evidence",
+                "scannability",
+            ),
+        )
+        self.assertEqual(
+            ASSET_PACK_AXES["motion"],
+            (
+                "easing",
+                "stagger",
+                "audio_sync",
+                "composition",
+                "anticipation",
+                "continuity",
+            ),
+        )
+        motion = self._fixture("motion", ["intro_3s"], ["easing"])
+        self.assertEqual(
+            expected_axes_for(motion), COMMON_AXES + ASSET_PACK_AXES["motion"]
+        )
+        portfolio = self._fixture("portfolio", ["web"], ["selection"])
+        self.assertEqual(
+            expected_axes_for(portfolio), COMMON_AXES + ASSET_PACK_AXES["portfolio"]
+        )

@@ -1,0 +1,60 @@
+{
+  "pack_id": "motion",
+  "description": "모션그래픽·UI 모션 자산 전용 보조 판정 축 (GRAPH-51/#140). 공통 4축 위에 얹는다. 점수 없음. 수치 기준은 sonagi-motion-ops 4대 원칙(85% 골든스냅·0.05초 스태거·예비동작·사운드 히트).",
+  "mode": "axes",
+  "source_note": "llm-wiki/03_Resources/Concepts/모션 A vs B 비교 루브릭.md · graphs/taste/motion_features.py(GRAPH-52)",
+  "warnings": [
+    "motion 게이트 G1(스펙 위반)·G2(재생 불가)·G3(안전영역 침범)는 축 판정 전에 REJECT 후보다.",
+    "같은 매체·같은 길이대가 아니면 brief_fit은 INSUFFICIENT로 두고 나머지 축만 판정한다.",
+    "easing에서 한쪽이 등속 운동 위주로 명확히 지면 다른 축 다수를 이겨도 승자가 될 수 없다(하드 제약)."
+  ],
+  "machine_axis": {
+    "module": "graphs.taste.motion_features",
+    "features": {
+      "linear_ratio": "0.0~1.0. 1에 가까울수록 등속 → easing 축에서 불리",
+      "stagger_offsets": "요소별 최초 등장 시각 차이(초). 0.05초 간격이 기준",
+      "overshoot_ratio": "스케일 최대값/목표값. 1.02~1.04가 자연스러운 예비동작",
+      "loop_seam_diff": "첫·끝 프레임 평균 채널 차이(0~255). 낮을수록 연속성 좋음",
+      "audio_offset": "오디오 트랜지언트 대비 모션 피크 오프셋(초). |값| <= 0.05 권장"
+    }
+  },
+  "axes": [
+    {
+      "id": "easing",
+      "label": "이징",
+      "layer": "pack",
+      "rubric": "속도 그래프가 등속이 아닌 가감속 곡선(예: 85% 골든스냅)을 따르는 쪽을 선택한다. linear_ratio가 높아 주된 움직임이 등속이면 이 축은 확정 패다. 근거는 속도 그래프 또는 motion_features.linear_ratio다."
+    },
+    {
+      "id": "stagger",
+      "label": "스태거",
+      "layer": "pack",
+      "rubric": "요소 등장 시각 차이(약 0.05초)로 시선 순서가 잡히는 쪽을 선택한다. 여러 요소가 동시에 튀어나와 시선이 정해지지 않는 쪽보다 순차 등장이 낫다. 근거는 motion_features.stagger_offsets 또는 레이어 타임스탬프다."
+    },
+    {
+      "id": "audio_sync",
+      "label": "사운드 싱크",
+      "layer": "pack",
+      "rubric": "사운드 트랜지언트가 정점·안착 프레임에 0.05초 이내로 붙는 쪽을 선택한다. audio_offset이 0.1초 이상 어긋난 후보는 partial reject로 표시한다. 무음 모션이면 이 축은 TIE(기권)."
+    },
+    {
+      "id": "composition",
+      "label": "구성",
+      "layer": "pack",
+      "rubric": "텍스트 판독 시간, 안전영역, 시각 위계가 지켜지는 쪽을 선택한다. 텍스트가 1.2초 미만으로 스쳐 판독이 안 되는 쪽보다 머무는 쪽이 낫다."
+    },
+    {
+      "id": "anticipation",
+      "label": "예비동작",
+      "layer": "pack",
+      "rubric": "출발 전 반대 방향 준비 동작과 오버슈트(약 102~104%)로 탄성이 생기는 쪽을 선택한다. 정지 상태에서 갑자기 이동하는 쪽보다 낫다. 근거는 motion_features.overshoot_ratio다."
+    },
+    {
+      "id": "continuity",
+      "label": "연속성",
+      "layer": "pack",
+      "rubric": "루프 이음과 컷 전환이 끊기지 않는 쪽을 선택한다. 첫·끝 프레임 차이(loop_seam_diff)가 큰 쪽은 이 축 패다. 반복 피로(과한 루프)도 함께 본다."
+    }
+  ],
+  "tie_break_order": ["easing", "stagger", "brief_fit"]
+}

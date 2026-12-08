@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_portfolio_03_role_clarity",
+  "brief": "프로덕트 디자이너 포트폴리오. 타깃: 채용 담당자. 팀 프로젝트의 본인 기여 범위가 드러나야 한다.",
+  "asset_type": "portfolio",
+  "candidate_a": {
+    "description": "팀 프로젝트 3건을 '팀 프로젝트'로만 표기하고 역할·기간·기여 범위가 없는 포트폴리오.",
+    "colors": ["#222222", "#FAFAFA"],
+    "min_size_px": 1440,
+    "versions": ["web"],
+    "concept_sentence": "결과물은 보이지만 누가 무엇을 했는지 알 수 없다."
+  },
+  "candidate_b": {
+    "description": "같은 팀 프로젝트 3건에 각각 역할(리드/서포트), 기간, 기여 범위(%)를 명시한 포트폴리오.",
+    "colors": ["#222222", "#FAFAFA"],
+    "min_size_px": 1440,
+    "versions": ["web"],
+    "concept_sentence": "본인 몫이 문장으로 확인된다."
+  },
+  "gold": {
+    "verdict": "B",
+    "decisive_axes": ["role_clarity"]
+  },
+  "source_note": "controlled(합성): 역할·기간·기여 표기 유무만 바꿔 role_clarity 단일 축과 하드 제약을 검증한다"
+}

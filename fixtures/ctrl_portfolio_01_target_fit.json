@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_portfolio_01_target_fit",
+  "brief": "UX/UI 디자이너 채용 포트폴리오. 타깃: B2B SaaS 프로덕트 팀. 첫 장에서 프로덕트 UI 산출물과 포지셔닝이 바로 보여야 한다.",
+  "asset_type": "portfolio",
+  "candidate_a": {
+    "description": "첫 장에 'B2B SaaS 프로덕트 디자이너' 포지셔닝 문장과 함께 대시보드 리디자인 대표작 1개를 크게 배치하고, 아래에 선별 작품 6개를 격자로 둔 포트폴리오.",
+    "colors": ["#1A1A1A", "#F5F3EE"],
+    "min_size_px": 1440,
+    "versions": ["web", "pdf"],
+    "concept_sentence": "프로덕트 팀이 첫 화면에서 산출물 종류를 바로 확인한다."
+  },
+  "candidate_b": {
+    "description": "첫 장이 브랜드 아이덴티티 일러스트와 슬로건으로 채워져 있고, 프로덕트 UI 대표작은 세 번째 장에서야 등장하는 포트폴리오.",
+    "colors": ["#1A1A1A", "#F5F3EE"],
+    "min_size_px": 1440,
+    "versions": ["web", "pdf"],
+    "concept_sentence": "시각적 인상을 앞세우지만 직군 산출물은 늦게 드러난다."
+  },
+  "gold": {
+    "verdict": "A",
+    "decisive_axes": ["target_fit"]
+  },
+  "source_note": "controlled(합성): 선별·역할·서사·완성도·증거·스캔을 고정하고 첫 장 포지셔닝만 흔들어 target_fit 단일 축을 검증한다"
+}

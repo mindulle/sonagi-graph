@@ -1,6 +1,6 @@
 {
   "asset_type": "landing",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "source": {
     "repo": "https://github.com/jakubkrehel/skills",
     "commit": "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578",
@@ -1653,9 +1653,180 @@
       "id": "render.motion.state_only",
       "kind": "source",
       "checkable_by": "render",
+      "render_check": "motion_state_only",
       "jakub_severity": "MEDIUM",
       "source": "better-motion / Motion is not the sole indicator",
       "fix": "모션만으로 상태를 전달하지 않고 정적 시각 단서가 함께 있는지 확인하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.layout.horizontal_overflow",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "horizontal_overflow",
+      "jakub_severity": "HIGH",
+      "source": "live-design-audit / scrollWidth <= clientWidth",
+      "fix": "모든 뷰포트(1440/768/390)에서 가로 오버플로(scrollWidth > clientWidth)가 0이 되도록 수정하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.runtime.console_errors",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "console_errors",
+      "jakub_severity": "HIGH",
+      "source": "live-design-audit / zero runtime errors",
+      "fix": "브라우저 console.error 및 pageerror가 0건이 되도록 런타임 오류를 해결하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.media.broken_images",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "broken_images",
+      "jakub_severity": "HIGH",
+      "source": "live-design-audit / zero broken images",
+      "fix": "naturalWidth === 0 인 깨진 이미지 경로를 복구하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.fonts.not_ready",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "fonts_ready",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / document.fonts.ready",
+      "fix": "웹폰트 로딩 실패를 해결하고 document.fonts.ready 상태를 보장하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.webgl.blank_canvas",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "webgl_canvas",
+      "jakub_severity": "HIGH",
+      "source": "live-design-audit / WebGL canvas & non-blank CDP stddev >= 8.0",
+      "fix": "WebGL 프로필에서 <canvas> 존재 및 비공백 렌더(stddev >= 8.0)를 확인하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.css.radius_parity",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "radius_parity",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / computed border-radius parity",
+      "fix": "선언된 radius_px 토큰과 실제 계산된 border-radius가 일치하도록 정리하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.type.korean_keep_all",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "korean_keep_all",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / Korean word-break keep-all",
+      "fix": "한글 본문·제목 요소에 word-break: keep-all을 적용하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.a11y.tap_target_size",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "tap_target_size",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / interactive tap target >= 40px (44px mobile)",
+      "fix": "인터랙티브 버튼·링크의 터치 영역을 데스크톱 40px·모바일 44px 이상으로 확보하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.type.micro_text",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "micro_text",
+      "jakub_severity": "LOW",
+      "source": "live-design-audit / no micro-text < 12px",
+      "fix": "12px 미만의 미세 텍스트를 12px 이상으로 키우세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.layout.text_overlap",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "text_overlap",
+      "jakub_severity": "HIGH",
+      "source": "live-design-audit / leaf text bounding-box collision",
+      "fix": "겹치는 텍스트 요소(ix > 8 && iy > 4)의 배치·여백을 조정하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.a11y.duplicate_h1",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "duplicate_h1",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / single visible H1",
+      "fix": "페이지당 보이는 <h1> 요소가 1개만 존재하도록 위계를 정리하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.content.internal_leak",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "internal_leak",
+      "jakub_severity": "HIGH",
+      "source": "live-design-audit / internal ID and path leak check",
+      "fix": "공개 화면에 노출된 내부 ID(MDS-*, GRAPH-*)나 로컬 경로(/home/ubuntu/)를 제거하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.layout.viewport_clipping",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "viewport_clipping",
+      "jakub_severity": "HIGH",
+      "source": "live-design-audit / DOM scrollHeight <= viewport.height clipping check",
+      "fix": "고정 높이·overflow:hidden으로 잘리는 텍스트나 뷰포트 밖 클리핑을 해제하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.i18n.ko_chrome_purity",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "ko_chrome_purity",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / ?lang=ko chrome purity",
+      "fix": "한국어 모드(?lang=ko)의 헤더·내비게이션·푸터 크롬에서 미번역 영문 문구를 한국어로 번역하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.scroll.end_state_opacity",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "end_state_opacity",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / end-state primary Act heading opacity >= 0.85",
+      "fix": "스크롤 종단 상태에서 주 Act 제목의 opacity가 0.85 이상으로 표시되도록 보정하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.scroll.stepper_sync",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "stepper_sync",
+      "jakub_severity": "MEDIUM",
+      "source": "live-design-audit / HUD vs Pill stepper sync",
+      "fix": "HUD 단계 표시와 Pill 스테퍼의 현재 활성 단계가 일치하도록 동기화하세요.",
+      "exceptions": []
+    },
+    {
+      "id": "render.parity.cross_route",
+      "kind": "source",
+      "checkable_by": "render",
+      "render_check": "cross_route_parity",
+      "jakub_severity": "LOW",
+      "source": "live-design-audit / cross-route metric parity",
+      "fix": "크롤링된 라우트 간 헤더 높이·내비게이션 수·기본 타이포 지표를 일관되게 맞추세요.",
       "exceptions": []
     },
     {

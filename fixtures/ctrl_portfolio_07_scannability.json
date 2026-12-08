@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_portfolio_07_scannability",
+  "brief": "UX 라이터 포트폴리오. 타깃: 콘텐츠 리드. 3분 안에 핵심이 잡혀야 한다.",
+  "asset_type": "portfolio",
+  "candidate_a": {
+    "description": "첫 장에 포지셔닝·대표작 2개·연락 지점과 목차가 있어 3분 안에 원하는 프로젝트로 이동할 수 있는 포트폴리오.",
+    "colors": ["#181818", "#FFFFFF"],
+    "min_size_px": 1440,
+    "versions": ["web"],
+    "concept_sentence": "3분 안에 핵심이 잡힌다."
+  },
+  "candidate_b": {
+    "description": "목차·요약 없이 긴 스크롤 한 줄로 이어져 원하는 프로젝트를 찾으려면 계속 내려야 하는 포트폴리오.",
+    "colors": ["#181818", "#FFFFFF"],
+    "min_size_px": 1440,
+    "versions": ["web"],
+    "concept_sentence": "핵심에 도달하는 데 시간이 걸린다."
+  },
+  "gold": {
+    "verdict": "A",
+    "decisive_axes": ["scannability"]
+  },
+  "source_note": "controlled(합성): 목차·요약 유무만 바꿔 scannability 단일 축을 검증한다"
+}
