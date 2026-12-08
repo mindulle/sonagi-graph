@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_motion_08_audio_offset",
+  "brief": "사운드 있는 6초 브랜드 모션. 타깃: 캠페인 영상. 트랜지언트가 0.1초 이상 어긋나면 partial reject다.",
+  "asset_type": "motion",
+  "candidate_a": {
+    "description": "이징·스태거·오버슈트는 좋지만 SFX가 0.18초 늦게 들리는 모션. audio_offset ≈ 0.18.",
+    "colors": ["#0C0C0C", "#ECE8DF"],
+    "min_size_px": 1920,
+    "versions": ["intro_6s"],
+    "concept_sentence": "모션 물리는 좋지만 사운드가 어긋나 partial reject."
+  },
+  "candidate_b": {
+    "description": "이징·스태거·오버슈트는 좋고 SFX가 0.02초 이내로 붙는 모션. audio_offset ≈ 0.02.",
+    "colors": ["#0C0C0C", "#ECE8DF"],
+    "min_size_px": 1920,
+    "versions": ["intro_6s"],
+    "concept_sentence": "사운드와 모션이 정렬된다."
+  },
+  "gold": {
+    "verdict": "B",
+    "decisive_axes": ["audio_sync"]
+  },
+  "source_note": "controlled(합성): audio_offset이 0.1초 임계를 넘을 때 audio_sync 확정 패가 되는지 검증한다"
+}

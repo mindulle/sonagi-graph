@@ -2,13 +2,16 @@
 
 `design_critique` 그래프의 A/B 판정을 재는 고정 입력과 정답이다. GRAPH-54에서
 현재 규모(통제 8쌍 + 실제 1쌍)로 마무리했고, 그 이상은 실제 자료가 확보될 때 늘린다.
+GRAPH-51(#140)에서 portfolio·motion 축 팩을 더하며 통제 쌍 16개(자산별 8개)를 추가했다.
 
 ## 구성
 
 | 파일 | 내용 |
 | :-- | :-- |
-| `schema.json` | 픽스처 스키마. `asset_type`은 `logo`·`landing`·`print` |
+| `schema.json` | 픽스처 스키마. `asset_type`은 `logo`·`landing`·`print`·`portfolio`·`motion` |
 | `ctrl_logo_01~08.json` | 통제 쌍. 같은 브리프에서 한 속성만 바꿔 특정 축만 흔든다 |
+| `ctrl_portfolio_01~08.json` | 포트폴리오 7축(target_fit·selection·role_clarity·narrative·visual_craft·evidence·scannability) 단일 축 통제 쌍 + 동일 후보 |
+| `ctrl_motion_01~08.json` | 모션 6축(easing·stagger·audio_sync·composition·anticipation·continuity) 단일 축 통제 쌍 + 동일 후보/오디오 임계 |
 | `real_print_01.json` | 실제 쌍(Class101 표지 예제 완성 vs 응용). `gold: null` |
 
 ## gold 규칙

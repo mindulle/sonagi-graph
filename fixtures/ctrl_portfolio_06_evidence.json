@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_portfolio_06_evidence",
+  "brief": "프로덕트 디자이너 포트폴리오. 타깃: 시리즈 B 스타트업. 결과 증거가 검증 가능해야 한다.",
+  "asset_type": "portfolio",
+  "candidate_a": {
+    "description": "결과 옆에 '좋은 반응을 얻었다'는 서술만 있고 수치·채택·수상·후속 계약 증거가 없는 포트폴리오.",
+    "colors": ["#1B1B1B", "#F7F6F2"],
+    "min_size_px": 1440,
+    "versions": ["web"],
+    "concept_sentence": "결과가 주장에 머문다."
+  },
+  "candidate_b": {
+    "description": "결과 옆에 전환율 +18%, 채택 팀 3곳, 후속 계약 1건 등 검증 가능한 증거를 붙인 포트폴리오.",
+    "colors": ["#1B1B1B", "#F7F6F2"],
+    "min_size_px": 1440,
+    "versions": ["web"],
+    "concept_sentence": "결과가 숫자와 사건으로 확인된다."
+  },
+  "gold": {
+    "verdict": "B",
+    "decisive_axes": ["evidence"]
+  },
+  "source_note": "controlled(합성): 결과 서술 vs 검증 가능한 증거만 바꿔 evidence 단일 축을 검증한다"
+}

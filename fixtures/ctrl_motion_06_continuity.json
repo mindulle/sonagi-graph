@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_motion_06_continuity",
+  "brief": "루프 재생되는 3초 배경 모션. 타깃: 히어로 섹션. 이음새가 끊기면 안 된다.",
+  "asset_type": "motion",
+  "candidate_a": {
+    "description": "마지막 프레임과 첫 프레임이 이어져 루프가 끊기지 않는 모션. loop_seam_diff ≈ 0.5.",
+    "colors": ["#101010", "#EDEAE3"],
+    "min_size_px": 1920,
+    "versions": ["loop_3s"],
+    "concept_sentence": "루프 이음이 매끄럽다."
+  },
+  "candidate_b": {
+    "description": "이음새에서 2프레임 튀어 루프가 끊기는 모션. loop_seam_diff ≈ 14.",
+    "colors": ["#101010", "#EDEAE3"],
+    "min_size_px": 1920,
+    "versions": ["loop_3s"],
+    "concept_sentence": "이음새에서 시각적 점프가 난다."
+  },
+  "gold": {
+    "verdict": "A",
+    "decisive_axes": ["continuity"]
+  },
+  "source_note": "controlled(합성): 루프 이음 차이만 바꿔 continuity 단일 축을 검증한다(motion_features.loop_seam_diff)"
+}

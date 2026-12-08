@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_motion_05_anticipation",
+  "brief": "버튼·카드가 튀어나오는 UI 모션. 타깃: 프로덕트 랜딩. 탄성이 있어야 한다.",
+  "asset_type": "motion",
+  "candidate_a": {
+    "description": "출발 전 0.08초 뒤로 물러섰다가 103% 오버슈트로 튀어나오는 모션. overshoot_ratio ≈ 1.03.",
+    "colors": ["#131313", "#FFFFFF"],
+    "min_size_px": 1440,
+    "versions": ["ui_press"],
+    "concept_sentence": "예비동작과 오버슈트로 탄성이 생긴다."
+  },
+  "candidate_b": {
+    "description": "정지 상태에서 갑자기 이동하고 오버슈트가 없는 모션. overshoot_ratio ≈ 1.00.",
+    "colors": ["#131313", "#FFFFFF"],
+    "min_size_px": 1440,
+    "versions": ["ui_press"],
+    "concept_sentence": "준비 동작 없이 갑자기 움직인다."
+  },
+  "gold": {
+    "verdict": "A",
+    "decisive_axes": ["anticipation"]
+  },
+  "source_note": "controlled(합성): 예비동작·오버슈트만 바꿔 anticipation 단일 축을 검증한다(motion_features.overshoot_ratio)"
+}

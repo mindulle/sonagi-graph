@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_portfolio_04_narrative",
+  "brief": "브랜드 디자이너 포트폴리오. 타깃: 발주 담당자. 판단의 흔적이 남아야 한다.",
+  "asset_type": "portfolio",
+  "candidate_a": {
+    "description": "프로젝트마다 결과 이미지만 큰 이미지로 나열하고, 문제·과정 서술이 없는 포트폴리오.",
+    "colors": ["#202020", "#F0EEE9"],
+    "min_size_px": 1440,
+    "versions": ["web", "pdf"],
+    "concept_sentence": "결과만 보여주고 판단의 흔적이 없다."
+  },
+  "candidate_b": {
+    "description": "프로젝트마다 문제 제기를 한 문단, 과정을 두 장으로 압축, 결과를 한 장으로 배분한 포트폴리오.",
+    "colors": ["#202020", "#F0EEE9"],
+    "min_size_px": 1440,
+    "versions": ["web", "pdf"],
+    "concept_sentence": "문제에서 결과까지 순서와 분량 배분이 있다."
+  },
+  "gold": {
+    "verdict": "B",
+    "decisive_axes": ["narrative"]
+  },
+  "source_note": "controlled(합성): 문제→과정→결과 구조만 바꿔 narrative 단일 축을 검증한다"
+}

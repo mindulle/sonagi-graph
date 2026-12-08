@@ -127,8 +127,12 @@ python3 scripts/graph_cli.py run design_critique --input '{
 - 규칙·축 정의는 **#139/#140 소유**다. 이 루틴은 팩 선택만 한다
   (`recipe.critique.packs`). 규칙을 여기서 고치지 않는다
 - 규칙 층에서 blocker가 나오면 고친 뒤 다시 돌린다. 판정 층은 사람 게이트로 넘긴다
-- `render`·`human` 규칙은 실행하지 않고 `not_verified`로 남는다 —
-  "검사 못 했으면 발견 아님"
+- `render` 규칙은 `candidate["dom_audit"]`가 있으면 **결정론으로** 평가하고, 없거나
+  그 지표가 측정되지 않았으면 `not_verified`로 남는다 —
+  "검사 못 했으면 발견 아님". 라이브 감사는 `scripts/live_design_audit.py`가 만든다
+  (`docs/LIVE_DESIGN_AUDIT.md`)
+- 축 팩은 공통 4 + 자산별(logo·landing·portfolio·motion). 7축 루브릭 매핑은
+  `docs/DESIGN_CRITIQUE_RUBRIC_MAP.md`가 정본이다
 
 ## ⑤ Craft CLI 목업 포장
 
@@ -168,6 +172,8 @@ python3 scripts/mockup_pack.py web_thumb_1200x900 \
 - [ ] 디자인 컨트랙트를 문서로 고정했다(색은 토큰에서)
 - [ ] HTML/CSS/SVG로 직접 구현했고 3브레이크포인트에서 확인했다
 - [ ] `design_critique` 규칙 층에서 blocker가 없다
+- [ ] `scripts/live_design_audit.py`로 `dom_audit.json`을 만들어 `render` 규칙을 실행했다
+      (1440·768·390 + `?lang=ko`·dark) — 미측정(`null`) 항목만 `not_verified`로 남았다
 - [ ] `render`·`human` 규칙의 `not_verified`를 사람이 확인했다
 - [ ] 목업이 게이트(정확한 크기·비-blank)를 통과했다
 - [ ] 연락처·제3자 소재 정책을 지켰다(`docs/CONTEST_PLAYBOOK.md`)

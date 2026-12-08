@@ -1,0 +1,33 @@
+{
+  "asset_type": "portfolio",
+  "version": "1.0.0",
+  "extends": "landing",
+  "source_note": "포트폴리오는 웹/PDF 문서다. landing의 웹 규칙(a11y·layout·type·motion·render)을 그대로 쓰고, 포트폴리오 고유 규칙만 더한다. 축은 packs/portfolio.json이 소유한다. (#140)",
+  "rules": [
+    {
+      "id": "portfolio.role.attribution",
+      "kind": "attribute",
+      "checkable_by": "token",
+      "field": "team_roles",
+      "op": "truthy",
+      "when_present": true,
+      "jakub_severity": "HIGH",
+      "location": "team_roles",
+      "fix": "팀 프로젝트에는 역할·기간·기여 범위를 표기하세요(기여도 불명은 REJECT 사유).",
+      "exceptions": []
+    },
+    {
+      "id": "portfolio.evidence.real_examples",
+      "kind": "source",
+      "checkable_by": "grep",
+      "path_globs": ["**/*.tsx", "**/*.jsx", "**/*.ts", "**/*.js", "**/*.html"],
+      "pattern": "\\blorem\\s+ipsum\\b",
+      "jakub_severity": "HIGH",
+      "source": "portfolio-rubric / real copy over placeholders",
+      "fix": "포트폴리오 더미 텍스트(Lorem ipsum)를 실제 프로젝트 카피로 교체하세요.",
+      "exceptions": [
+        { "glob": "**/*.test.*", "reason": "단위 테스트 픽스처", "basis": "scope-resolution" }
+      ]
+    }
+  ]
+}

@@ -192,18 +192,29 @@ manifest 상태는 `warn`). 문자열 `"false"` 같은 값은 우회로 인정�
 ### 8.3 입상 후 핸드오프 도구
 
 인쇄용 변환은 **입상 후 핸드오프 단계**의 일이다. 콘테스트 심사는 표현물 이미지로 이뤄지고,
-CMYK·PDF/X·도련은 당선된 뒤 인쇄소에 넘길 때만 의미가 있다. 그래서 `ghostscript`(`gs`)·
-`poppler-utils`(`pdffonts`)·`chromium` 설치는 **지금 하지 않는다**. langgraph 이미지에도 넣지
-않고, handoff 단계를 실제로 켤 때 실행 환경에 갖춘다(GRAPH-19 결정, 2026-11-25).
+CMYK·PDF/X·도련은 당선된 뒤 인쇄소에 넘길 때만 의미가 있다. 초기 GRAPH-19 결정(2026-11-25)은
+`ghostscript`(`gs`)·`poppler-utils`(`pdffonts`)·`chromium` 설치를 **미뤘다**.
 
-- entry print profile은 이 세 도구를 **요구하지 않아야** 한다. 도구가 없어도 표현물
+**결정 변경(#138 / GRAPH-19, 2026-12-08)**: 세 도구를 `langgraph.json`의 `dockerfile_lines`에
+넣는다. 위키 레지스트리 로더·라이브 디자인 감사(`scripts/live_design_audit.py`)·인쇄
+handoff 게이트가 컨테이너에서도 돌아야 하기 때문이다.
+
+```json
+"dockerfile_lines": [
+  "RUN apt-get update && apt-get install -y --no-install-recommends openssh-client rsync fonts-nanum ghostscript poppler-utils chromium && rm -rf /var/lib/apt/lists/*"
+]
+```
+
+- entry print profile은 **여전히 이 세 도구를 요구하지 않는다**. 도구가 없어도 표현물
   (PNG/JPG·목업)은 나와야 하고, `print.export_check`·`print.fonts`·`print.inkcov`는
   handoff 게이트에서만 돈다. 없는 상태에서 entry가 실패하면 그건 회귀다.
+- 컨테이너 스모크: `gs --version`·`pdffonts -v`·`chromium --version`이 존재하고, 샘플 PDF로
+  inkcov CMYK·pdffonts를 확인한다(이슈 #138 완료 기준).
 - Inkscape는 필요 없다. 마크·SVG 조작과 래스터화는 마운트된 `vectorcraft-cli`가 맡는다.
   Inkscape를 넣으면 이미지가 수백 MB 늘어나는데 얻는 게 없다.
-- handoff를 켤 때 필요한 것은 §8.2의 handoff 게이트와 같은 도구다: `ghostscript`(`gs`),
-  `poppler-utils`(`pdffonts`), `chromium`, 그리고 `export_print.py`가 검사 단계에서 쓰는
-  `pypdf`. 그때 이미지·실행 환경에 함께 넣는다.
+- Playwright 브라우저 바이너리는 시스템 Chromium과 별개다(`playwright install chromium`).
+  라이브 감사는 `PLAYWRIGHT_CHROMIUM_EXECUTABLE`로 시스템 Chromium을 지목할 수 있다.
+  문서: `docs/LIVE_DESIGN_AUDIT.md`.
 
 ### 8.4 brand
 
@@ -375,3 +386,30 @@ v1 explore가 브리프에서 기하 프리미티브를 새로 그려 "범용 �
   §8.2 handoff 게이트(inkcov·pdffonts)를 보드와 함께 기록하고, 도구가 없으면 `skipped`.
 - 큰 바이너리는 커밋하지 않는다. 실장비 스모크는 `tmp_path`에 렌더하고 CLI가 없으면
   skip한다(`test_mockups.py`).
+
+---
+
+## 10. 비평 축 팩 · 라이브 감사 게이트 (GRAPH-51 / GRAPH-19, Batch 3)
+
+`design_critique`의 **축 팩 확장**과 **렌더 감사 게이트**다. 규칙·축 정의는 이 문서가
+소유하지 않고 구현 파일이 정본이다(요약·링크만 둔다).
+
+| 구성 | 정본 | 역할 |
+| --- | --- | --- |
+| 공통 4축 | `graphs/config/design_critique/packs/common.json` | brief_fit·concept_logic·form_craft·distinctiveness |
+| 자산별 축 팩 | `packs/{logo,landing,portfolio,motion}.json` | 자산 고유 보조 축(7축 루브릭) |
+| 7축 매핑표 | `docs/DESIGN_CRITIQUE_RUBRIC_MAP.md` | 위키 축 id ↔ 구현 id 정본 대응 |
+| render 규칙 | `graphs/config/design_critique/rules/landing.json` | `checkable_by: render` 23개 |
+| 라이브 감사 | `scripts/live_design_audit.py` + `graphs/adapters/live_audit.py` | Playwright → `dom_audit.json` |
+| 감사 문서 | `docs/LIVE_DESIGN_AUDIT.md` | 프로필·검사 항목·CLI |
+| 캘리브레이션 | `scripts/calibrate_critique.py` | 자산 유형 5종 축 검증·4지표 |
+
+- render 규칙은 `candidate["dom_audit"]`가 있을 때 결정론으로 평가하고, 없거나 그 지표가
+  측정되지 않았으면 `not_verified`로 남긴다("검사 못 했으면 발견 아님"). `subprocess 0`
+  원칙 때문에 Playwright는 `scripts/`에 격리하고 어댑터가 `graphs/core/exec.py`로만 부른다.
+- motion 팩 축은 `graphs/taste/motion_features.py`(GRAPH-52) 수치가 양쪽에 있으면 LLM 없이
+  결정론으로 판정한다(`evaluate_motion_axes`). 단 motion 축은 공통 4축 위에 6개를 더한다.
+- portfolio·motion 룰셋은 `extends: landing`으로 웹 규칙(a11y·layout·type·render)을 상속하고
+  자산 고유 규칙만 더한다(`load_ruleset`의 `extends` 병합). 축 정의는 `packs/*.json`이 소유한다.
+- 컨테이너 요구 도구(gs·pdffonts·chromium)는 §8.3 결정 변경으로 `langgraph.json`에 들어간다.
+- 컨테이너 요구 도구(gs·pdffonts·chromium)는 §8.3 결정 변경으로 `langgraph.json`에 들어간다.

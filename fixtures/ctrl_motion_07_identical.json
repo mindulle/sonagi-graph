@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_motion_07_identical",
+  "brief": "같은 클립을 A·B에 넣으면 6개 모션 축 모두 TIE여야 한다.",
+  "asset_type": "motion",
+  "candidate_a": {
+    "description": "골든스냅 이징, 0.05초 스태거, 103% 오버슈트, 사운드 0.01초 정렬, 매끄러운 루프를 갖춘 기준 클립.",
+    "colors": ["#0E0E0E", "#F2EFE9"],
+    "min_size_px": 1920,
+    "versions": ["intro_3s"],
+    "concept_sentence": "모든 모션 신호가 기준 수준으로 갖춰진 클립."
+  },
+  "candidate_b": {
+    "description": "골든스냅 이징, 0.05초 스태거, 103% 오버슈트, 사운드 0.01초 정렬, 매끄러운 루프를 갖춘 기준 클립.",
+    "colors": ["#0E0E0E", "#F2EFE9"],
+    "min_size_px": 1920,
+    "versions": ["intro_3s"],
+    "concept_sentence": "모든 모션 신호가 기준 수준으로 갖춰진 클립."
+  },
+  "gold": {
+    "verdict": "TIE",
+    "decisive_axes": ["easing"]
+  },
+  "source_note": "controlled(합성): 같은 클립 A·B 투입 시 6축 모두 TIE인지 확인하는 동일 후보 테스트"
+}

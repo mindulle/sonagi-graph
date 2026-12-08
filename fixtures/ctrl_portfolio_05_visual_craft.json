@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_portfolio_05_visual_craft",
+  "brief": "편집 디자이너 포트폴리오. 타깃: 출판사 편집장. 문서 전체가 한 권처럼 읽혀야 한다.",
+  "asset_type": "portfolio",
+  "candidate_a": {
+    "description": "프로젝트마다 제목 크기와 여백이 달라 한 문서로 읽히지 않는 포트폴리오. 표지·간지·내지 타이포 단계가 제각각이다.",
+    "colors": ["#161616", "#EFEDE8"],
+    "min_size_px": 1440,
+    "versions": ["pdf"],
+    "concept_sentence": "개별 작업은 좋지만 한 문서의 일관성이 무너진다."
+  },
+  "candidate_b": {
+    "description": "표지·간지·내지의 타이포 단계와 그리드·여백 밀도가 일관되어 한 권처럼 읽히는 포트폴리오.",
+    "colors": ["#161616", "#EFEDE8"],
+    "min_size_px": 1440,
+    "versions": ["pdf"],
+    "concept_sentence": "문서 전체가 하나의 리듬으로 읽힌다."
+  },
+  "gold": {
+    "verdict": "B",
+    "decisive_axes": ["visual_craft"]
+  },
+  "source_note": "controlled(합성): 문서 전체 타이포·그리드 일관성만 바꿔 visual_craft 단일 축을 검증한다"
+}

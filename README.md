@@ -495,3 +495,28 @@ python3 scripts/mockup_pack.py web_thumb_1200x900 \
 문법·게이트·후처리 상세는 `docs/MOCKUP_PACKAGING.md`, 장르 색인은
 `docs/GENRE_RECIPES.md`에 있다. `mockups.package`는 `manifest.json`에 크기·해시·
 게이트 상세를 남기고, 큰 바이너리는 저장소에 커밋하지 않는다.
+
+## 비평 축 팩 + 라이브 디자인 감사 (GRAPH-51 / GRAPH-19)
+
+`design_critique`는 점수 없이 A/B를 판정한다. 공통 4축 + 자산별 축 팩(logo·landing·
+portfolio·motion, print는 규칙 층 전용) 구조이고, 위키 7축 루브릭과의 id 매핑은
+`docs/DESIGN_CRITIQUE_RUBRIC_MAP.md`가 정본이다.
+
+`checkable_by: "render"` 규칙은 **실제 브라우저 렌더 결과**로 결정론 평가한다.
+`scripts/live_design_audit.py`가 헤드리스 Chromium(Playwright)으로 라우트·뷰포트
+(1440×900·768×1024·390×844)·언어(`?lang=ko`/`en`)·테마를 훑어 `dom_audit.json`을
+만들고, `graphs/adapters/live_audit.py`가 `graphs/core/exec.py`로만 호출한다
+(`graphs/`의 `subprocess 0` 원칙 유지).
+
+```bash
+python3 scripts/live_design_audit.py --url https://design.sonagi.space \
+  --profile dom_static --lang ko --theme light --radius-px 4 \
+  --out dom_audit.json --fail-on-gate
+```
+
+검사: 가로 오버플로·콘솔/페이지 에러·깨진 이미지·폰트 로딩·radius 토큰 정합·한글
+`word-break: keep-all`·탭 타깃(40/44px)·12px 미만 텍스트·텍스트 겹침·중복 H1·내부 ID
+누출(`MDS-*`·`GRAPH-*`·`/home/ubuntu/`)·뷰포트 클리핑·스크롤 종단 opacity·HUD/Pill 동기·
+스크림 대비·크로스 라우트 정합, webgl 프로필은 캔버스 + `stddev >= 8.0`. 지표가 측정되지
+않으면(`null`) 통과로도 실패로도 세지 않고 `not_verified`로 남긴다. 상세는
+`docs/LIVE_DESIGN_AUDIT.md`.

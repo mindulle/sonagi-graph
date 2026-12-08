@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_motion_01_easing",
+  "brief": "3초 제품 인트로 모션. 타깃: D2C 커머스 랜딩. 등속 대신 가감속 이징을 써야 한다.",
+  "asset_type": "motion",
+  "candidate_a": {
+    "description": "전체 이동의 90%가 등속(linear)인 3초 인트로. linear_ratio ≈ 0.9.",
+    "colors": ["#0E0E0E", "#F2EFE9"],
+    "min_size_px": 1920,
+    "versions": ["intro_3s"],
+    "concept_sentence": "등속 이동이라 기계적으로 읽힌다."
+  },
+  "candidate_b": {
+    "description": "초반 25% 시간에 이동의 85%를 끝내고 감속하는 골든스냅 이징의 3초 인트로. linear_ratio ≈ 0.1.",
+    "colors": ["#0E0E0E", "#F2EFE9"],
+    "min_size_px": 1920,
+    "versions": ["intro_3s"],
+    "concept_sentence": "가감속 곡선으로 무게감이 생긴다."
+  },
+  "gold": {
+    "verdict": "B",
+    "decisive_axes": ["easing"]
+  },
+  "source_note": "controlled(합성): 등속 vs 골든스냅만 바꿔 easing 단일 축과 하드 제약을 검증한다(motion_features.linear_ratio)"
+}

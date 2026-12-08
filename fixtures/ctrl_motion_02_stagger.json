@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_motion_02_stagger",
+  "brief": "카드 5장이 등장하는 UI 모션. 타깃: SaaS 대시보드. 시선 순서가 잡혀야 한다.",
+  "asset_type": "motion",
+  "candidate_a": {
+    "description": "카드 5장이 0.05초 간격으로 순차 등장해 시선이 따라가는 모션. stagger_offsets ≈ [0, 0.05, 0.10, 0.15, 0.20].",
+    "colors": ["#121212", "#FFFFFF"],
+    "min_size_px": 1440,
+    "versions": ["ui_loop"],
+    "concept_sentence": "순차 등장으로 시선 순서가 잡힌다."
+  },
+  "candidate_b": {
+    "description": "카드 5장이 동시에 튀어나와 어디를 먼저 볼지 정해지지 않는 모션. stagger_offsets ≈ [0, 0, 0, 0, 0].",
+    "colors": ["#121212", "#FFFFFF"],
+    "min_size_px": 1440,
+    "versions": ["ui_loop"],
+    "concept_sentence": "동시 등장으로 시선이 흩어진다."
+  },
+  "gold": {
+    "verdict": "A",
+    "decisive_axes": ["stagger"]
+  },
+  "source_note": "controlled(합성): 스태거 0.05초 vs 0초만 바꿔 stagger 단일 축을 검증한다(motion_features.stagger_offsets)"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "ctrl_portfolio_08_identical",
+  "brief": "UX/UI 디자이너 포트폴리오. 같은 포트폴리오를 A·B에 넣으면 모든 축이 TIE여야 한다.",
+  "asset_type": "portfolio",
+  "candidate_a": {
+    "description": "첫 장 포지셔닝, 대표작 6개, 역할·기간·기여 표기, 문제→과정→결과 서사, 검증 가능한 증거, 목차를 갖춘 포트폴리오.",
+    "colors": ["#151515", "#F4F2EC"],
+    "min_size_px": 1440,
+    "versions": ["web", "pdf"],
+    "concept_sentence": "모든 축의 신호가 같은 수준으로 갖춰진 기준 포트폴리오."
+  },
+  "candidate_b": {
+    "description": "첫 장 포지셔닝, 대표작 6개, 역할·기간·기여 표기, 문제→과정→결과 서사, 검증 가능한 증거, 목차를 갖춘 포트폴리오.",
+    "colors": ["#151515", "#F4F2EC"],
+    "min_size_px": 1440,
+    "versions": ["web", "pdf"],
+    "concept_sentence": "모든 축의 신호가 같은 수준으로 갖춰진 기준 포트폴리오."
+  },
+  "gold": {
+    "verdict": "TIE",
+    "decisive_axes": ["target_fit"]
+  },
+  "source_note": "controlled(합성): 같은 포트폴리오 A·B 투입 시 7축 모두 TIE인지 확인하는 동일 후보 테스트"
+}

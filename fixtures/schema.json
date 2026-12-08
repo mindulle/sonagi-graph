@@ -27,7 +27,9 @@
       "enum": [
         "logo",
         "landing",
-        "print"
+        "print",
+        "portfolio",
+        "motion"
       ]
     },
     "candidate_a": {
@@ -78,7 +80,20 @@
                   "system_extension",
                   "copy_hierarchy",
                   "states",
-                  "cta"
+                  "cta",
+                  "target_fit",
+                  "selection",
+                  "role_clarity",
+                  "narrative",
+                  "visual_craft",
+                  "evidence",
+                  "scannability",
+                  "easing",
+                  "stagger",
+                  "audio_sync",
+                  "composition",
+                  "anticipation",
+                  "continuity"
                 ]
               },
               "minItems": 1,

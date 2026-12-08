@@ -26,9 +26,28 @@ COMMON_AXES = (
     "distinctiveness",
 )
 
+# 자산별 축 팩 → 보조 축. packs/*.json의 축 id와 정확히 같아야 한다
+# (docs/DESIGN_CRITIQUE_RUBRIC_MAP.md 7축 매핑 표가 정본).
 ASSET_PACK_AXES: dict[str, tuple[str, ...]] = {
     "logo": ("logotype", "small_scale_legibility", "system_extension"),
     "landing": ("copy_hierarchy", "states", "cta"),
+    "portfolio": (
+        "target_fit",
+        "selection",
+        "role_clarity",
+        "narrative",
+        "visual_craft",
+        "evidence",
+        "scannability",
+    ),
+    "motion": (
+        "easing",
+        "stagger",
+        "audio_sync",
+        "composition",
+        "anticipation",
+        "continuity",
+    ),
     # print 팩은 규칙 층 전용(축 없음).
     "print": (),
 }
@@ -140,9 +159,7 @@ def validate_fixture(data: dict[str, Any], source: str = "<memory>") -> list[str
             not isinstance(versions, list)
             or not versions
             or len(set(versions)) != len(versions)
-            or not all(
-                isinstance(v, str) and VERSION_RE.match(v) for v in versions
-            )
+            or not all(isinstance(v, str) and VERSION_RE.match(v) for v in versions)
         ):
             errors.append(f"{source}.{side}.versions: invalid version list")
 

@@ -499,7 +499,20 @@ def test_source_rules_grep_ast_token_and_exceptions(tmp_path):
     # exceptions에 걸린 파일은 발견을 만들지 않는다.
     assert not any("Exempted.test.tsx" in loc for loc in locs)
     assert not any("libraryIcons.tsx" in loc for loc in locs)
-    assert len(not_verified) == 12
+    # dom_audit이 없으면 render 23개 + human 6개 = 29개 규칙이 not_verified로 분리된다.
+    assert {item["checkable_by"] for item in not_verified} == {"render", "human"}
+    assert len(not_verified) == 29
+    render_unverified = [i for i in not_verified if i["checkable_by"] == "render"]
+    assert all(
+        i["reason"]
+        in {
+            "requires_render_or_human_verification",
+            "not_measured_in_dom_audit",
+            "requires_webgl_profile",
+            "unsupported_render_check",
+        }
+        for i in render_unverified
+    )
 
 
 def test_no_subprocess_in_design_critique():
