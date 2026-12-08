@@ -5,6 +5,11 @@
   "asset_type": "landing",
   "audience": "프로젝트 발주를 검토하는 브랜드·스타트업·에이전시 관계자",
   "buying_question": "이 팀이 우리 문제를 다르게 볼 수 있는가, 실제 결과물의 밀도는 어떤가",
+  "surface_scope": "client-bespoke",
+  "svg_scope": "diagrams_and_icons_only",
+  "style_separation_rule": "민들레 하우스 스타일(2px 검정 테두리·하드 오프셋 섀도우·모노스페이스 스펙 코드)을 해제한다. 클라이언트 업종의 정서·자연광 실사 물성·부드러운 여백이 주 재료다. SVG는 프로세스·여정 도식과 소형 아이콘에만 한정하고, 히어로·공간 키비주얼의 도형 SVG 사용은 금지한다(사진 또는 생성 실사로 대체).",
+  "rights_policy": "ai_demo_disclosed",
+  "hybrid_preset": "editorial-brand",
   "sections": [
     {
       "id": "statement",

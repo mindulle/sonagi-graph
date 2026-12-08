@@ -152,6 +152,8 @@ class DesignCritiqueState(TypedDict, total=False):
     candidate_b: Dict[str, Any]
     tags: List[str]
     config: Dict[str, Any]
+    surface_scope: str
+    genre: str
 
     materials: List[Dict[str, Any]]
     active_axes: List[Dict[str, Any]]
@@ -256,12 +258,25 @@ def load_axis_pack(
     return common_axes, "axes"
 
 
-def load_ruleset(asset_type: str, rules_dir: Path) -> Dict[str, Any]:
+#: client-bespoke 표면 룰셋 id. 장르 계약(`genres.surface_scope`)이 client-bespoke면
+#: `load_ruleset`이 부모 룰셋 뒤에 이 룰셋의 규칙을 합친다(#151).
+CLIENT_BESPOKE_RULESET = "client_bespoke"
+
+
+def load_ruleset(
+    asset_type: str,
+    rules_dir: Path,
+    surface_scope: str = "internal",
+) -> Dict[str, Any]:
     """자산 종류에 맞는 JSON 룰셋을 읽는다.
 
     룰셋에 `extends`가 있으면 그 부모 룰셋을 먼저 읽어 규칙을 합친다(자식 규칙이 id로
     부모를 덮어쓴다). portfolio·motion처럼 landing의 웹 규칙(a11y·layout·render)을 그대로
     쓰면서 자산 고유 규칙만 더하고 싶을 때 쓴다. 없으면 default.json으로 폴백한다.
+
+    `surface_scope`가 `client-bespoke`면 `client_bespoke.json`의 표면 규칙(하우스 토큰
+    누출·내부 ID·로컬 경로·연락처 누출·비도식 일러스트 SVG)을 합친다. 기본값
+    `internal`은 기존 호출부와 완전히 같게 동작한다.
     """
     normalized_type = (asset_type or "").strip().lower()
 
@@ -295,12 +310,35 @@ def load_ruleset(asset_type: str, rules_dir: Path) -> Dict[str, Any]:
         return merged
 
     specific = _load(normalized_type) if normalized_type else None
-    if specific is not None:
-        return specific
-    return _read_json(rules_dir / "default.json") or {
-        "asset_type": "default",
-        "rules": [],
+    if specific is None:
+        specific = _read_json(rules_dir / "default.json") or {
+            "asset_type": "default",
+            "rules": [],
+        }
+
+    merged = dict(specific)
+    merged["surface_scope"] = str(surface_scope or "internal")
+    if merged["surface_scope"] != "client-bespoke":
+        return merged
+
+    scope_extra = _read_json(rules_dir / f"{CLIENT_BESPOKE_RULESET}.json")
+    if scope_extra is None:
+        return merged
+    own_ids = {
+        str(r.get("id")) for r in scope_extra.get("rules", []) if isinstance(r, dict)
     }
+    merged_rules = [
+        r
+        for r in merged.get("rules", [])
+        if not (isinstance(r, dict) and str(r.get("id")) in own_ids)
+    ]
+    merged_rules.extend(scope_extra.get("rules", []))
+    merged["rules"] = merged_rules
+    merged["scope_ruleset"] = CLIENT_BESPOKE_RULESET
+    field_scope = scope_extra.get("surface_scope")
+    if field_scope:
+        merged["surface_scope"] = str(field_scope)
+    return merged
 
 
 def load_prompts(
@@ -531,6 +569,26 @@ def evaluate_motion_axes(
     return verdicts
 
 
+def resolve_surface_scope(state: DesignCritiqueState) -> str:
+    """표면 범위를 정한다(#151). 명시 `surface_scope` > `genre`의 계약 > internal.
+
+    장르 id를 주면 `genres.scope_summary`의 `surface_scope`를 따른다. 장르 모듈이
+    없거나 알 수 없는 id면 조용히 internal로 두지 않고 명시값만 쓴다.
+    """
+    explicit = str(state.get("surface_scope") or "").strip()
+    if explicit:
+        return explicit
+    genre = str(state.get("genre") or "").strip()
+    if genre:
+        try:
+            from graphs.adapters import genres
+
+            return str(genres.scope_summary(genre)["surface_scope"])
+        except Exception:  # noqa: BLE001 - 장르를 못 읽으면 internal(기본)로 둔다
+            return "internal"
+    return "internal"
+
+
 def prepare_context(state: DesignCritiqueState) -> Dict[str, Any]:
     """설정, 재료 인덱스, 자산별 축 팩을 로드한다. 재료가 비어 있어도 통과한다."""
     settings = resolve_settings(state.get("config"))
@@ -557,7 +615,8 @@ def rules_layer(state: DesignCritiqueState) -> Dict[str, Any]:
     """규칙 층: JSON 룰셋으로 후보 A/B를 결정론 검사한다. 후보를 떨어뜨리는 게이트는 두지 않는다."""
     settings = resolve_settings(state.get("config"))
     asset_type = state.get("asset_type") or "logo"
-    ruleset = load_ruleset(asset_type, settings.rules_dir)
+    surface_scope = resolve_surface_scope(state)
+    ruleset = load_ruleset(asset_type, settings.rules_dir, surface_scope=surface_scope)
 
     cand_a = state.get("candidate_a") or {}
     cand_b = state.get("candidate_b") or {}
@@ -572,6 +631,7 @@ def rules_layer(state: DesignCritiqueState) -> Dict[str, Any]:
     rule_results = {
         "asset_type": asset_type,
         "ruleset": ruleset.get("asset_type", "default"),
+        "surface_scope": ruleset.get("surface_scope", "internal"),
         "candidate_a_passed": not any(f["severity"] == "blocker" for f in findings_a),
         "candidate_b_passed": not any(f["severity"] == "blocker" for f in findings_b),
         "findings": findings_a + findings_b,
@@ -962,6 +1022,7 @@ def synthesizer(state: DesignCritiqueState) -> Dict[str, Any]:
 
     output = {
         "asset_type": state.get("asset_type") or "logo",
+        "surface_scope": rule_results.get("surface_scope", "internal"),
         "pack_mode": pack_mode,
         "verdict": verdict,
         "verdict_reason": verdict_reason,

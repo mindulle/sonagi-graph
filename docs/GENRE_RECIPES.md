@@ -23,12 +23,12 @@
 
 ## 장르 4종
 
-| 장르 | 문서 | 레시피(JSON) | 비평 팩 | 목업 |
-| --- | --- | --- | --- | --- |
-| B2B SaaS / 테크 | [`b2b-saas.md`](genres/b2b-saas.md) | `graphs/config/genres/b2b-saas.json` | landing | `web_thumb_1200x900` |
-| D2C 커머스 / 뷰티·F&B | [`d2c-commerce.md`](genres/d2c-commerce.md) | `graphs/config/genres/d2c-commerce.json` | landing | `mobile_board` |
-| 패키지 / 인쇄 라벨 | [`package-print.md`](genres/package-print.md) | `graphs/config/genres/package-print.json` | print | `package_board` |
-| 스튜디오 / 크리에이티브 | [`studio-creative.md`](genres/studio-creative.md) | `graphs/config/genres/studio-creative.json` | landing | `web_thumb_1200x900` |
+| 장르 | 문서 | 레시피(JSON) | 비평 팩 | 목업 | 표면 | 화풍 프리셋 |
+| --- | --- | --- | --- | --- | --- | --- |
+| B2B SaaS / 테크 | [`b2b-saas.md`](genres/b2b-saas.md) | `graphs/config/genres/b2b-saas.json` | landing | `web_thumb_1200x900` | internal | `b2b-tech-object` |
+| D2C 커머스 / 뷰티·F&B | [`d2c-commerce.md`](genres/d2c-commerce.md) | `graphs/config/genres/d2c-commerce.json` | landing | `mobile_board` | client-bespoke | `d2c-product-studio` |
+| 패키지 / 인쇄 라벨 | [`package-print.md`](genres/package-print.md) | `graphs/config/genres/package-print.json` | print | `package_board` | client-bespoke | `package-material` |
+| 스튜디오 / 크리에이티브 | [`studio-creative.md`](genres/studio-creative.md) | `graphs/config/genres/studio-creative.json` | landing | `web_thumb_1200x900` | client-bespoke | `editorial-brand` / `care-interior` |
 
 ## 한눈에 보는 장르 차이
 
@@ -40,6 +40,42 @@
 | 색 | 역할 7(저채도) | paper·accent·product-tint | CMYK 프로세스 | paper/dark 두 팩 |
 | 모션 | 등장 1회 | 컷 페이드 1회 | 없음(인쇄) | hover/press 1~2 |
 | 이기는 지점 | 증거·신뢰 | 감정·구매 불안 제거 | 재단 안전 | 결과물 밀도 |
+
+## 표면·SVG·권리·화풍 계약 (#151)
+
+장르 레시피는 구조 섹션 외에 **표면 계약**을 선언한다. 정본은 각 JSON이고, 이 표는
+해설이다.
+
+| 키 | 값 | 뜻 |
+| --- | --- | --- |
+| `surface_scope` | `internal` \| `client-bespoke` | 내부 작업물 / 고객 맞춤 납품물 |
+| `svg_scope` | `diagrams_and_icons_only` | SVG는 도식·아이콘 전용(히어로 일러스트 금지) |
+| `style_separation_rule` | 문장 | 어떤 민들레 하우스 스타일을 해제하는지 |
+| `rights_policy` | `client_assets_only` \| `ai_demo_disclosed` | 고객 자산만 / AI 시연물 고지 후 사용 |
+| `hybrid_preset` | 화풍 프리셋 id | 2.5단계 ComfyUI 화풍 |
+
+`surface_scope`가 `client-bespoke`인 장르(`d2c-commerce`·`package-print`·
+`studio-creative`)는 `design_critique`가 하우스 토큰(`--mds-*`)·내부 티켓
+(`MDS-*`·`GRAPH-*`)·로컬 경로(`/home/ubuntu/`)·하우스 연락처/URL·비도식 대형
+일러스트 SVG 누출을 **blocker/major**로 본다. 내부 표면(`b2b-saas`)에서는 이 규칙이
+켜지지 않는다. 규칙 정본은
+`graphs/config/design_critique/rules/client_bespoke.json`이며, 흐름·이유는
+[`docs/DESIGN_PIPELINE.md`](DESIGN_PIPELINE.md) §4가 정본이다.
+
+```python
+from graphs.adapters import genres
+
+genres.scope_summary("studio-creative")
+# {'surface_scope': 'client-bespoke', 'svg_scope': 'diagrams_and_icons_only',
+#  'rights_policy': 'ai_demo_disclosed', 'hybrid_preset': 'editorial-brand',
+#  'client_bespoke': True, ...}
+genres.hybrid_preset_for("b2b-saas")   # 'b2b-tech-object'
+```
+
+> **SVG 경계**: 도식(4→1 수렴·계단식 적재·여정 플로우, 노드 12개 이하)은 항상
+> 허용한다. 히어로·공간·제품 자리를 대신하는 대형 일러스트 SVG는 금지하며, 그
+> 자리는 실사 또는 `visual_hybrid`의 생성 실사로 채운다(HOSTANDARD 리허설 #143
+> 결론).
 
 ## 에이전트 로딩
 
@@ -53,6 +89,9 @@ recipe.design_contract       # 그리드·타이포·색 역할
 recipe.required_proofs       # 채워야 하는 증거
 recipe.anti_patterns         # 하지 말 것
 recipe.critique              # 어떤 비평 팩을 쓸지
+recipe.surface_scope         # 'internal' | 'client-bespoke'
+recipe.hybrid_preset         # 'package-material' 등 2.5단계 화풍
+genres.scope_summary("package-print") # 표면·SVG·권리·화풍 한 덩어리
 genres.mockup_args("package-print")   # {'template': 'package_board', ...}
 genres.check_brief("b2b-saas", brief) # 브리프 단계 누락·형용사 경고
 ```

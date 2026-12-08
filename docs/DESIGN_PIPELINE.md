@@ -1,0 +1,194 @@
+---
+title: 하이브리드 시각 파이프라인 · 2.5단계 ComfyUI 러너 (#151 · #144)
+description: >
+  값(토큰) → 판단(비평) → 납품(목업) 위에 놓이는 소재 생성 단계. 클라우드 초안
+  (선택) → 로컬 GP66 온디맨드 ComfyUI → photocraft-cli 그레이딩의 2.5단계 흐름과,
+  고객 맞춤(client-bespoke) 표면에서 지켜야 하는 소스·SVG·권리 계약을 고정한다.
+---
+
+# 하이브리드 시각 파이프라인
+
+`sonagi-graph`의 디자인 파이프라인은 세 층이다.
+
+```
+값    design_token_sync         — 토큰 정본 → 소비처 컴파일 → Figma 변수
+판단  design_critique 등         — A/B 비평·검수(점수 없음)
+납품  mockups / entry_pack       — Craft CLI 목업 포장
+```
+
+이 문서는 그 사이에 끼는 **소재 생성 단계(2.5단계)** 와, 장르 레시피가 선언하는
+**표면 범위 계약**을 다룬다. 소재 생성은 화면을 설계하는 일이 아니라, 화면의
+사진·공간·제품 자리를 채울 **시연용 실사**를 만드는 일이다.
+
+> 이슈: [`mindulle/sonagi-graph#151`](https://github.com/mindulle/sonagi-graph/issues/151)
+> (장르 LoRA·ControlNet 확장), [`#144`](https://github.com/mindulle/sonagi-graph/issues/144)
+> (하이브리드 파이프라인 로드맵). 장르 구조 레시피는 [`docs/GENRE_RECIPES.md`](GENRE_RECIPES.md),
+> 목업 포장은 [`docs/MOCKUP_PACKAGING.md`](MOCKUP_PACKAGING.md)가 정본이다.
+
+## 1. 2.5단계 흐름
+
+```
+Stage 1 (선택)  클라우드 1K 초안 ──503/타임아웃──▶ 즉시 로컬 가이드 폴백(재시도 없음)
+      │
+Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
+      │         check_gpu_idle → ondemand.sh start
+      │         → ZavyChromaXL v8.0 + ControlNet Union(tile/depth/canny/lineart)
+      │           [+ 장르 LoRA 슬롯]
+      │         → OmniSR_X2 또는 4x_NMKD 업스케일 → POST /free
+      │         → ondemand.sh stop (finally)
+Stage 3 (후처리) photocraft-cli 색보정 → paper_grain → artwork_classifier
+                → mockups.verify_png 게이트 → manifest.json(출처·AI 고지)
+```
+
+### Stage 1 — 클라우드 초안은 **한 번만**
+
+`--draft-source cloud`는 클라우드 이미지 API에 초안을 한 번 요청한다. `503 No
+capacity`(2026-12-07 실측 2회)나 타임아웃이면 **재시도하지 않고** 로컬 입력으로
+즉시 폴백한다. 재시도 폭풍은 외주 마감을 태우기만 한다.
+
+```
+draft.reason ∈ { cloud_ok, http_503, timeout, cloud_unconfigured, network, ... }
+```
+
+클라우드가 와도 안 와도 나머지 단계는 같다. 초안은 Stage 2의 **입력**일 뿐이다.
+
+### Stage 2 — GPU는 빌려 쓴다
+
+`mindulle-gp66`은 공유 GPU다. 러너는 시작 전에 `nvidia-smi`로 외부 연산
+프로세스를 확인하고, 있으면 `GpuBusyError`로 **아무 것도 시작하지 않는다**.
+없으면 `ondemand.sh start` → ComfyUI API 실행 → `ondemand.sh stop`을 `finally`에
+둔다. 어떤 실패 경로에서도 GPU는 내려간다(VRAM `0 MiB` 복귀).
+
+8GB VRAM·7.8GB WSL2 RAM 예산 때문에 작업 해상도는 **폭 1280px 이하, 64 배수**로
+제한한다. 2패스(tile refine → 광학 업스케일) 사이에는 `POST /free`로 SDXL+ControlNet
+가중치를 내려 업스케일만 남긴다.
+
+### Stage 3 — 색·질감·게이트
+
+- `photocraft-cli`로 프리셋별 `colorBalance`·`hueSaturation`·`brightnessContrast`
+- `paper_grain`(`image_postprocess.py`)으로 지류 질감
+- `artwork_classifier.py`로 선화/사진 판별(라우팅 가드)
+- `mockups.verify_png`로 정확한 크기·비-blank·색 수·내용 비율·테두리 게이트
+- `manifest.json`에 `origin="generated"`, `preset`, `checkpoint`, `lora`,
+  `control_type`, `denoise`, `seed`, `ai_disclosure`를 남긴다
+
+게이트를 통과하지 못하면 조용히 넘기지 않고 `VisualHybridError`로 멈춘다.
+
+## 2. 화풍 프리셋과 장르 매핑
+
+장르 레시피의 `hybrid_preset`가 프리셋을 지목한다(`genres.hybrid_preset_for`).
+
+| 장르 | `hybrid_preset` | 무엇을 그리나 |
+| --- | --- | --- |
+| `b2b-saas` | `b2b-tech-object` | 아노다이징 알루미늄·프로스트 유리 제품 오브제 |
+| `d2c-commerce` | `d2c-product-studio` | 소프트박스 제품 컷·매크로 질감 |
+| `package-print` | `package-material` | 무코팅 종이 섬유·블라인드 엠보 |
+| `studio-creative` | `editorial-brand` / `care-interior` | 에디토리얼 필름 톤 / 자연광 인테리어 |
+
+`studio-creative`는 클라이언트 업종에 따라 둘 중 하나를 고른다(예: 심리상담·호텔은
+`care-interior`, 매거진·패션은 `editorial-brand`).
+
+```python
+from graphs.adapters import genres, visual_hybrid
+
+preset = genres.hybrid_preset_for("studio-creative")   # 'editorial-brand'
+plan = visual_hybrid.build_plan("refine-tile", preset, prompt="calm interior")
+plan["workflows"]      # GPU 없이 워크플로우 JSON 확인
+```
+
+## 3. 장르 LoRA 슬롯 (#151)
+
+`build_workflows(..., lora={"name": "...", "strength_model": 0.85})`를 주면
+체크포인트 model/clip 뒤에 `LoraLoader` 노드가 삽입되고, KSampler·CLIPTextEncode가
+그 출력을 소비한다. LoRA가 없으면 체크포인트를 그대로 쓴다(기존 경로 무변경).
+CLI는 `--lora <파일>.safetensors[:강도]`다.
+
+## 4. 표면 범위 계약 (`surface_scope` · `svg_scope`)
+
+장르 레시피 네 장은 이제 표면 계약을 선언한다.
+
+| 키 | 값 | 뜻 |
+| --- | --- | --- |
+| `surface_scope` | `internal` \| `client-bespoke` | 내부 작업물인가, 고객 맞춤 납품물인가 |
+| `svg_scope` | `diagrams_and_icons_only` | SVG는 도식·아이콘 전용(일러스트 키비주얼 금지) |
+| `style_separation_rule` | 문장 | 어떤 하우스 스타일을 해제하는지 |
+| `rights_policy` | `client_assets_only` \| `ai_demo_disclosed` | 고객 자산만 / AI 시연물 고지 후 사용 |
+| `hybrid_preset` | 화풍 프리셋 id | Stage 2 프리셋 |
+
+`client-bespoke`인 장르는 `d2c-commerce`·`package-print`·`studio-creative`다(고객
+표면). `b2b-saas`는 `internal`이다. 표면이 `client-bespoke`면 `design_critique`가
+`graphs/config/design_critique/rules/client_bespoke.json`의 규칙을 켠다.
+
+| 규칙 | 무엇을 잡나 | 심각도 |
+| --- | --- | --- |
+| `scope.house_token.leak` | `--mds-*` 하우스 토큰 잔존 | blocker(HIGH) |
+| `scope.internal_id.leak` | `MDS-123`·`GRAPH-45` 내부 티켓 | blocker(HIGH) |
+| `scope.local_path.leak` | `/home/ubuntu/...` 로컬 경로 | blocker(HIGH) |
+| `scope.house_contact.leak` | `mailto:`·`mindulle`/`sonagi` 하우스 URL·핸들 | blocker(HIGH) |
+| `scope.svg.illustration.oversize` | 히어로·사진 자리를 대신하는 대형(≥640px) 비도식 SVG | major(MEDIUM) |
+| `scope.ai_disclosure.present` | `ai_demo_disclosed`인데 고지 문구 없음 | blocker(HIGH) |
+
+표면이 `internal`이면 이 규칙들은 **켜지지 않는다**(기존 랜딩 규칙 85개 그대로).
+비평 그래프는 `genre`(장르 id)나 `surface_scope`를 받아 표면을 정한다.
+
+```python
+from graphs.adapters import genres
+
+genres.scope_summary("studio-creative")
+# {'genre': 'studio-creative', 'surface_scope': 'client-bespoke',
+#  'svg_scope': 'diagrams_and_icons_only', 'rights_policy': 'ai_demo_disclosed',
+#  'hybrid_preset': 'editorial-brand', 'client_bespoke': True, ...}
+```
+
+### 왜 `svg_scope`가 필요한가
+
+HOSTANDARD 리허설(#143)에서 우승작은 흑백 라인 **일러스트**로 다점포 운영 시스템을
+각인시켰다. 그런데 우리가 직접 만든 시안이 히어로를 도형 SVG로 채우면 "사진 자리에
+그림"이 되어, 실사 시장(숙소·인테리어·제품)에서는 오히려 신뢰를 잃는다.
+그래서 규칙은 이렇게 나뉜다.
+
+- **도식(SVG)** — 4→1 수렴, 계단식 적재, 여정 플로우. 12개 이하 노드. 항상 허용.
+- **일러스트(SVG)** — 사진을 대신하는 그림. 히어로·공간·제품 자리에서는 금지.
+  그 자리는 실사 또는 **생성 실사**(이 러너의 산출물)로 채운다.
+
+`scope.svg.illustration.oversize`는 viewBox 폭 ≥ 640이면서 그려진 도형 노드가 12개를
+넘는 SVG를 잡는다. 작은 아이콘·도식은 통과한다.
+
+## 5. 실행
+
+```bash
+# 프리셋 목록
+python3 scripts/visual_hybrid.py --list-presets
+
+# GPU 없이 계획만(워크플로우 JSON)
+python3 scripts/visual_hybrid.py --plan --mode refine-tile --genre b2b-saas
+
+# 장르 LoRA + ControlNet 조합
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --genre studio-creative --control-type canny \
+  --lora editorial-ink.safetensors:0.85
+
+# 실 실행(사람이 GPU 접근 권한으로 직접 — 테스트/CI는 절대 실행하지 않는다)
+python3 scripts/visual_hybrid.py --run \
+  --mode refine-tile --preset care-interior \
+  --input draft.png --output out/space.png \
+  --prompt "calm counseling room, soft morning light"
+```
+
+### GPU 안전 규칙
+
+이 러너의 SSH·ComfyUI 호출은 전부 `runner` 콜백으로 주입된다. 단위 테스트는 결정론
+목으로 **GPU 가드·LoRA 주입·503 폴백·`finally: stop`** 을 검증하며, 실 GPU는 절대
+건드리지 않는다(`test_visual_hybrid.py`). 실 실행은 사람이 `scripts/visual_hybrid.py
+--run`으로 직접 할 때만 일어난다.
+
+## 6. 검증
+
+```bash
+python3 scripts/check_graph_rules.py      # graphs/ 직접 subprocess 0
+python3 -m pytest test_visual_hybrid.py test_genre_scope.py -q
+```
+
+`graphs/adapters/visual_hybrid.py`는 `graphs/core/exec.py`만 거쳐 프로세스를
+실행한다(`scripts/check_graph_rules.py` 통과). `design_critique_rules.py`는 여전히
+subprocess를 import하지 않는다.

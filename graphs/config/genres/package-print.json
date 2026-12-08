@@ -5,6 +5,11 @@
   "asset_type": "print",
   "audience": "제품 기획자와 인쇄소 프리프레스 담당자",
   "buying_question": "이 시안이 그대로 인쇄에 들어갈 수 있는가, 재단·도련·색에서 사고가 없는가",
+  "surface_scope": "client-bespoke",
+  "svg_scope": "diagrams_and_icons_only",
+  "style_separation_rule": "하우스 스타일(2px 테두리·오프셋 섀도우·화면용 색)은 인쇄물에 이식하지 않는다. 재단 안전·도련·CMYK·용지 물성이 규칙이다. SVG는 칼선 전개도·치수 도해·심볼 마크에만 쓰고, 전면 일러스트(사진 대체 그림)는 만들지 않는다 — 인쇄는 별색·평량·도련으로 승부한다.",
+  "rights_policy": "client_assets_only",
+  "hybrid_preset": "package-material",
   "sections": [
     {
       "id": "dieline",
