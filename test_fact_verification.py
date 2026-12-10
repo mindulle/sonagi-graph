@@ -935,3 +935,550 @@ def test_offline_run_is_deterministic_across_runs(
     assert Path(first["run_dir"]) != Path(second["run_dir"])
     assert verify_contract(fv.CONTRACT, first).ok
     assert verify_contract(fv.CONTRACT, second).ok
+
+
+# ---------------------------------------------------------------------------
+# GRAPH-165 F3 — L1: 정적 예산·CRAG 3분기·SAFE 조건·도메인 캡
+# ---------------------------------------------------------------------------
+
+
+def _claim_row(claim_id, text, *, kind="other"):
+    return {
+        "id": claim_id,
+        "text": text,
+        "kind": kind,
+        "span": None,
+        "source_span": text + ".",
+        "verifiable": True,
+        "reason": "",
+    }
+
+
+def _budget(**overrides):
+    budget = {
+        "max_claims": 3,
+        "max_evidence": 6,
+        "web_limit": 3,
+        "max_llm_calls": 8,
+        "max_web_calls": 6,
+        "max_web_per_claim": 2,
+        "max_depth": 2,
+        "web_total": 6,
+        "llm_total": 14,
+        "vault_query_total": 6,
+    }
+    budget.update(overrides)
+    return budget
+
+
+def _routing_state(grade, *, allow_web=True, searxng_url="http://searx.test"):
+    claim = _claim_row("c001", "CRAG는 검색 결과를 나눈다")
+    return {
+        "claims": [claim],
+        "grades": [
+            {
+                "claim_id": "c001",
+                "grade": grade,
+                "reason": "",
+                "score": 0.5,
+                "mode": "deterministic",
+            }
+        ],
+        "spec": fv.resolve_spec(
+            {
+                "allow_web": allow_web,
+                "searxng_url": searxng_url if allow_web else "",
+                "skip_llm": True,
+            }
+        ),
+        "budget": _budget(),
+        "summary": {
+            "web_calls": 0,
+            "web_calls_by_claim": {},
+            "web_status": "ok" if allow_web else "disabled",
+        },
+        "questions": {"c001": ["CRAG"]},
+    }
+
+
+@pytest.mark.parametrize("grade", ["ambiguous", "incorrect"])
+def test_crag_route_ambiguous_and_incorrect_trigger_web(grade):
+    assert fv.route_after_grade(_routing_state(grade)) == "retrieve_web"
+    assert fv.claims_needing_web(_routing_state(grade)) == ["c001"]
+
+
+def test_crag_route_correct_skips_web_but_still_verifies():
+    sends = fv.route_after_grade(_routing_state("correct"))
+
+    assert isinstance(sends, list) and sends
+    assert [send.node for send in sends] == ["blind_verify"]
+    assert "draft" not in sends[0].arg
+
+
+def test_crag_route_allow_web_false_goes_straight_to_verify():
+    state = _routing_state("ambiguous", allow_web=False)
+
+    sends = fv.route_after_grade(state)
+
+    assert isinstance(sends, list) and [send.node for send in sends] == ["blind_verify"]
+    assert fv.claims_needing_web(state) == []
+    assert state["spec"]["allow_web"] is False
+
+
+def test_prepare_static_budget_and_web_status(monkeypatch):
+    monkeypatch.delenv("SEARXNG_URL", raising=False)
+    draft = "2024년 매출은 300억 원이었다."
+
+    off = fv.prepare_node(
+        {
+            "draft": draft,
+            "spec": {"skip_llm": True, "allow_web": False, "max_claims": 3},
+        }
+    )
+    budget = off["budget"]
+    assert budget["max_llm_calls"] == 2 * 3 + 2
+    assert budget["max_web_calls"] == 2 * 3
+    assert budget["max_web_per_claim"] == 2
+    assert budget["max_depth"] == 2
+    assert off["summary"]["web_status"] == "disabled"
+
+    unset = fv.prepare_node(
+        {"draft": draft, "spec": {"skip_llm": True, "allow_web": True, "max_claims": 3}}
+    )
+    assert unset["summary"]["web_status"] == "unavailable"
+    assert unset["budget"]["web_total"] == 6
+
+    configured = fv.prepare_node(
+        {
+            "draft": draft,
+            "spec": {
+                "skip_llm": True,
+                "allow_web": True,
+                "searxng_url": "http://searx.test",
+                "max_claims": 3,
+            },
+        }
+    )
+    assert configured["summary"]["web_status"] == "ok"
+    assert set(configured["summary"]["model_roles_used"]) == {
+        "extract",
+        "grade",
+        "verify",
+    }
+
+
+@pytest.fixture
+def fake_web(monkeypatch):
+    """`retrieval.web_search` 대역. route 순서대로 첫 매칭을 쓴다."""
+
+    def install(routes):
+        calls: list = []
+
+        def fake(query, *, searxng_url=None, limit=3, timeout=6):
+            calls.append(
+                {
+                    "query": query,
+                    "searxng_url": searxng_url,
+                    "limit": limit,
+                    "timeout": timeout,
+                }
+            )
+            for route in routes:
+                needle, items = route[0], route[1]
+                status = route[2] if len(route) > 2 else "ok"
+                if needle in query:
+                    payload = [dict(item) for item in items]
+                    return payload[:limit], status
+            return [], "ok"
+
+        monkeypatch.setattr(retrieval, "web_search", fake)
+        return calls
+
+    return install
+
+
+def _verdict(claim_id, label, *, depth=1):
+    return {
+        "claim_id": claim_id,
+        "label": label,
+        "confidence": "low",
+        "quote": "",
+        "source_urls": [],
+        "rationale": "",
+        "mode": "deterministic",
+        "depth": depth,
+    }
+
+
+def test_safe_followup_only_not_enough_and_stops_at_depth_two(fake_web):
+    calls = fake_web(
+        [
+            (
+                "fact check",
+                [
+                    {
+                        "kind": "web",
+                        "title": "t",
+                        "url": "https://x.test/f",
+                        "snippet": "근거",
+                        "fetched_at": "",
+                    }
+                ],
+            )
+        ]
+    )
+    claims = [
+        _claim_row("c001", "첫 번째 주장"),
+        _claim_row("c002", "두 번째 주장"),
+        _claim_row("c003", "세 번째 주장"),
+    ]
+    state = {
+        "claims": claims,
+        "verdicts": [
+            _verdict("c001", "NOT_ENOUGH_EVIDENCE", depth=1),
+            _verdict("c002", "SUPPORTED", depth=1),
+            _verdict("c003", "NOT_ENOUGH_EVIDENCE", depth=2),
+        ],
+        "spec": fv.resolve_spec(
+            {"allow_web": True, "searxng_url": "http://searx.test", "skip_llm": True}
+        ),
+        "budget": _budget(),
+        "summary": {"web_calls": 0, "web_calls_by_claim": {}, "web_status": "ok"},
+    }
+
+    out = fv.followup_node(state)
+
+    assert out["summary"]["followup_claims"] == ["c001"]
+    assert out["summary"]["web_calls"] == 1
+    assert len(calls) == 1
+    assert "c001" in calls[0]["query"] or "첫 번째" in calls[0]["query"]
+    assert out["evidence"] and out["evidence"][0]["claim_id"] == "c001"
+
+
+def test_safe_followup_skipped_when_web_disabled(fake_web):
+    calls = fake_web([])
+    state = {
+        "claims": [_claim_row("c001", "주장")],
+        "verdicts": [_verdict("c001", "NOT_ENOUGH_EVIDENCE")],
+        "spec": fv.resolve_spec({"allow_web": False, "skip_llm": True}),
+        "budget": _budget(web_total=0),
+        "summary": {"web_calls": 0, "web_calls_by_claim": {}, "web_status": "disabled"},
+    }
+
+    out = fv.followup_node(state)
+
+    assert out["summary"]["followup_claims"] == []
+    assert calls == []
+
+
+def test_domain_cap_and_claim_scoped_dedupe():
+    items = [
+        {"kind": "web", "url": "https://a.test/1", "title": "a1"},
+        {"kind": "web", "url": "https://a.test/2?utm_source=x", "title": "a2"},
+        {"kind": "web", "url": "https://a.test/3", "title": "a3"},
+        {"kind": "web", "url": "https://b.test/1", "title": "b1"},
+    ]
+
+    capped = retrieval.cap_per_domain(items, cap=2)
+
+    assert [item["title"] for item in capped] == ["a1", "a2", "b1"]
+    assert retrieval.host_of("HTTPS://Example.COM:443/a") == "example.com"
+
+    same_url = [
+        {"claim_id": "c001", "url": "https://a.test/1"},
+        {"claim_id": "c001", "url": "https://a.test/1#frag"},
+        {"claim_id": "c002", "url": "https://a.test/1"},
+    ]
+    deduped = fv.dedupe_claim_evidence(same_url)
+    assert [(row["claim_id"], row["url"]) for row in deduped] == [
+        ("c001", "https://a.test/1"),
+        ("c002", "https://a.test/1"),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# GRAPH-165 F3 — L2: fake_web 3분기 + SAFE 2차 + 초안 격리 유지
+# ---------------------------------------------------------------------------
+
+DRAFT_WEB = (
+    "# DRAFT_SENTINEL_9f3a\n\n"
+    "CRAG는 검색 결과를 correct·incorrect·ambiguous로 나눈다. "
+    "2024년 매출은 300억 원이었다. "
+    "GPT-4o는 2024년 5월에 공개되었다.\n"
+)
+
+WEB_CRAG_NOTE = (
+    "# CRAG\n\nCRAG는 검색 결과를 correct·incorrect·ambiguous로 나눈다. "
+    "볼트 노트는 정본이 아니다.\n"
+)
+WEB_GPT_NOTE = "# GPT\n\nGPT-4o 모델 소개 문서다.\n"
+
+
+def _web_wiki(tmp_path):
+    root = tmp_path / "web-wiki"
+    (root / "03_Resources").mkdir(parents=True)
+    (root / "03_Resources" / "crag.md").write_text(WEB_CRAG_NOTE, encoding="utf-8")
+    (root / "03_Resources" / "gpt.md").write_text(WEB_GPT_NOTE, encoding="utf-8")
+    return root
+
+
+def _install_web_llm(fake_chat_model):
+    fake_chat_model.set(
+        "ClaimList",
+        lambda schema, text: schema(claims=fv.deterministic_claims(DRAFT_WEB)),
+    )
+
+    def plan(schema, text):
+        claim = text.split("주장:", 1)[-1]
+        if "CRAG" in claim:
+            return schema(queries=["CRAG"])
+        if "300억" in claim:
+            return schema(queries=["300억"])
+        return schema(queries=["GPT-4o"])
+
+    def grade(schema, text):
+        claim = text.split("주장:", 1)[-1]
+        if "CRAG" in claim:
+            return schema(grade="correct", reason="근거 충분", coverage=0.9)
+        return schema(grade="ambiguous", reason="주제만 겹친다", coverage=0.4)
+
+    def verdict(schema, text):
+        evidence = text.split("수집된 근거:", 1)[-1]
+        match = re.search(r"URL: (\S+)", evidence)
+        url = match.group(1) if match else ""
+        if "볼트 노트는 정본이 아니다" in evidence:
+            return schema(
+                label="SUPPORTED",
+                confidence="high",
+                quote="볼트 노트는 정본이 아니다.",
+                source_urls=[url] if url else [],
+                rationale="볼트",
+            )
+        if "2024년 매출은 300억 원이었다" in evidence:
+            return schema(
+                label="SUPPORTED",
+                confidence="high",
+                quote="2024년 매출은 300억 원이었다.",
+                source_urls=[url] if url else [],
+                rationale="웹",
+            )
+        if "GPT-4o는 2024년 5월에 공개되었다" in evidence:
+            return schema(
+                label="SUPPORTED",
+                confidence="high",
+                quote="GPT-4o는 2024년 5월에 공개되었다.",
+                source_urls=[url] if url else [],
+                rationale="웹2",
+            )
+        return schema(
+            label="NOT_ENOUGH_EVIDENCE",
+            confidence="low",
+            quote="",
+            source_urls=[],
+            rationale="근거 부족",
+        )
+
+    fake_chat_model.set("QueryPlan", plan)
+    fake_chat_model.set("VaultGrade", grade)
+    fake_chat_model.set("BlindVerdict", verdict)
+
+
+def _web_routes():
+    return [
+        (
+            "fact check",
+            [
+                {
+                    "kind": "web",
+                    "title": "OpenAI",
+                    "url": "https://openai.test/gpt4o",
+                    "snippet": "GPT-4o는 2024년 5월에 공개되었다.",
+                    "fetched_at": "",
+                }
+            ],
+        ),
+        (
+            "300억",
+            [
+                {
+                    "kind": "web",
+                    "title": "재무",
+                    "url": "https://fin.test/m",
+                    "snippet": "2024년 매출은 300억 원이었다.",
+                    "fetched_at": "",
+                }
+            ],
+        ),
+        (
+            "GPT-4o",
+            [
+                {
+                    "kind": "web",
+                    "title": "무관",
+                    "url": "https://x.test/a",
+                    "snippet": "이 문서는 검색 평가자와 무관하다.",
+                    "fetched_at": "",
+                }
+            ],
+        ),
+        (
+            "CRAG",
+            [
+                {
+                    "kind": "web",
+                    "title": "CRAG",
+                    "url": "https://crag.test/c",
+                    "snippet": "CRAG는 검색 결과를 나눈다.",
+                    "fetched_at": "",
+                }
+            ],
+        ),
+    ]
+
+
+def test_web_e2e_crag_three_way_and_safe_followup(
+    tmp_path, fake_chat_model, fake_web, no_network
+):
+    _install_web_llm(fake_chat_model)
+    calls = fake_web(_web_routes())
+    wiki = _web_wiki(tmp_path)
+
+    result = _run(
+        {
+            "draft": DRAFT_WEB,
+            "spec": {
+                "skip_llm": False,
+                "allow_web": True,
+                "searxng_url": "http://searx.test",
+                "vault_root": str(wiki),
+                "max_claims": 3,
+            },
+        },
+        "web-e2e",
+    )
+
+    summary = result["summary"]
+    assert summary["web_status"] == "ok"
+    assert summary["web_calls"] == 3
+    assert summary["web_calls_by_claim"] == {"c002": 1, "c003": 2}
+    assert summary["followup_claims"] == ["c003"]
+
+    kinds = {}
+    for item in result["evidence"]:
+        kinds.setdefault(item["claim_id"], []).append(item["kind"])
+    assert kinds["c001"] == ["vault"]  # correct → 웹 생략
+    assert kinds["c002"] == ["web"]  # incorrect → 웹 1회
+    assert kinds["c003"] == ["vault", "web", "web"]  # ambiguous → 웹 + SAFE 2차
+
+    by_id = {row["claim_id"]: row for row in result["rows"]}
+    assert by_id["c001"]["label"] == "SUPPORTED"
+    assert by_id["c002"]["label"] == "SUPPORTED"
+    assert by_id["c003"]["label"] == "SUPPORTED"  # depth 2가 depth 1을 이긴다
+
+    c003 = [v for v in result["verdicts"] if v["claim_id"] == "c003"]
+    assert sorted(v["depth"] for v in c003) == [1, 2]
+    assert [v["label"] for v in c003 if v["depth"] == 1] == ["NOT_ENOUGH_EVIDENCE"]
+
+    # 예산 위반 0건 + 초안 격리 100% 유지(후속 패스 포함).
+    assert verify_contract(fv.CONTRACT, result).ok
+    assert summary["web_calls"] <= 2 * 3
+    assert all(
+        count <= summary["max_depth"]  # 주장당 웹 ≤ 2
+        for count in summary["web_calls_by_claim"].values()
+    )
+    for schema_name in ("QueryPlan", "VaultGrade", "BlindVerdict"):
+        prompts = fake_chat_model.prompts_for(schema_name)
+        assert prompts
+        assert all("DRAFT_SENTINEL_9f3a" not in text for text in prompts)
+    assert calls, "웹 호출이 실제로 있어야 한다"
+
+
+def test_web_unset_searxng_is_unavailable_not_crash(tmp_path, monkeypatch, no_network):
+    wiki = _web_wiki(tmp_path)
+    monkeypatch.delenv("SEARXNG_URL", raising=False)
+
+    result = _run(
+        {
+            "draft": DRAFT_WEB,
+            "spec": {
+                "skip_llm": True,
+                "allow_web": True,
+                "vault_root": str(wiki),
+                "max_claims": 3,
+            },
+        },
+        "web-unavailable",
+    )
+
+    assert result["summary"]["web_status"] == "unavailable"
+    assert result["summary"]["web_calls"] == 0
+    assert result["claims"]
+    assert verify_contract(fv.CONTRACT, result).ok
+    assert "웹 검색: 0회 · 상태: unavailable" in result["report_md"]
+
+
+def test_retrieve_web_reports_failure_status(tmp_path, monkeypatch):
+    """호출 실패는 0건과 구분된다(web_status=unavailable)."""
+    claim = _claim_row("c001", "주장")
+    calls = []
+
+    def down(query, *, searxng_url=None, limit=3, timeout=6):
+        calls.append(query)
+        return [], "unavailable"
+
+    monkeypatch.setattr(retrieval, "web_search", down)
+    state = {
+        "claims": [claim],
+        "grades": [
+            {
+                "claim_id": "c001",
+                "grade": "incorrect",
+                "reason": "",
+                "score": 0.1,
+                "mode": "deterministic",
+            }
+        ],
+        "questions": {"c001": ["CRAG"]},
+        "spec": fv.resolve_spec(
+            {"allow_web": True, "searxng_url": "http://searx.test", "skip_llm": True}
+        ),
+        "budget": _budget(),
+        "summary": {"web_calls": 0, "web_calls_by_claim": {}, "web_status": "ok"},
+    }
+
+    out = fv.retrieve_web_node(state)
+
+    assert calls == ["CRAG"]
+    assert out["summary"]["web_status"] == "unavailable"
+    assert out["evidence"] == []
+
+
+# ---------------------------------------------------------------------------
+# GRAPH-165 F3 — L3: 웹 비활성 결정론 경로
+# ---------------------------------------------------------------------------
+
+
+def test_web_disabled_path_is_deterministic_and_records_status(
+    fake_wiki_root, monkeypatch, tmp_path, no_network
+):
+    monkeypatch.setenv("SONAGI_OUT_ROOT", str(tmp_path / "out"))
+    payload = {
+        "draft": DRAFT_WITH_SENTINEL,
+        "spec": _spec(
+            skip_llm=True,
+            allow_web=False,
+            vault_root=str(fake_wiki_root),
+            max_claims=20,
+        ),
+    }
+
+    first = _run(payload, "f3-det-1")
+    second = _run(payload, "f3-det-2")
+
+    assert first["report_md"] == second["report_md"]
+    assert first["digest"] == second["digest"]
+    assert first["summary"]["web_status"] == "disabled"
+    assert first["summary"]["web_calls"] == 0
+    assert first["summary"]["followup_claims"] == []
+    assert verify_contract(fv.CONTRACT, first).ok
+    assert verify_contract(fv.CONTRACT, second).ok

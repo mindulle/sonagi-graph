@@ -159,6 +159,34 @@ def dedupe_evidence(items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return result
 
 
+def host_of(url: str) -> str:
+    """URL의 호스트(소문자). 볼트 경로·빈 URL은 빈 문자열."""
+    parts = urllib.parse.urlsplit(canonical_url(url))
+    return (parts.hostname or "").lower()
+
+
+def cap_per_domain(
+    items: Sequence[Dict[str, Any]], *, cap: int = 2
+) -> List[Dict[str, Any]]:
+    """도메인당 최대 `cap`건만 남긴다(순서 보존, 결정론).
+
+    웹 결과가 한 사이트의 목록 페이지로 도배되는 것을 막는다. 호스트가
+    비어 있는 항목(볼트 경로 등)은 하나의 버킷으로 묶인다.
+    """
+    limit = max(0, int(cap))
+    seen: Dict[str, int] = {}
+    result: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        host = host_of(str(item.get("url") or ""))
+        if limit and seen.get(host, 0) >= limit:
+            continue
+        seen[host] = seen.get(host, 0) + 1
+        result.append(dict(item))
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Evidence 정규화
 # ---------------------------------------------------------------------------
@@ -377,7 +405,9 @@ __all__ = [
     "WEB_STATUS_OK",
     "WEB_STATUS_UNAVAILABLE",
     "canonical_url",
+    "cap_per_domain",
     "dedupe_evidence",
+    "host_of",
     "vault_search",
     "web_search",
 ]
