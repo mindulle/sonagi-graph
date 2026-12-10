@@ -231,6 +231,38 @@ python3 scripts/graph_cli.py run design_critique --input '{
 - `dom_audit.json`이 있으면 `render` 규칙이 결정론으로 평가되고, 없거나 미측정이면
   `not_verified`로 남는다.
 
+### 5.3 흑백 뼈대 3안 브레이크 (`entry_pack`, `spec.fidelity="wireframe"`)
+
+스킨·카피·이미지를 입히기 전에 **구조**부터 고르는 옵트인 단계다. 렌더 12장을
+보기 전에 서로 다른 구조 3안을 흑백으로 비교하고, 고른 아키타입 안에서만 변주한다.
+
+```jsonc
+// spec.json — 옵트인은 이 한 줄뿐이다
+{ "spec": { "fidelity": "wireframe", "platform": "99designs" } }
+```
+
+```bash
+scripts/contest_entry.sh briefs/acme-web.json web
+# 1단계: 흑백 뼈대 3안 승인 (1~3개 구조 id)
+# 2단계: 선택된 구조 안에서 만든 최종 후보 승인 (기존 1단계와 같은 모양)
+```
+
+- 뼈대는 1200×900 흑백 SVG 3개다. 팔레트는 `#111111`·`#9a9a9a`·`#d8d8d8`·
+  `#ffffff` 4값뿐이고, `<image>`·그라디언트·필터·외부 폰트·실제 브리프 문장을
+  쓰지 않는다. 허용 라벨은 `HERO`·`NAV`·`BODY`·`VISUAL`·`GRID`·`PROOF`·`CTA`·
+  `FOOTER` 같은 구조 이름뿐이다.
+- 게이트는 **fail-closed**다. 정확히 3개·정확한 크기·4색·금지 요소 0·라벨 허용·
+  구조 시그니처 상이(정규화 IoU < 0.55) 중 하나라도 어긋나면 `WireframeGateError`로
+  멈춘다. 3개를 못 채우면 2개로 조용히 진행하지 않는다.
+- 승인은 3안 지문(SHA-256)에 묶인다. 멈춘 사이 파일이 바뀌면 `stale`로 되돌린다.
+- 승인 뒤 변주는 **선택된 아키타입으로 좁혀진다**. `assign_distinct_compositions()`가
+  선택 밖 구도로 새지 않도록 `spec.layouts`를 명시한다.
+- `fidelity`가 없거나 `"wireframe"`이 아니면 기존 1단계 HITL 경로가 **바이트
+  동일**로 돈다. LLM·네트워크·Chromium 없이 `skip_llm`에서도 결정론으로 계획된다.
+- 구조 선택의 최종 결정은 카탈로그(`graphs/adapters/wireframes.py`)가 한다. LLM
+  방향 텍스트는 라벨로만 쓴다 — "전부 중앙 카드"로 수렴하는 것을 막는 단계다.
+- `sonagi-draw` 푸시는 아직 없다. 3안 비교 시트는 기존 콘택트 시트 헬퍼를 재사용한다.
+
 ## 6. 파일 이름 규칙
 
 팩 안의 파일 이름은 그래프가 정한다. 사람이 붙이는 이름은 브리프·런 기록에 쓴다.

@@ -202,14 +202,28 @@ print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 PY
 )" || exit $?
 
+# 흑백 뼈대(#161) 옵트인 여부. wireframe이면 2단계 HITL(구조 → 최종 후보)로 안내한다.
+fidelity="$(printf '%s' "$payload" | python3 -X utf8 -c 'import json,sys; data=json.load(sys.stdin); print((data.get("spec") or {}).get("fidelity") or "")')"
+WIREFRAME=0
+if [[ "$fidelity" == "wireframe" ]]; then
+    WIREFRAME=1
+fi
+
 cmd=(python3 "$ROOT/scripts/graph_cli.py" run entry_pack --input "$payload" --wait --timeout "$TIMEOUT")
 
 if ((DRY_RUN)); then
     printf '# profile: %s\n' "$PROFILE"
+    if ((WIREFRAME)); then
+        printf '# fidelity: wireframe — 2단계 HITL(뼈대 3안 승인 → 최종 후보 승인)\n'
+    fi
     printf 'python3 %q run entry_pack --input ' "$ROOT/scripts/graph_cli.py"
     shell_quote "$payload"
     printf ' --wait --timeout %s\n' "$TIMEOUT"
     exit 0
+fi
+
+if ((WIREFRAME)); then
+    printf '[contest_entry] fidelity=wireframe — 흑백 뼈대 3안 승인 후 최종 후보를 승인한다(2단계)\n' >&2
 fi
 
 printf '[contest_entry] entry_pack 실행 (%s, timeout %ss)\n' "$PROFILE" "$TIMEOUT" >&2
@@ -246,15 +260,17 @@ for line in sys.stdin:
 next_nodes = summary.get("next") or []
 print(summary.get("run_status") or "")
 print(summary.get("thread_id") or "")
-print(1 if "hitl" in next_nodes else 0)
+print(1 if ("hitl" in next_nodes or "wireframe_hitl" in next_nodes) else 0)
+print(1 if "wireframe_hitl" in next_nodes else 0)
 ')
 
-if ((${#run_fields[@]} < 3)); then
+if ((${#run_fields[@]} < 4)); then
     die "CLI 요약을 파싱하지 못했다. graph_cli.py 출력 형식을 확인하라"
 fi
 run_status="${run_fields[0]}"
 thread_id="${run_fields[1]}"
 needs_hitl="${run_fields[2]}"
+wireframe_pending="${run_fields[3]}"
 
 [[ -n "$thread_id" ]] || die "출력에서 thread_id를 찾지 못했다"
 
@@ -353,9 +369,9 @@ for option in options:
     print(
         "{} | {} | {} {}".format(
             option.get("id") or "-",
-            option.get("direction") or "-",
-            option.get("style") or "-",
-            option.get("theme") or "-",
+            option.get("direction") or option.get("label") or option.get("archetype") or "-",
+            option.get("style") or option.get("archetype") or "-",
+            option.get("theme") or "",
         )
     )
 ' "$ENTRY_OUT")
@@ -402,7 +418,25 @@ printf '\ninspect: python3 %q show %q --json\n' \
     "$ROOT/scripts/graph_cli.py" "$thread_id"
 
 if [[ "$needs_hitl" == 1 ]]; then
-    if [[ -n "$APPROVE_VALUES" ]]; then
+    if [[ "$wireframe_pending" == 1 ]]; then
+        printf '\n[1단계] 흑백 뼈대 3안 중 1~3개 구조를 고른다(기본 1개).\n'
+        if [[ -n "$APPROVE_VALUES" ]]; then
+            APPROVE_TIMEOUT="$TIMEOUT"
+            if ((APPROVE_TIMEOUT < 600)); then
+                APPROVE_TIMEOUT=600
+            fi
+            printf 'approve (selection에 구조 id를 1~3개 넣는다):\n  python3 %q approve %q --graph entry_pack --values ' \
+                "$ROOT/scripts/graph_cli.py" "$thread_id"
+            shell_quote "$APPROVE_VALUES"
+            printf ' --wait --timeout %s\n' "$APPROVE_TIMEOUT"
+            printf '  승인하면 variants → render → gate를 거쳐 [2단계] 최종 후보 HITL에서 다시 멈춘다.\n'
+        else
+            printf '[contest_entry] 경고: 뼈대 options가 비어 approve 명령을 만들지 않았다. show --json의 wireframes를 확인하라\n' >&2
+        fi
+    elif [[ -n "$APPROVE_VALUES" ]]; then
+        if ((WIREFRAME)); then
+            printf '\n[2단계] 선택된 구조 안에서 만든 최종 후보를 승인한다.\n'
+        fi
         APPROVE_TIMEOUT="$TIMEOUT"
         if ((APPROVE_TIMEOUT < 600)); then
             APPROVE_TIMEOUT=600

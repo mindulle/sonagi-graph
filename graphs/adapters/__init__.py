@@ -19,6 +19,7 @@ from graphs.adapters import (
     remote_assets,
     retrieval,
     visual_hybrid,
+    wireframes,
     zoom_patches,
 )
 
@@ -31,5 +32,6 @@ __all__ = [
     "remote_assets",
     "retrieval",
     "visual_hybrid",
+    "wireframes",
     "zoom_patches",
 ]

@@ -70,11 +70,14 @@ from langchain_core.prompts import ChatPromptTemplate  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 
 import craft  # noqa: E402
+from graphs.adapters import wireframes as _wireframes  # noqa: E402
 from graphs.core import artifacts as core_artifacts  # noqa: E402
 from graphs.core import env as core_env  # noqa: E402
 from graphs.core import exec as core_exec  # noqa: E402
+from graphs.core import hitl as _hitl  # noqa: E402
 from graphs.llm import chat_model  # noqa: E402
 from graphs.profiles import base as profiles_base  # noqa: E402
+from graphs.profiles import contact_sheet as _contact_sheet  # noqa: E402
 from graphs.profiles import presets as profile_presets
 from graphs.taste import ledger as taste_ledger
 from graphs.taste import profile as taste_profile
@@ -84,9 +87,13 @@ from graphs.profiles.base import svg_width as _svg_width  # noqa: E402
 from graphs.profiles.web import WebProfile  # noqa: E402
 from graphs.profiles.web import ARTWORK_DIRECTION_COUNT  # noqa: E402
 from graphs.profiles.web import assign_distinct_compositions as _assign_compositions  # noqa: E402
+from graphs.profiles.web import (
+    compositions_for_archetypes as _compositions_for_archetypes,
+)  # noqa: E402
 from graphs.profiles.web import direction_text as _direction_text  # noqa: E402
 from graphs.profiles.web import fallback_direction as _fallback_direction  # noqa: E402
 from graphs.profiles.web import fallback_directions as _fallback_directions  # noqa: E402
+from graphs.profiles.web import layouts_for_archetypes as _layouts_for_archetypes  # noqa: E402
 from graphs.profiles.web import resolve_artwork_type as _resolve_artwork_type  # noqa: E402
 
 #: 경로·주소는 core/env가 단일 정의한다. 여기 이름은 기존 호출부·테스트를 위한 얇은
@@ -127,6 +134,13 @@ class EntryState(TypedDict, total=False):
     mockups: List[Dict[str, Any]]
     run_id: str
     status: str
+    # 흑백 뼈대 브레이크(#161) — 모두 옵션. 비-wireframe 실행은 이 키를 만들지 않는다.
+    fidelity: str
+    wireframes: List[Dict[str, Any]]
+    wireframe_gate: Dict[str, Any]
+    wireframe_selection: List[Dict[str, Any]]
+    wireframe_selected_ids: List[str]
+    wireframe_contact_sheet: Optional[str]
 
 
 # ---------------------------------------------------------------------------
@@ -388,12 +402,191 @@ def _direction_count(spec: Mapping[str, Any]) -> int:
         return 1
 
 
+def _wireframe_contact_sheet(
+    rows: List[Dict[str, Any]],
+    spec: Mapping[str, Any],
+    state: Mapping[str, Any],
+    wf_dir: Path,
+) -> Optional[str]:
+    """3안 비교 시트(HITL 첨부). 변환 실패는 실행을 막지 않는다."""
+    thumb_dir = wf_dir / "thumbs"
+    thumb_dir.mkdir(parents=True, exist_ok=True)
+    items: List[Dict[str, Any]] = []
+    for row in rows:
+        png = thumb_dir / f"{row['id']}.png"
+        try:
+            _convert_png(Path(row["svg"]), png, 320, 420)
+        except Exception as exc:  # noqa: BLE001 - 시트는 보조 산출물이다
+            print(
+                f"[entry_pack] 경고: 뼈대 썸네일 변환 실패 — {str(exc)[:160]}",
+                file=sys.stderr,
+            )
+        items.append(
+            {
+                "id": row["id"],
+                "png": str(png) if png.is_file() else None,
+                "style": row.get("archetype"),
+                "direction": row.get("label"),
+            }
+        )
+    try:
+        sheet = _contact_sheet.compose(
+            items,
+            out=wf_dir / "wireframe-sheet.png",
+            run_id=str(state.get("run_id") or wf_dir.parent.name),
+            seed=str(spec.get("seed") or ""),
+            brief="흑백 뼈대 3안 — 구조를 먼저 고른다",
+            columns=3,
+            title="WIREFRAME SKELETONS",
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"[entry_pack] 경고: 뼈대 비교 시트 생성 실패 — {str(exc)[:160]}",
+            file=sys.stderr,
+        )
+        return None
+    return sheet.get("path")
+
+
+def wireframe_node(state: EntryState) -> Dict[str, Any]:
+    """서로 다른 구조 아키타입 3개를 흑백 SVG로 만든다(결정론, LLM 없음).
+
+    `spec.fidelity == "wireframe"`일 때만 동작한다. 구조 선택의 최종 결정은
+    `graphs/adapters/wireframes.py` 카탈로그가 한다 — 방향 텍스트는 라벨로만 쓴다.
+    """
+    spec = dict(state.get("spec") or {})
+    if spec.get("fidelity") != "wireframe":
+        return {"status": "wireframe_skipped"}
+
+    brief = state.get("brief") or state.get("content") or ""
+    options = _wireframes.plan_skeletons(brief, spec, limit=3)
+    run_dir = OUT_ROOT / str(state.get("run_id") or "entry") / "wireframes"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    width = int(spec.get("wireframe_width") or _wireframes.DEFAULT_WIDTH)
+    height = int(spec.get("wireframe_height") or _wireframes.DEFAULT_HEIGHT)
+
+    rows: List[Dict[str, Any]] = []
+    for option in options:
+        svg = _wireframes.render_skeleton(option, width=width, height=height)
+        path = run_dir / f"{option['id']}.svg"
+        path.write_text(svg, encoding="utf-8")
+        row = {key: value for key, value in option.items() if key != "blocks"}
+        row["svg"] = str(path)
+        rows.append(row)
+
+    contact = None
+    if spec.get("wireframe_contact_sheet", True):
+        contact = _wireframe_contact_sheet(rows, spec, state, run_dir)
+
+    return {
+        "fidelity": "wireframe",
+        "wireframes": rows,
+        "wireframe_contact_sheet": contact,
+        "status": "wireframed",
+    }
+
+
+def wireframe_gate_node(state: EntryState) -> Dict[str, Any]:
+    """3안이 정확히 3개·4색·구조 상이·라벨 허용인지 검사한다(실패 시 중단)."""
+    if state.get("fidelity") != "wireframe":
+        return {"status": "wireframe_gate_skipped"}
+    rows = state.get("wireframes") or []
+    paths = [row["svg"] for row in rows]
+    # 실패는 조용히 넘기지 않는다. 3개를 못 채우면 그래프가 여기서 멈춘다.
+    result = _wireframes.gate_or_raise(paths)
+    digest = _wireframes.skeleton_digest(paths)
+    # `interrupt_before=["wireframe_hitl"]`는 노드 실행 *전*에 멈추므로, 선택지를
+    # 여기서 state에 넣어야 사람이 볼 수 있다(entry_pack의 gate→hitl과 같은 패턴).
+    options = [
+        {
+            "id": row["id"],
+            "archetype": row.get("archetype"),
+            "label": row.get("label"),
+            "svg": row.get("svg"),
+        }
+        for row in rows
+    ]
+    return {
+        "wireframe_gate": {**result, "digest": digest},
+        "digest": digest,
+        "options": options,
+        "status": "wireframe_gated",
+    }
+
+
+def wireframe_hitl_node(state: EntryState) -> Dict[str, Any]:
+    """사람이 1~3개 아키타입을 고른다(기본 1개). 승인은 3안 지문에 묶는다."""
+    if state.get("fidelity") != "wireframe":
+        return {"status": "wireframe_hitl_skipped"}
+
+    options = state.get("wireframes") or []
+    digest = (state.get("wireframe_gate") or {}).get("digest")
+    ids = [row["id"] for row in options]
+    result = _hitl.check(
+        state, digest=digest, allowed=ids, limit=3, require_selection=False
+    )
+    if result.approved():
+        chosen_ids = list(result.selection) or ids[:1]
+        by_id = {row["id"]: row for row in options}
+        selection = [
+            {
+                "id": row["id"],
+                "archetype": row.get("archetype"),
+                "composition": row.get("composition"),
+                "label": row.get("label"),
+                "svg": row.get("svg"),
+            }
+            for row in (by_id[item] for item in chosen_ids if item in by_id)
+        ][:3]
+        if selection:
+            return {
+                "approval_status": "approved",
+                "wireframe_selection": selection,
+                "wireframe_selected_ids": [row["id"] for row in selection],
+                "status": "wireframe_selected",
+            }
+    return _hitl.pending(
+        gate="entry_pack.wireframe",
+        options=[
+            {
+                "id": row["id"],
+                "archetype": row.get("archetype"),
+                "label": row.get("label"),
+                "svg": row.get("svg"),
+            }
+            for row in options
+        ],
+        digest=digest,
+        message=(
+            "흑백 뼈대 승인 대기 — 1~3개 구조를 고른다. "
+            "update_state({'approval_status': 'approved', 'selection': [...]})."
+        ),
+    )
+
+
+def _route_after_direction(state: EntryState) -> str:
+    """`fidelity == "wireframe"`이면 뼈대 브레이크로, 아니면 기존 경로로."""
+    spec = state.get("spec") or {}
+    return "wireframe" if spec.get("fidelity") == "wireframe" else "variants"
+
+
+def route_after_wireframe(state: EntryState) -> str:
+    """사람이 구조를 승인했을 때만 변주로 간다. 아니면 그래프를 끝낸다."""
+    if state.get("approval_status") == "approved" and state.get("wireframe_selection"):
+        return "variants"
+    return END
+
+
 def variants_node(state: EntryState) -> Dict[str, Any]:
     """방향 × 스타일 × 브레이크포인트 × 테마로 후보를 만든다(profile에 위임).
 
     `--skip-llm`에서 방향이 비어 있으면 이미지 재료(`artwork_type`)에 맞춰
     공간 아키타입이 겹치지 않는 방향 4개를 만든다 — 단방향 기본 골격으로
     수렴하지 않게 한다.
+
+    `wireframe_selection`이 있으면(흑백 뼈대 HITL 승인) `spec.layouts`를 선택된
+    아키타입으로 명시해, `assign_distinct_compositions()`가 선택 밖 구조로 새지
+    않게 한다.
     """
     spec = state.get("spec") or {}
     ir = state.get("ir") or craft.parse_brief(state.get("brief", ""))
@@ -401,7 +594,32 @@ def variants_node(state: EntryState) -> Dict[str, Any]:
     if artwork_type:
         spec = dict(spec)
         spec.setdefault("artwork_type", artwork_type)
+
     directions = state.get("directions")
+    wireframe_selection = [
+        row
+        for row in state.get("wireframe_selection") or []
+        if isinstance(row, Mapping)
+    ]
+    if wireframe_selection:
+        spec = dict(spec)
+        archetypes = [row.get("archetype") for row in wireframe_selection]
+        layouts = _layouts_for_archetypes(archetypes)
+        compositions = _compositions_for_archetypes(archetypes)
+        if layouts:
+            # plan()이 명시 layout이면 구도를 재배정하지 않는다 — 선택 밖으로 안 샌다.
+            spec["layouts"] = layouts
+            spec["explore_compositions"] = compositions
+        directions = [
+            {
+                "title": row.get("label") or row.get("archetype") or "선택 구조",
+                "description": f"wireframe:{row.get('archetype')}",
+                "motifs": [],
+                "composition": row.get("composition"),
+            }
+            for row in wireframe_selection
+        ]
+
     if not directions:
         if artwork_type and spec.get("skip_llm"):
             directions = _fallback_directions(
@@ -724,6 +942,9 @@ def build_entry_pack_graph(checkpointer=None, interrupt_before=None):
     builder.add_node("spec", spec_node)
     builder.add_node("knowledge", knowledge_node)
     builder.add_node("direction", direction_node)
+    builder.add_node("wireframe", wireframe_node)
+    builder.add_node("wireframe_gate", wireframe_gate_node)
+    builder.add_node("wireframe_hitl", wireframe_hitl_node)
     builder.add_node("variants", variants_node)
     builder.add_node("render", render_node)
     builder.add_node("critic", critic_node)
@@ -735,7 +956,19 @@ def build_entry_pack_graph(checkpointer=None, interrupt_before=None):
     builder.add_edge(START, "spec")
     builder.add_edge("spec", "knowledge")
     builder.add_edge("knowledge", "direction")
-    builder.add_edge("direction", "variants")
+    # 흑백 뼈대(#161)는 옵트인이다. `fidelity != "wireframe"`이면 기존 경로 그대로.
+    builder.add_conditional_edges(
+        "direction",
+        _route_after_direction,
+        {"wireframe": "wireframe", "variants": "variants"},
+    )
+    builder.add_edge("wireframe", "wireframe_gate")
+    builder.add_edge("wireframe_gate", "wireframe_hitl")
+    builder.add_conditional_edges(
+        "wireframe_hitl",
+        route_after_wireframe,
+        {"variants": "variants", END: END},
+    )
     builder.add_edge("variants", "render")
     builder.add_edge("render", "critic")
     builder.add_edge("critic", "gate")
@@ -749,4 +982,7 @@ def build_entry_pack_graph(checkpointer=None, interrupt_before=None):
     return builder.compile(checkpointer=checkpointer, interrupt_before=interrupt_before)
 
 
-graph = build_entry_pack_graph()
+#: LangGraph 서버 진입점. wireframe_hitl을 interrupt_before에 넣어도 비-wireframe
+#: 실행은 그 노드에 도달하지 않으므로 동작이 바뀌지 않는다. `--skip-llm` 뼈대
+#: 브레이크는 호출자가 `["wireframe_hitl", "hitl"]`을 넘겨 2단계로 멈춘다.
+graph = build_entry_pack_graph(interrupt_before=["hitl", "wireframe_hitl"])
