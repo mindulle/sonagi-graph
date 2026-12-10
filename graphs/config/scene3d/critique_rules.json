@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "description": "결정론 감사 게이트의 실패(error) 행을 CritiqueFinding으로 승격하는 규칙. 비전을 쓸 수 없을 때(rules_only) 이 규칙이 4뷰 비평을 대신한다.",
+  "promote": {
+    "glb.size": {
+      "severity": "blocker",
+      "location": "glb:size",
+      "fix": "Draco 압축과 WEBP(q85) 익스포트로 5MB 이하로 줄여라. 텍스처를 조용히 지우지 말고 익스포트 프리셋을 바꿔라."
+    },
+    "glb.triangles": {
+      "severity": "major",
+      "location": "mesh:triangles",
+      "fix": "Decimate로 삼각면 수를 프로파일 상한 이하로 줄여라(hero 30k / prop 10k)."
+    },
+    "glb.texture_dimension": {
+      "severity": "major",
+      "location": "glb:texture",
+      "fix": "내장 텍스처를 2048px 이하로 리사이즈하고 원본은 보존하라."
+    },
+    "glb.compression": {
+      "severity": "blocker",
+      "location": "glb:compression",
+      "fix": "KHR_draco_mesh_compression(또는 EXT_meshopt_compression)을 켜라."
+    },
+    "glb.external_uri": {
+      "severity": "blocker",
+      "location": "glb:external_uri",
+      "fix": "외부 이미지 참조를 제거하고 텍스처를 GLB에 내장하라."
+    },
+    "glb.no_camera_no_light": {
+      "severity": "major",
+      "location": "glb:camera_light",
+      "fix": "익스포트에서 카메라·조명을 제외하라(Three.js가 소유한다)."
+    },
+    "mesh.non_manifold": {
+      "severity": "blocker",
+      "location": "mesh:topology",
+      "fix": "비다양체 엣지를 병합·봉합하거나 단순화하라. 형태가 바뀌면 clay 단계로 돌아가라."
+    },
+    "mesh.loose_or_degenerate": {
+      "severity": "major",
+      "location": "mesh:loose_degenerate",
+      "fix": "떠 있는 엣지·면적 0인 면을 삭제하고 재계산하라."
+    },
+    "mesh.audit_binding": {
+      "severity": "blocker",
+      "location": "audit:binding",
+      "fix": "GLB를 다시 익스포트해 audit.json을 새 sha로 봉인하라(사이드카 위조·불일치 차단)."
+    },
+    "ground.z_min": {
+      "severity": "major",
+      "location": "ground:z_min",
+      "fix": "월드 바닥에 오브젝트를 접지시켜라(z_min ≈ 0, 또는 ground_mode=floating)."
+    },
+    "render.views": {
+      "severity": "blocker",
+      "location": "render:views",
+      "fix": "front·side·top·three_quarter 4장을 모두 렌더하라."
+    },
+    "render.view_size": {
+      "severity": "major",
+      "location": "render:size",
+      "fix": "4방향 렌더를 정확히 768×576으로 맞춰라."
+    },
+    "render.hero": {
+      "severity": "blocker",
+      "location": "render:hero",
+      "fix": "1200×900 히어로 렌더를 출력하라."
+    },
+    "render.not_blank": {
+      "severity": "blocker",
+      "location": "render:blank",
+      "fix": "카메라 프레이밍과 조명을 점검해 피사체가 화면에 보이게 하라."
+    }
+  },
+  "default": {
+    "severity": "minor",
+    "location": "gate",
+    "fix": "게이트 지적을 확인하고 수정하라."
+  }
+}

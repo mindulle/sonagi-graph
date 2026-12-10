@@ -18,7 +18,8 @@
     "entry_pack": "./graphs/entry_pack_graph.py:graph",
     "taste_distill": "./graphs/taste_distill_graph.py:graph",
     "design_critique": "./graphs/design_critique_graph.py:graph",
-    "fact_verification": "./graphs/fact_verification_graph.py:graph"
+    "fact_verification": "./graphs/fact_verification_graph.py:graph",
+    "scene3d_craft": "./graphs/scene3d_craft_graph.py:graph"
   },
   "dockerfile_lines": [
     "RUN apt-get update && apt-get install -y --no-install-recommends openssh-client rsync fonts-nanum ghostscript poppler-utils chromium && rm -rf /var/lib/apt/lists/*"

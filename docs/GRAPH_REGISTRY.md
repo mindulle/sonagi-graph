@@ -1,10 +1,10 @@
 # Graph Registry — 정비 인벤토리 (P0)
 
-> 목적: 15개 그래프를 **유지·통합·폐기**로 분류하고, 어디서 무엇을 흡수할지 고정한다.
+> 목적: 16개 그래프를 **유지·통합·폐기**로 분류하고, 어디서 무엇을 흡수할지 고정한다.
 > 이 문서가 P1(core)·P2(검증)·P3(마이그레이션)의 기준표다.
 
 - 최초 작성: 2026-11-25
-- 대상: `graphs/*_graph.py` 15개, `scripts/` 5개
+- 대상: `graphs/*_graph.py` 16개, `scripts/` 5개
 - 원칙: **반복되는 일은 그래프, 한 번짜리는 스크립트 — 단 스크립트도 core 위에서.**
 
 ---
@@ -30,10 +30,11 @@
 | `package_series` | 3건 배치 납품 | 4 | 0 | ✅ | **MERGE (조건부)** | brand profile의 배치 모드로 흡수 |
 | `spike_test` | 스파이크 | 2 | 0 | ❌ | **DELETE** | 등록 해제 |
 | `fact_verification` | 원자 주장 인벤토리(F1) → 초안 가린 독립 검증(F2) → CRAG 웹 라우팅·SAFE 후속(F3) | 13 | 0 | ✅ | **KEEP** | F3 완료 — 모델 역할 env만 바꾸면 2티어 교체 |
+| `scene3d_craft` | Thinking in Blender 4단계 HITL(clay→camera→materials→lighting+GLB) + 4뷰 VLM 비평 | 12 | 0 | ✅ | **KEEP** | PR 2 (#172) — gp66 러너·게이트(#173) 위에 상태·HITL·비평 |
 
 ### 판정 요약
 
-- KEEP: 11 (그중 1순위 3개)
+- KEEP: 12 (그중 1순위 3개)
 - MERGE: 3 (`asset_craft`, `logo_design`, `package_series`)
 - DELETE: 1 (`spike_test`)
 
@@ -494,3 +495,97 @@ env·spec 우선순위만 해석하는 정적 배치가 맞다(설계안 §7).
 
 `searxng_url`을 생략하면 `SEARXNG_URL`을 읽는다. 둘 다 없으면 웹은
 `unavailable`로 끝난다(`core_env` 기본값 `localhost:8080`을 조용히 쓰지 않는다).
+
+---
+
+## 11. SceneCraft 4단계 HITL 그래프 (#172 / PR 2)
+
+`scene3d_craft`는 PR 1(#173)의 `blender_runner`·`scene3d_audit` 라이브러리를
+**상태·HITL·비평**으로 감싼 그래프다. 라이브러리는 그대로 재사용하며 새 3D 코드를
+발명하지 않는다. 등록은 `langgraph.json`의 `scene3d_craft` 한 줄이고, 그래프 수는
+15 → 16이다(이 표·`AGENTS.md`·`README.md`·`test_container_tooling.py`가 같이 움직인다).
+
+### 11.1 흐름과 2-stop HITL
+
+```
+prepare_brief → stage1_clay → critique_clay → clay_gate → clay_hitl ◀1
+  → stage2_camera → stage3_materials → stage4_lighting_and_glb
+  → critique_final → delivery_gate → final_hitl ◀2 → write_artifacts → END
+```
+
+- `clay_hitl` **형태 잠금**이 먼저다. 4뷰 클레이는 13초대라 형태 반복이 싸고,
+  형태가 틀리면 카메라·재질·조명 3스테이지를 전부 버린다.
+- `final_hitl`은 비가역 결정(납품 파일 확정·매니페스트 기록) 직전 한 번이다.
+- `clay_gate`/`delivery_gate`가 `interrupt_before` **전에** `options`·`digest`를
+  state에 쓴다. 이 1줄 게이트가 없으면 "멈췄는데 아무것도 안 보인다".
+
+| 모드 | `interrupt_before` | 용도 |
+| --- | --- | --- |
+| `normal`(기본) | `["clay_hitl", "final_hitl"]` | 서버 정본 `graph` |
+| `strict` | `["clay_hitl", "stage3_materials", "final_hitl"]` | 카메라 확인 1회 추가 |
+| `auto` | `[]` (컴파일 시) | 데모·내부 프리뷰. 게이트만 결정론 통과 |
+
+`hitl="auto"`는 컴파일 시점에 인터럽트를 없애야 하므로
+`build_scene3d_craft_graph(interrupt_before=[])`로 빌드한다. 모듈 정본 `graph`는
+normal(2-stop)이다.
+
+### 11.2 재개 규약
+
+```bash
+python3 scripts/graph_cli.py run scene3d_craft --input \
+  '{"brief":"건축 조각 — 콘크리트 파빌리온","spec":{"domain":"architectural_sculpture","profile":"hero"}}' \
+  --wait --timeout 900
+# next=["clay_hitl"] → 승인
+python3 scripts/graph_cli.py approve <thread_id> --graph scene3d_craft \
+  --values '{"approval_status":"approved","selection":["clay"]}' --wait --timeout 900
+# next=["final_hitl"] → 승인
+python3 scripts/graph_cli.py approve <thread_id> --graph scene3d_craft \
+  --values '{"approval_status":"approved","selection":["deliver"]}' --wait
+```
+
+- 승인값에 `digest`를 **넣지 않는다**. 넣으면 `hitl.check`의 stale 비교가 무력화된다.
+- 거절(`approval_status="rejected"`)이면 `END`로 끝나고 `write_artifacts`는 실행되지
+  않는다(`status="rejected"`, 매니페스트 0건).
+- 승인 재개 시 `hitl.check`가 현재 지문을 다시 계산한다. 렌더/GLB가 사라지거나
+  바뀌었으면 `stale`로 끝나고 조용히 승인하지 않는다.
+
+### 11.3 4뷰 VLM 비평과 폴백
+
+- `critique_clay`/`critique_final`은 `design_critique_graph`의 이미지 블록
+  (`image_content_blocks`·`attach_image_blocks`)과 `CritiqueFinding`(severity/location/fix,
+  점수 없음), `zoom_patches.crop_patches`를 재사용한다. 위치 접두는 뷰 이름이다.
+- `skip_llm=true`면 `critique_rules.json`이 감사 실패 행을 findings로 승격한다
+  (`rules_only`, `reason="skip_llm"`).
+- `spec.vision=false` 또는 비전 미지원 400/415 오류면 예외를 올리지 않고
+  `rules_only`로 폴백하고 `reason="vision_unavailable"`을 남긴다. 게이트는 항상
+  숫자로 돌고 LLM은 additive 의견만 낸다.
+
+### 11.4 모델 배정 (정적 2티어)
+
+| 역할 | 노드 | env | 티어 |
+| --- | --- | --- | --- |
+| `brief` | `prepare_brief`(도메인 누락 시) | `SCENE3D_BRIEF_LLM_MODEL` | 저가 텍스트 |
+| `critique` | `critique_clay`, `critique_final` | `SCENE3D_CRITIQUE_LLM_MODEL` | 상위 비전 |
+
+우선순위: `spec.model_roles[role]` → 역할 env → `SCENE3D_LLM_MODEL` →
+`SONAGI_LLM_MODEL` → 기본값. 사용한 모델명은 `manifest.meta.model_roles_used`에 남는다.
+
+### 11.5 매니페스트
+
+`write_artifacts`는 `core/artifacts`로 `manifest.json`을 쓴다. 기록 항목:
+`blender_version`, `templates` sha256, `model_roles_used`, `hitl` 모드, `gates`
+(clay+deliver, `group` 포함), `commands`(스테이지→템플릿 요약), `consumer.json`,
+`warnings`, `critique`. `manifest_digest`는 실행별 잡음을 빼므로 L3 결정론 비교에
+쓴다 — **픽셀 해시는 비교하지 않는다**(Cycles/OIDN/Blender 버전 의존).
+
+### 11.6 검증
+
+```bash
+python3 scripts/check_graph_rules.py
+python3 -m pytest test_scene3d_craft.py test_container_tooling.py -q
+python3 -m pytest test_scene3d_craft.py test_container_tooling.py test_glb_audit.py \
+  test_scene3d_audit.py test_gpu_host.py test_blender_runner.py test_visual_hybrid.py -q
+```
+
+모든 3D 테스트는 목 러너(`FakeGpu`)·PIL 합성 PNG·합성 Draco GLB·`fake_chat_model`만
+쓴다. CI에는 GPU·Blender·SSH·LLM 호출이 0이다.

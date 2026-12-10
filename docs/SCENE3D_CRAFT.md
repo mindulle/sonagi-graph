@@ -1,14 +1,16 @@
-# SCENE3D_CRAFT — gp66 온디맨드 3D 검수 (Phase 2 · PR 1)
+# SCENE3D_CRAFT — gp66 온디맨드 3D 검수 (Phase 2 · PR 1 + PR 2)
 
 > 대상: `graphs/adapters/{gpu_host,blender_runner,glb_audit,scene3d_audit}.py`,
-> `graphs/config/scene3d/`, `scripts/expiring/gp66_scene3d_probe.py`.
-> 이 문서의 §1~4는 **PR 1(라이브러리)** 범위다. `scene3d_craft` 그래프·HITL·VLM
+> `graphs/scene3d_craft_graph.py`, `graphs/config/scene3d/`,
+> `scripts/expiring/gp66_scene3d_probe.py`.
+> §1~4는 **PR 1(라이브러리)** 범위다. `scene3d_craft` 그래프·HITL·VLM
 > 비평(PR 2, #172)은 §5~8에서 다룬다.
 
 ## 1. 범위와 경계
 
-PR 1은 **그래프 없이 쓰는 3D 감사 라이브러리**다. `langgraph.json`은 건드리지
-않는다(등록 그래프 15개 유지). 사람은 `scripts/expiring/gp66_scene3d_probe.py`
+PR 1은 **그래프 없이 쓰는 3D 감사 라이브러리**다. PR 1 시점에는 `langgraph.json`을
+건드리지 않았고(등록 그래프 15개), PR 2(#172)가 `scene3d_craft`를 등록해 16개가
+된다. 사람은 `scripts/expiring/gp66_scene3d_probe.py`
 또는 `blender_runner.run_pipeline()`으로 4스테이지를 돌리고 `scene3d_audit.evaluate()`
 로 판정을 받는다.
 
@@ -153,3 +155,119 @@ python3 -m pytest test_visual_hybrid.py test_mockups.py test_container_tooling.p
 python3 scripts/expiring/gp66_scene3d_probe.py --guard-only
 python3 scripts/expiring/gp66_scene3d_probe.py --domain geometric_exhibition --out /tmp/scene3d-probe
 ```
+
+---
+
+## 5. `scene3d_craft` 그래프 — 4단계 강제 분리 + 2-stop HITL (PR 2, #172)
+
+PR 1의 라이브러리(`blender_runner`·`scene3d_audit`)를 상태·HITL·비평으로 감싼
+그래프다. 등록은 `langgraph.json`의 `scene3d_craft`(등록 그래프 16개)다.
+
+```
+START
+ └ prepare_brief      도메인 가드레일 + 폐쇄 어휘 scene_spec 정규화 + 파이썬 거부
+   └ stage1_clay      형태만 — 4뷰 클레이 렌더 + bmesh 감사
+     └ critique_clay  4뷰 VLM 비평 또는 rules_only
+       └ clay_gate    options·digest 기록
+         └ clay_hitl ◀══ INTERRUPT 1 (형태 잠금)
+           └ stage2_camera
+             └ stage3_materials
+               └ stage4_lighting_and_glb   3점 조명 + 1200×900 히어로 + Draco GLB
+                 └ critique_final          4뷰+히어로 VLM 또는 rules_only
+                   └ delivery_gate         options·digest(glb+렌더 sha)
+                     └ final_hitl  ◀══ INTERRUPT 2 (납품 승인)
+                       └ write_artifacts   core/artifacts 매니페스트
+                         └ END
+```
+
+- `prepare_brief`는 입구 가드레일이다. `domains.json`의 `reject_terms`(인물·사람·
+  캐릭터·human·character…)를 13초를 쓰기 전에 거른다. `spec.allow_organic_character=true`
+  면 경고만 남기고 통과한다. state에 파이썬 코드 문자열(`import bpy`, `exec(` …)이
+  들어오면 `scope.python_not_allowed`로 멈춘다.
+- `clay_gate`/`delivery_gate`는 `interrupt_before` **전에** `options`·`digest`를
+  state에 쓴다. 사람이 멈춘 지점에서 바로 선택지를 볼 수 있게 하는 1줄 노드다.
+- `write_artifacts`는 승인 뒤에만 도달한다. `manifest.json`에 `blender_version`,
+  `templates` sha256, `model_roles_used`, `hitl` 모드, `gates`, `commands`,
+  `consumer.json` 요약을 남긴다.
+
+### 5.1 HITL 모드
+
+| 모드 | `interrupt_before` | 용도 |
+| --- | --- | --- |
+| `normal`(기본) | `["clay_hitl", "final_hitl"]` | 서버 정본 |
+| `strict` | `["clay_hitl", "stage3_materials", "final_hitl"]` | 카메라 확인 1회 추가 |
+| `auto` | `[]` | 데모·내부 프리뷰. `build_scene3d_craft_graph(interrupt_before=[])` |
+
+`hitl="auto"`는 컴파일 시점에 인터럽트를 없애야 한다(모듈 정본 `graph`는 normal).
+auto 실행도 매니페스트에 `hitl="auto"`를 남겨 "누가 승인했는지"를 사라지게 하지 않는다.
+
+## 6. HITL 재개 명령
+
+재개 규약은 `interrupt_before` + `update_state` + `input:None`이다. 승인값에
+`digest`를 넣지 않는다(넣으면 stale 검사가 무력화된다).
+
+```bash
+# 1) 실행 → clay_hitl에서 멈춤
+python3 scripts/graph_cli.py run scene3d_craft --input \
+  '{"brief":"건축 조각 — 차분한 콘크리트 파빌리온","spec":{"domain":"architectural_sculpture","profile":"hero"}}' \
+  --wait --timeout 900
+
+# 2) 형태 잠금 승인 → final_hitl에서 멈춤
+python3 scripts/graph_cli.py approve <thread_id> --graph scene3d_craft \
+  --values '{"approval_status":"approved","selection":["clay"]}' --wait --timeout 900
+
+# 3) 납품 승인 → write_artifacts → END
+python3 scripts/graph_cli.py approve <thread_id> --graph scene3d_craft \
+  --values '{"approval_status":"approved","selection":["deliver"]}' --wait
+
+python3 scripts/graph_cli.py show <thread_id>
+```
+
+- 거절: `--values '{"approval_status":"rejected","reason":"형태 불량"}'` → `END`,
+  `status="rejected"`, 매니페스트 0건.
+- stale: 멈춘 사이 렌더/GLB가 사라지거나 바뀌면 `hitl.check`가 현재 지문을 다시
+  계산해 `stale`로 끝낸다. 조용히 승인하지 않는다.
+
+## 7. VLM 4뷰 비평과 폴백
+
+- `critique_clay`(4뷰) · `critique_final`(4뷰+히어로+선택적 확대 패치)는
+  `design_critique_graph`의 이미지 블록(`image_content_blocks`·`attach_image_blocks`)과
+  `CritiqueFinding`(severity/location/fix, **점수 없음**), `zoom_patches.crop_patches`를
+  재사용한다. `location` 접두는 `front:`·`side:`·`top:`·`three_quarter:`·`hero:`다.
+- `skip_llm=true`면 LLM을 부르지 않고 `critique_rules.json`이 감사 실패(error) 행을
+  findings로 승격한다(`rules_only`, `reason="skip_llm"`).
+- `spec.vision=false`거나 호출이 이미지 미지원 400/415 오류로 실패하면 **예외를
+  올리지 않고** `rules_only`로 폴백하고 `reason="vision_unavailable"`을 남긴다.
+  게이트는 항상 숫자로 돌고 LLM은 additive 의견만 낸다 — 비평이 게이트를 뒤집지 않는다.
+
+| 역할 | 노드 | env | 티어 |
+| --- | --- | --- | --- |
+| `brief` | `prepare_brief`(도메인 누락 시) | `SCENE3D_BRIEF_LLM_MODEL` | 저가 텍스트 |
+| `critique` | `critique_clay`, `critique_final` | `SCENE3D_CRITIQUE_LLM_MODEL` | 상위 비전 |
+
+우선순위: `spec.model_roles[role]` → 역할 env → `SCENE3D_LLM_MODEL` →
+`SONAGI_LLM_MODEL` → 기본값. 실제 사용 모델은 `manifest.meta.model_roles_used`에 남는다.
+
+## 8. `artisan`(사람 작업자) 인계 지침
+
+1. `run scene3d_craft`가 `clay_hitl`에서 멈추면 `options[0].renders`의 4뷰와
+   `audit_summary`(삼각면·비다양체)를 먼저 본다. 형태가 틀리면 승인하지 말고
+   `rejected` + `reason`을 남기고 spec을 고쳐 새 실행을 낸다(부분 재개 금지).
+2. `final_hitl`에서 `delivery_gate.gates`가 전부 `ok`인지 확인하고 `consumer.json`의
+   `loader_hint`(DRACOLoader/IBL 필요 여부)를 웹 담당자에게 그대로 전달한다.
+   Blender 렌더가 예쁘다는 것이 Three.js 렌더를 보증하지 않는다.
+3. `manifest.json`의 `hitl` 모드가 `auto`면 외부 납품 전에 사람 검수를 한 번 더 둔다.
+4. L3 결정론은 **manifest/audit JSON**이지 픽셀 해시가 아니다. 렌더 픽셀은
+   Cycles/OIDN/Blender 버전에 따라 달라질 수 있음을 리뷰어에게 먼저 밝힌다.
+
+### 8.1 검증 명령
+
+```bash
+python3 scripts/check_graph_rules.py
+python3 -m pytest test_scene3d_craft.py test_container_tooling.py -q
+python3 -m pytest test_scene3d_craft.py test_container_tooling.py test_glb_audit.py \
+  test_scene3d_audit.py test_gpu_host.py test_blender_runner.py test_visual_hybrid.py -q
+```
+
+모든 3D 테스트는 100% 오프라인이다 — 목 러너(`FakeGpu`)·PIL 합성 PNG·합성 Draco
+GLB·`fake_chat_model`만 쓰고 GPU·Blender·SSH·LLM 호출은 0이다.
