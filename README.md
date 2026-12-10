@@ -25,7 +25,7 @@ Sonagi 생태계의 다양한 에이전틱 그래프(Agentic Graphs)를 정의�
 | `copywriting_craft` | `graphs/copywriting_craft_graph.py` | 클리셰 필터 → 오감 주입 → 카피 3안 | LLM (OpenAI 호환) | `hitl_checkpoint` 직전 |
 | `knowledge_harvester` | `graphs/knowledge_harvester_graph.py` | 공공 오픈 데이터 6곳 → 위키 카탈로그 | 공개 API (키 불필요) | – |
 | `source_verification` | `graphs/source_verification_graph.py` | SearXNG 검색 → LLM 신뢰도 심사 → 볼트 | 로컬 `SearXNG`, LLM (OpenAI 호환) | `loader` 직전 |
-| `fact_verification` | `graphs/fact_verification_graph.py` | 글 → 원자 주장 인벤토리(F1) → 초안을 가린 독립 검증(CoVe·F2) + 볼트 우선 검색. `skip_llm=true`면 결정론으로 끝까지 돈다 | LLM (OpenAI 호환, 선택), 볼트(`rg`) | `write_report` 직전 |
+| `fact_verification` | `graphs/fact_verification_graph.py` | 글 → 원자 주장 인벤토리(F1) → 초안을 가린 독립 검증(CoVe·F2) + CRAG 웹 라우팅·SAFE 후속 검색(F3) + 볼트 우선 검색. `skip_llm=true`면 결정론으로 끝까지 돈다 | LLM (OpenAI 호환, 선택), 볼트(`rg`), `SearXNG`(HTTP) | `write_report` 직전 |
 
 브랜드 마크·패키지 시리즈는 독립 그래프가 아니라 `entry_pack`의 `brand` profile
 (`spec.profile="brand"`)이다. 렌더·린트 파이프라인은 `graphs/adapters/assets.py`가,

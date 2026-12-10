@@ -29,7 +29,7 @@
 | `logo_design` | 로고 패키지 검증 (press 이후) | 10 | 1 | ✅ | **MERGE (조건부)** | `entry_pack` brand profile이 context_test·critic·print_prep 흡수 후 폐기 |
 | `package_series` | 3건 배치 납품 | 4 | 0 | ✅ | **MERGE (조건부)** | brand profile의 배치 모드로 흡수 |
 | `spike_test` | 스파이크 | 2 | 0 | ❌ | **DELETE** | 등록 해제 |
-| `fact_verification` | 원자 주장 인벤토리(F1) → 초안 가린 독립 검증(F2) | 10 | 0 | ✅ | **KEEP** | F3(웹 라우팅·2티어 모델) 추가 |
+| `fact_verification` | 원자 주장 인벤토리(F1) → 초안 가린 독립 검증(F2) → CRAG 웹 라우팅·SAFE 후속(F3) | 13 | 0 | ✅ | **KEEP** | F3 완료 — 모델 역할 env만 바꾸면 2티어 교체 |
 
 ### 판정 요약
 
@@ -414,3 +414,83 @@ v1 explore가 브리프에서 기하 프리미티브를 새로 그려 "범용 �
   자산 고유 규칙만 더한다(`load_ruleset`의 `extends` 병합). 축 정의는 `packs/*.json`이 소유한다.
 - 컨테이너 요구 도구(gs·pdffonts·chromium)는 §8.3 결정 변경으로 `langgraph.json`에 들어간다.
 - 컨테이너 요구 도구(gs·pdffonts·chromium)는 §8.3 결정 변경으로 `langgraph.json`에 들어간다.
+
+---
+
+## 9. fact_verification F3 — CRAG 웹 라우팅·예산·모델 역할 (GRAPH-165)
+
+`fact_verification`은 F1(주장 인벤토리)·F2(초안 가린 검증) 위에 F3를 얹는다.
+흐름은 `grade_retrieval` 뒤의 **CRAG 3분기**와, 1차 판정이 근거 부족일 때만
+도는 **SAFE 후속 검색(깊이 2)** 이다.
+
+### 9.1 CRAG 등급 → 다음 행동
+
+| 등급 | 의미 | 다음 행동 |
+| --- | --- | --- |
+| `correct` | 볼트 근거가 주장 핵심 요소를 직접 다룬다 | 웹 생략, `blind_verify` (검증은 생략하지 않는다) |
+| `ambiguous` | 주제는 겹치지만 핵심 요소가 빠졌다 | `retrieve_web` 1차 → `blind_verify` |
+| `incorrect` | 볼트에 무관·상충 근거만 있다 | `retrieve_web` 1차 → `blind_verify` |
+
+`allow_web=false`이거나 `SEARXNG_URL`이 없으면 웹을 건너뛰고 볼트 근거만으로
+판정한다. 웹 상태는 `summary.web_status`에 `ok`/`unavailable`/`disabled`로
+남긴다 — **검색 실패를 0건으로 위장하지 않는다**.
+
+### 9.2 정적 예산 (병렬 Send 경합 회피)
+
+`prepare`가 모든 상한을 미리 확정한다. 병렬 `Send`에서 공유 카운터를 감산하면
+슈퍼스텝 병합 전에는 같은 값을 보므로 폭주를 막지 못한다.
+
+| 키 | 값 | 의미 |
+| --- | --- | --- |
+| `max_llm_calls` | `2N + 2` | 문서당 웹 경로 LLM 상한(판정 N + 후속 N + 고정 2) |
+| `llm_total` | `4N + 2` | 실집행 상한(분해1 + 질의N + 등급N + 판정N + 후속N + 여유1) |
+| `max_web_calls` / `web_total` | `2N` | 웹 검색 총 상한(1차 + 후속) |
+| `max_web_per_claim` | `2` | 주장당 웹 검색 상한 |
+| `max_depth` | `2` | 최초 판정 1 + SAFE 재판정 1 |
+| `max_web_per_domain` | `2` | 웹 결과 도메인당 상한 |
+| `recursion_limit` | `4N + 10` | 호출자가 그래프 config로 넘길 권장 상한 |
+
+`N`은 `max_claims`(문서당 상한)다. 계약(`verify()`)은 `llm_total`·`web_total`·
+주장별 웹 상한·깊이 상한을 위반하면 실패한다.
+
+### 9.3 정적 2티어 모델 라우팅 (`graphs/llm.py::node_model`)
+
+동적 RouteLLM 라우터가 **아니다**. 토큰·비용 계측과 골드셋이 쌓이기 전에는
+env·spec 우선순위만 해석하는 정적 배치가 맞다(설계안 §7).
+
+| 역할 | 노드 | env | 티어 |
+| --- | --- | --- | --- |
+| `extract` | `decompose`, `plan_questions` | `FACTCHECK_EXTRACT_LLM_MODEL` | 저가/로컬 |
+| `grade` | `grade_retrieval` | `FACTCHECK_EXTRACT_LLM_MODEL` | 저가/로컬 |
+| `verify` | `blind_verify`, `reverify` | `FACTCHECK_VERIFY_LLM_MODEL` | 상위 |
+
+우선순위: `spec.model_roles[role]` → 역할 env → `FACT_VERIFICATION_LLM_MODEL`
+→ `SONAGI_LLM_MODEL` → 기본값. 아무것도 없으면 도입 전과 동일하게 동작한다
+(하위 호환). 실제 사용한 모델명은 `summary.model_roles_used`와 리포트 요약에 남는다.
+
+### 9.4 SAFE 후속 검색
+
+1차 `blind_verify`가 `NOT_ENOUGH_EVIDENCE`이고 `allow_web=true`, 깊이 < 2,
+주장별 웹 예산이 남으면 **주장 + 부족 사유 + `fact check`** 로 질의 1개를
+만들어 2차 웹 검색을 한다(초안은 넣지 않는다). `reverify`가 같은
+`blind_verify_node`로 1회 재판정하고, `compare`는 `depth`가 더 깊은 판정을
+채택한다. 재판정도 근거 부족이면 확정 — 더 파지 않는다.
+
+### 9.5 실행 예
+
+```json
+{
+  "draft": "2024년 국내 1위이며 배송은 12시간이다.",
+  "spec": {
+    "allow_web": true,
+    "max_claims": 20,
+    "max_web_per_claim": 2,
+    "model_roles": {"verify": "gpt-4o"},
+    "searxng_url": "http://host.docker.internal:8080",
+    "write_vault": false
+  }
+}
+```
+
+`searxng_url`을 생략하면 `SEARXNG_URL`을 읽는다. 둘 다 없으면 웹은
+`unavailable`로 끝난다(`core_env` 기본값 `localhost:8080`을 조용히 쓰지 않는다).

@@ -1,27 +1,35 @@
-"""fact_verification — 초안을 가린 독립 검증(CoVe) + 볼트 우선 검색 (GRAPH-164 / F2).
+"""fact_verification — 초안을 가린 독립 검증(CoVe) + CRAG 웹 라우팅 (GRAPH-165 / F3).
 
-설계 정본: 이슈의 fact-check 설계안 §3·§5·§11 PR B.
+설계 정본: 이슈의 fact-check 설계안 §3·§5·§6·§7·§11 PR C.
 
-F1의 결정론 주장 인벤토리 위에 **드래프트 블라인드 검증**을 얹는다. 핵심은
+F1의 결정론 주장 인벤토리 위에 **드래프트 블라인드 검증**을 얹고, F3에서
+**CRAG 3분기 라우팅**과 **SAFE 후속 검색(깊이 2)** 을 더한다. 핵심은
 "프롬프트에서 초안을 빼기"가 아니라 **노드가 초안을 볼 수 있는 경로 자체를
 없애는 것**이다. `blind_payload()`는 `{"claim", "evidence", "rules"}`만 담고,
 `Send("blind_verify", ...)`가 그 dict 하나만 노드 입력으로 넘긴다. 초안(draft)은
-payload에 없다 — 노드는 전역 상태도 보지 못한다.
+payload에 없다 — 노드는 전역 상태도 보지 못한다. 후속 검색 질의도 주장과
+빈틈만으로 만들며 초안을 넣지 않는다.
 
 흐름::
 
     START → prepare → decompose → plan_questions
           → (Send per claim) retrieve_vault → grade_retrieval
-          → (Send per claim) blind_verify → compare → compose_report
-          → hitl ─(interrupt_before write_report)→ write_report → END
+          → CRAG: correct → blind_verify
+                  ambiguous/incorrect + allow_web → retrieve_web → blind_verify
+          → followup(SAFE: NOT_ENOUGH + 예산) → reverify → compare
+          → compose_report → hitl ─(interrupt_before write_report)→ write_report → END
 
 가드레일
 --------
 - `graphs/**` 직접 `subprocess` 금지. 볼트 검색은 `graphs.adapters.retrieval`이
-  `graphs/core/exec.py`를 경유하고, 웹 경로는 F3(#165)의 일이다.
+  `graphs/core/exec.py`를 경유하고, 웹 검색은 같은 어댑터의 HTTP(`urllib`)만 쓴다.
+- 예산은 `prepare`에서 정적으로 확정한다. 병렬 `Send` 사이에서 공유 카운터를
+  감산하면 슈퍼스텝 병합 전에는 같은 값을 보므로 폭주를 막지 못한다. 각 노드는
+  자기 몫(주장)만 쓰고, 라우터는 미리 계산한 상한을 넘지 않는다.
 - 판정 후처리는 결정론이다: 인용이 근거 스니펫에 그대로 없으면 신뢰도를
   `low`로 강등하고, 지어낸 URL은 실제 수집 URL과의 교집합만 남긴다.
   `SUPPORTED`/`REFUTED`인데 URL이 없으면 `NOT_ENOUGH_EVIDENCE`로 강등한다.
+- 웹 검색 실패는 0건으로 위장하지 않는다(`web_status`: ok/unavailable/disabled).
 - 볼트 쓰기는 `spec.write_vault=true` + HITL 승인일 때만. 기본은 `false`.
 - 리포트에 시각·실행 ID를 넣지 않는다. 같은 입력 2회에 바이트 동일한
   `report_md`와 `manifest_digest()`가 나와야 한다(L3).
@@ -110,6 +118,7 @@ class Verdict(TypedDict):
     source_urls: List[str]
     rationale: str
     mode: str  # "llm" | "deterministic"
+    depth: int  # 1 = 최초 판정, 2 = SAFE 후속 재판정
 
 
 class FactCheckState(TypedDict, total=False):
@@ -215,6 +224,16 @@ DEFAULT_MIN_CLAIM_CHARS = 12
 DEFAULT_VAULT_LIMIT = 5
 DEFAULT_MAX_EVIDENCE = 6
 DEFAULT_MAX_QUERIES = 2
+DEFAULT_WEB_LIMIT = 3
+DEFAULT_MAX_WEB_PER_CLAIM = 2
+DEFAULT_MAX_DEPTH = 2
+DEFAULT_WEB_TIMEOUT = 6
+#: 한 주장에서 같은 도메인이 차지할 수 있는 웹 결과 상한.
+MAX_WEB_PER_DOMAIN = 2
+#: 후속(SAFE) 검색 질의 상한(문자).
+WEB_QUERY_CHARS = 160
+#: SAFE 후속 검색을 켜는 판정. 근거 부족일 때만 다시 판다.
+FOLLOWUP_LABEL = "NOT_ENOUGH_EVIDENCE"
 DEFAULT_SUPPORT_THRESHOLD = 0.6
 DEFAULT_REFUTE_THRESHOLD = 0.6
 DEFAULT_CORRECT_THRESHOLD = 0.6
@@ -860,9 +879,15 @@ def apply_verdict_guardrails(
 
 
 def verdict_rules(spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """`blind_verify`가 볼 수 있는 규칙 묶음. 초안·다른 주장은 들어가지 않는다."""
+    """`blind_verify`가 볼 수 있는 규칙 묶음. 초안·다른 주장은 들어가지 않는다.
+
+    `model_roles`는 실행별 모델 오버라이드(설정)일 뿐 초안이 아니다. payload
+    키 집합을 늘리지 않으려고 `rules` 안에 싣는다.
+    """
     limits = _thresholds_from(spec)
     spec = spec or {}
+    roles = spec.get("model_roles")
+    roles = dict(roles) if isinstance(roles, dict) else {}
     return {
         "text": list(VERDICT_RULES),
         "support_threshold": limits["support"],
@@ -870,18 +895,27 @@ def verdict_rules(spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "correct_threshold": limits["correct"],
         "ambiguous_threshold": limits["ambiguous"],
         "skip_llm": bool(spec.get("skip_llm", False)),
+        "model_roles": roles,
+        "pass": 1,
     }
 
 
 def blind_payload(
-    claim: Claim, evidence: List[Evidence], spec: Optional[Dict[str, Any]] = None
+    claim: Claim,
+    evidence: List[Evidence],
+    spec: Optional[Dict[str, Any]] = None,
+    *,
+    pass_index: int = 1,
 ) -> Dict[str, Any]:
     """`blind_verify` 노드가 볼 수 있는 **전부**.
 
     반환 키는 정확히 `{"claim", "evidence", "rules"}`다. `draft` 키를 넣지
     않으므로 `Send`로 이 dict만 받는 노드는 초안을 물리적으로 볼 수 없다.
-    임계값(`label_thresholds`)은 별도 `spec` 키 대신 `rules` 안에 실어, payload
-    키 집합을 이 셋으로 고정한다.
+    임계값(`label_thresholds`)과 모델 오버라이드·패스 번호는 별도 키 대신
+    `rules` 안에 실어, payload 키 집합을 이 셋으로 고정한다.
+
+    웹 근거가 섞이면 웹을 앞에 둔다 — CRAG 라우팅이 데려온 교정 근거가
+    `max_evidence` 절단에서 밀려나지 않게 하기 위해서다.
     """
     spec = spec or {}
     max_evidence = _as_int(
@@ -890,10 +924,16 @@ def blind_payload(
         low=1,
         high=20,
     )
+    rules = verdict_rules(spec)
+    rules["pass"] = max(1, int(pass_index))
+    items = [dict(item) for item in (evidence or [])]
+    web = [item for item in items if str(item.get("kind") or "") == "web"]
+    other = [item for item in items if str(item.get("kind") or "") != "web"]
+    ordered = (web + other)[:max_evidence]
     return {
         "claim": dict(claim),
-        "evidence": [dict(item) for item in (evidence or [])[:max_evidence]],
-        "rules": verdict_rules(spec),
+        "evidence": ordered,
+        "rules": rules,
     }
 
 
@@ -1025,6 +1065,38 @@ def resolve_spec(spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         low=1,
         high=4,
     )
+    resolved["web_limit"] = _as_int(
+        spec.get("web_limit", DEFAULT_WEB_LIMIT),
+        DEFAULT_WEB_LIMIT,
+        low=1,
+        high=10,
+    )
+    resolved["max_web_per_claim"] = _as_int(
+        spec.get("max_web_per_claim", DEFAULT_MAX_WEB_PER_CLAIM),
+        DEFAULT_MAX_WEB_PER_CLAIM,
+        low=0,
+        high=4,
+    )
+    resolved["max_depth"] = _as_int(
+        spec.get("max_depth", DEFAULT_MAX_DEPTH),
+        DEFAULT_MAX_DEPTH,
+        low=1,
+        high=2,
+    )
+    resolved["web_timeout"] = _as_int(
+        spec.get("web_timeout", DEFAULT_WEB_TIMEOUT),
+        DEFAULT_WEB_TIMEOUT,
+        low=1,
+        high=30,
+    )
+    # SEARXNG_URL이 없으면 웹은 `unavailable`이다. core_env의 기본값
+    # (http://localhost:8080)을 조용히 쓰지 않는다 — 실패를 0건으로 위장하지 않는다.
+    resolved["searxng_url"] = (
+        str(spec.get("searxng_url") or "").strip()
+        or (os.environ.get("SEARXNG_URL") or "").strip()
+    )
+    roles = spec.get("model_roles")
+    resolved["model_roles"] = dict(roles) if isinstance(roles, dict) else {}
     limits = _thresholds_from(spec)
     resolved["label_thresholds"] = {
         "support": limits["support"],
@@ -1035,6 +1107,28 @@ def resolve_spec(spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "ambiguous": limits["ambiguous"],
     }
     return resolved
+
+
+def web_status_for(spec: Dict[str, Any]) -> str:
+    """정적 웹 상태. `disabled`(허용 안 함) / `unavailable`(주소 없음) / `ok`(설정됨).
+
+    `unavailable`는 "검색해 봤는데 0건"과 다르다. 주소 자체가 없으면 호출하지
+    않고, 호출 실패는 `retrieve_web`이 다시 `unavailable`로 내린다.
+    """
+    if not bool(spec.get("allow_web")):
+        return retrieval.WEB_STATUS_DISABLED
+    if not str(spec.get("searxng_url") or "").strip():
+        return retrieval.WEB_STATUS_UNAVAILABLE
+    return retrieval.WEB_STATUS_OK
+
+
+def merge_web_status(current: str, new: str) -> str:
+    """웹 상태 병합. 한 번이라도 실패하면 `unavailable`, 꺼졌으면 `disabled`."""
+    if retrieval.WEB_STATUS_DISABLED in (current, new):
+        return retrieval.WEB_STATUS_DISABLED
+    if retrieval.WEB_STATUS_UNAVAILABLE in (current, new):
+        return retrieval.WEB_STATUS_UNAVAILABLE
+    return retrieval.WEB_STATUS_OK
 
 
 def prepare_node(state: FactCheckState) -> Dict[str, Any]:
@@ -1075,18 +1169,44 @@ def prepare_node(state: FactCheckState) -> Dict[str, Any]:
     # 정적 예산 — 병렬 Send에서 공유 카운터를 감산하지 않는다(경합).
     # 상한은 prepare에서 확정하고 각 노드는 자기 몫만 쓴다.
     skip_llm = bool(resolved.get("skip_llm"))
-    llm_total = 0 if skip_llm else 1 + 3 * max_claims
+    allow_web = bool(resolved.get("allow_web"))
+    max_web_per_claim = int(resolved["max_web_per_claim"])
+    max_depth = int(resolved["max_depth"])
+    web_limit = int(resolved["web_limit"])
+    web_status = web_status_for(resolved)
+    # 명세(GRAPH-165): 문서당 LLM 상한 2N+2, 웹 상한 2N, 주장별 웹 2회, 깊이 2.
+    max_llm_calls = 2 * max_claims + 2
+    max_web_calls = 2 * max_claims
+    # 실제 집행 상한은 분해1 + 질의N + 등급N + 판정N + 후속판정N + 여유1.
+    # (max_llm_calls는 웹 경로의 명세 상한, llm_total은 그래프 전체 집행 상한.)
+    llm_total = 0 if skip_llm else 4 * max_claims + 2
     budget = {
         "max_claims": max_claims,
         "min_claim_chars": min_claim_chars,
         "vault_limit": int(resolved["vault_limit"]),
         "max_evidence": int(resolved["max_evidence"]),
         "max_queries_per_claim": int(resolved["max_queries_per_claim"]),
+        "max_llm_calls": max_llm_calls,
+        "max_web_calls": max_web_calls,
+        "max_web_per_claim": max_web_per_claim,
+        "max_depth": max_depth,
+        "web_limit": web_limit,
+        "max_web_per_domain": MAX_WEB_PER_DOMAIN,
         "llm_total": llm_total,
+        "web_total": 0
+        if (not allow_web or web_status == retrieval.WEB_STATUS_DISABLED)
+        else max_web_calls,
+        "recursion_limit": 4 * max_claims + 10,
         "vault_query_total": max_claims * int(resolved["max_queries_per_claim"]),
     }
 
     summary = dict(state.get("summary") or {})
+    try:  # 모델 역할 배치를 리포트 헤더에 남긴다(네트워크 없음, env 해석만).
+        from graphs.llm import resolve_model_roles
+
+        model_roles_used = resolve_model_roles(overrides=resolved.get("model_roles"))
+    except Exception:  # noqa: BLE001 — LLM 패키지가 없어도 예산·결정론 경로는 돈다.
+        model_roles_used = {}
     summary.update(
         {
             "source_chars": len(normalized),
@@ -1096,8 +1216,13 @@ def prepare_node(state: FactCheckState) -> Dict[str, Any]:
             "llm_calls": 0,
             "vault_queries": 0,
             "skip_llm": skip_llm,
-            "allow_web": bool(resolved.get("allow_web")),
+            "allow_web": allow_web,
             "write_vault": bool(resolved.get("write_vault")),
+            "web_status": web_status,
+            "web_calls_by_claim": {},
+            "followup_claims": [],
+            "max_depth": max_depth,
+            "model_roles_used": model_roles_used,
         }
     )
     return {
@@ -1126,11 +1251,13 @@ DECOMPOSE_PROMPT = (
 )
 
 
-def _llm_raw_claims(draft: str) -> Tuple[List[Dict[str, Any]], bool]:
+def _llm_raw_claims(
+    draft: str, roles: Optional[Dict[str, Any]] = None
+) -> Tuple[List[Dict[str, Any]], bool]:
     """LLM 분해 1회. 실패하면 `(빈 목록, False)` — 호출자가 결정론으로 폴백한다."""
     from langchain_core.prompts import ChatPromptTemplate
 
-    from graphs.llm import chat_model
+    from graphs.llm import node_model
 
     prompt = ChatPromptTemplate.from_messages(
         [
@@ -1138,8 +1265,9 @@ def _llm_raw_claims(draft: str) -> Tuple[List[Dict[str, Any]], bool]:
             ("user", "본문:\n{draft}"),
         ]
     )
-    llm = chat_model(
-        "FACTCHECK_EXTRACT_LLM_MODEL",
+    llm = node_model(
+        "extract",
+        overrides=roles,
         temperature=0,
         timeout=45,
         max_retries=1,
@@ -1185,7 +1313,9 @@ def decompose_node(state: FactCheckState) -> Dict[str, Any]:
     if not skip_llm:
         llm_calls = 1
         try:
-            raw_claims, _ok = _llm_raw_claims(draft)
+            raw_claims, _ok = _llm_raw_claims(
+                draft, spec.get("model_roles") if isinstance(spec, dict) else None
+            )
         except Exception as exc:  # noqa: BLE001 — 분해 실패는 결정론 폴백으로 흡수
             fallback = True
             raw_claims = []
@@ -1242,17 +1372,20 @@ PLAN_PROMPT = (
 )
 
 
-def _llm_plan_queries(claim_text: str) -> List[str]:
+def _llm_plan_queries(
+    claim_text: str, roles: Optional[Dict[str, Any]] = None
+) -> List[str]:
     """주장 하나 → 검색 질의. **주장 텍스트만** 프롬프트로 넘긴다."""
     from langchain_core.prompts import ChatPromptTemplate
 
-    from graphs.llm import chat_model
+    from graphs.llm import node_model
 
     prompt = ChatPromptTemplate.from_messages(
         [("system", PLAN_PROMPT), ("user", "주장: {claim}")]
     )
-    llm = chat_model(
-        "FACTCHECK_EXTRACT_LLM_MODEL",
+    llm = node_model(
+        "extract",
+        overrides=roles,
         temperature=0,
         timeout=30,
         max_retries=0,
@@ -1338,7 +1471,8 @@ def plan_questions_node(state: FactCheckState) -> Dict[str, Any]:
         if not skip_llm:
             llm_calls += 1
             try:
-                queries = _clean_queries(_llm_plan_queries(claim_text), limit)
+                roles = spec.get("model_roles") if isinstance(spec, dict) else None
+                queries = _clean_queries(_llm_plan_queries(claim_text, roles), limit)
             except Exception as exc:  # noqa: BLE001 — 질의 생성 실패는 결정론 폴백
                 note = f"{type(exc).__name__}: {str(exc)[:160]}"
                 queries = []
@@ -1428,10 +1562,12 @@ GRADE_PROMPT = (
 )
 
 
-def _llm_grade(claim: Claim, evidence: List[Evidence]) -> Dict[str, Any]:
+def _llm_grade(
+    claim: Claim, evidence: List[Evidence], roles: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     from langchain_core.prompts import ChatPromptTemplate
 
-    from graphs.llm import chat_model
+    from graphs.llm import node_model
 
     evidence_text = _format_evidence(evidence)
     prompt = ChatPromptTemplate.from_messages(
@@ -1440,8 +1576,9 @@ def _llm_grade(claim: Claim, evidence: List[Evidence]) -> Dict[str, Any]:
             ("user", "주장: {claim}\n\n볼트 근거:\n{evidence}"),
         ]
     )
-    llm = chat_model(
-        "FACTCHECK_EXTRACT_LLM_MODEL",
+    llm = node_model(
+        "grade",
+        overrides=roles,
         temperature=0,
         timeout=30,
         max_retries=0,
@@ -1524,7 +1661,8 @@ def grade_retrieval_node(state: FactCheckState) -> Dict[str, Any]:
             continue
         llm_calls += 1
         try:
-            payload = _llm_grade(claim, items)
+            roles = spec.get("model_roles") if isinstance(spec, dict) else None
+            payload = _llm_grade(claim, items, roles)
             grades.append(_grade_from_payload(payload, claim_id, limits))
         except Exception as exc:  # noqa: BLE001 — 등급 실패는 결정론 폴백
             note = f"{type(exc).__name__}: {str(exc)[:160]}"
@@ -1551,6 +1689,278 @@ def grade_retrieval_node(state: FactCheckState) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# 10b. retrieve_web — CRAG 3분기 웹 보강 (HTTP만, 1차 패스)
+# ---------------------------------------------------------------------------
+
+
+def _web_search(query: str, spec: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
+    """그래프의 웹 검색 단일 창구. 테스트는 `retrieval.web_search`만 바꾼다."""
+    limit = _as_int(
+        spec.get("web_limit", DEFAULT_WEB_LIMIT),
+        DEFAULT_WEB_LIMIT,
+        low=1,
+        high=10,
+    )
+    timeout = _as_int(
+        spec.get("web_timeout", DEFAULT_WEB_TIMEOUT),
+        DEFAULT_WEB_TIMEOUT,
+        low=1,
+        high=30,
+    )
+    return retrieval.web_search(
+        query,
+        searxng_url=str(spec.get("searxng_url") or ""),
+        limit=limit,
+        timeout=timeout,
+    )
+
+
+def _web_query_for_claim(claim: Claim, questions: Dict[str, List[str]]) -> str:
+    """주장 하나의 1차 웹 질의. 계획된 첫 질의 → 결정론 핵심어 순."""
+    claim_id = str(claim.get("id") or "")
+    for query in questions.get(claim_id) or []:
+        cleaned = _WHITESPACE.sub(" ", str(query or "")).strip()
+        if cleaned:
+            return cleaned[:WEB_QUERY_CHARS]
+    fallback = deterministic_queries(str(claim.get("text") or ""), 1)
+    return (fallback[0] if fallback else "")[:WEB_QUERY_CHARS]
+
+
+def _tag_web_evidence(
+    items: List[Dict[str, Any]], claim_id: str
+) -> List[Dict[str, Any]]:
+    """웹 결과에 claim_id를 붙이고 도메인 캡·중복 제거를 적용한다."""
+    rows: List[Dict[str, Any]] = []
+    for item in retrieval.cap_per_domain(items, cap=MAX_WEB_PER_DOMAIN):
+        row = dict(item)
+        row["claim_id"] = claim_id
+        rows.append(row)
+    return rows
+
+
+def dedupe_claim_evidence(
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """주장 단위 중복 제거 — 같은 URL이 여러 주장을 지지할 수 있다."""
+    seen: set[Tuple[str, str]] = set()
+    result: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        key = (
+            str(row.get("claim_id") or ""),
+            retrieval.canonical_url(str(row.get("url") or "")),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(dict(row))
+    return result
+
+
+def claims_needing_web(state: FactCheckState) -> List[str]:
+    """CRAG 라우팅: 볼트 등급이 `correct`가 아니고 웹 예산이 남은 주장.
+
+    `correct`는 웹을 생략한다(볼트가 정본은 아니므로 검증 자체는 생략하지
+    않는다 — 웹만 건너뛴다). 웹이 꺼졌거나 주소가 없으면 빈 목록이다.
+    """
+    claims = state.get("claims") or []
+    grades = state.get("grades") or []
+    spec = state.get("spec") or {}
+    budget = state.get("budget") or {}
+    summary = state.get("summary") or {}
+    if not bool(spec.get("allow_web")):
+        return []
+    if web_status_for(spec) in (
+        retrieval.WEB_STATUS_DISABLED,
+        retrieval.WEB_STATUS_UNAVAILABLE,
+    ):
+        return []
+
+    grade_by = {str(item.get("claim_id") or ""): item for item in grades}
+    used_by = summary.get("web_calls_by_claim") or {}
+    per_claim = int(
+        budget.get("max_web_per_claim", DEFAULT_MAX_WEB_PER_CLAIM)
+        or DEFAULT_MAX_WEB_PER_CLAIM
+    )
+    max_calls = int(budget.get("web_total") or 0)
+    remaining = max(0, max_calls - int(summary.get("web_calls") or 0))
+
+    needed: List[str] = []
+    for claim in claims:
+        claim_id = str(claim.get("id") or "")
+        if str((grade_by.get(claim_id) or {}).get("grade") or "") == "correct":
+            continue
+        if int(used_by.get(claim_id, 0)) >= per_claim:
+            continue
+        if len(needed) >= remaining:
+            break
+        needed.append(claim_id)
+    return needed
+
+
+def retrieve_web_node(state: FactCheckState) -> Dict[str, Any]:
+    """`ambiguous`/`incorrect` 주장만 웹으로 보강한다(1차, 주장당 1질의).
+
+    예산은 `prepare`가 확정한 `web_total`·`max_web_per_claim`을 그대로 쓴다.
+    실패는 `web_status="unavailable"`로 남기고, 결과 0건과 구분한다.
+    """
+    claims = state.get("claims") or []
+    questions = state.get("questions") or {}
+    spec = state.get("spec") or {}
+    budget = state.get("budget") or {}
+    summary = dict(state.get("summary") or {})
+
+    needed = set(claims_needing_web(state))
+    max_calls = int(budget.get("web_total") or 0)
+    used = int(summary.get("web_calls") or 0)
+    used_by = dict(summary.get("web_calls_by_claim") or {})
+    status = str(summary.get("web_status") or web_status_for(spec))
+
+    collected: List[Dict[str, Any]] = []
+    for claim in claims:
+        claim_id = str(claim.get("id") or "")
+        if claim_id not in needed:
+            continue
+        if used >= max_calls:
+            break
+        query = _web_query_for_claim(claim, questions)
+        if not query:
+            continue
+        try:
+            items, new_status = _web_search(query, spec)
+        except Exception:  # noqa: BLE001 — 검색 실패는 0건이 아니라 unavailable
+            items, new_status = [], retrieval.WEB_STATUS_UNAVAILABLE
+        used += 1
+        status = merge_web_status(status, new_status)
+        used_by[claim_id] = int(used_by.get(claim_id, 0)) + 1
+        collected.extend(_tag_web_evidence(items, claim_id))
+
+    summary.update(
+        {
+            "web_calls": used,
+            "web_status": status,
+            "web_calls_by_claim": used_by,
+            "web_claims": len(needed),
+        }
+    )
+    return {
+        "evidence": dedupe_claim_evidence(collected),
+        "summary": summary,
+        "status": "web_retrieved" if needed else state.get("status"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 10c. followup — SAFE 후속 검색 (NOT_ENOUGH만, 깊이 2에서 정지)
+# ---------------------------------------------------------------------------
+
+
+def refined_followup_query(
+    claim: Claim, verdict: Optional[Dict[str, Any]] = None
+) -> str:
+    """후속 검색 질의 1개. **초안을 넣지 않는다** — 주장 + 부족 사유만."""
+    text = _WHITESPACE.sub(" ", str(claim.get("text") or "")).strip()
+    if not text:
+        return ""
+    gap = _WHITESPACE.sub(" ", str((verdict or {}).get("rationale") or "")).strip()
+    query = f"{text} {gap}".strip() if gap else text
+    query = f"{query} fact check"
+    return query[:WEB_QUERY_CHARS]
+
+
+def followup_node(state: FactCheckState) -> Dict[str, Any]:
+    """SAFE: 1차 판정이 `NOT_ENOUGH_EVIDENCE`인 주장만 2차 웹 검색한다.
+
+    조건: `allow_web` + 웹 사용 가능 + `depth < max_depth` + 주장별 웹 예산
+    잔여 + 전체 웹 예산 잔여. 재판정은 별도 `reverify` 노드가 1회만 한다.
+    """
+    claims = state.get("claims") or []
+    verdicts = state.get("verdicts") or []
+    spec = state.get("spec") or {}
+    budget = state.get("budget") or {}
+    summary = dict(state.get("summary") or {})
+    summary["followup_claims"] = []
+
+    allow_web = bool(spec.get("allow_web"))
+    status = str(summary.get("web_status") or web_status_for(spec))
+    max_depth = int(budget.get("max_depth", DEFAULT_MAX_DEPTH) or DEFAULT_MAX_DEPTH)
+    per_claim = int(
+        budget.get("max_web_per_claim", DEFAULT_MAX_WEB_PER_CLAIM)
+        or DEFAULT_MAX_WEB_PER_CLAIM
+    )
+    max_calls = int(budget.get("web_total") or 0)
+    used = int(summary.get("web_calls") or 0)
+    used_by = dict(summary.get("web_calls_by_claim") or {})
+
+    if (
+        not allow_web
+        or status in (retrieval.WEB_STATUS_DISABLED, retrieval.WEB_STATUS_UNAVAILABLE)
+        or max_depth < 2
+    ):
+        summary["web_calls"] = used
+        summary["web_calls_by_claim"] = used_by
+        return {"summary": summary, "status": state.get("status")}
+
+    chosen = verdicts_by_claim(verdicts)
+    followed: List[str] = []
+    collected: List[Dict[str, Any]] = []
+    for claim in claims:
+        if used >= max_calls:
+            break
+        claim_id = str(claim.get("id") or "")
+        verdict = chosen.get(claim_id)
+        if not verdict:
+            continue
+        if str(verdict.get("label") or "") != FOLLOWUP_LABEL:
+            continue
+        if _verdict_depth(verdict) >= max_depth:
+            continue
+        if int(used_by.get(claim_id, 0)) >= per_claim:
+            continue
+        query = refined_followup_query(claim, verdict)
+        if not query:
+            continue
+        try:
+            items, new_status = _web_search(query, spec)
+        except Exception:  # noqa: BLE001 — 검색 실패는 0건이 아니라 unavailable
+            items, new_status = [], retrieval.WEB_STATUS_UNAVAILABLE
+        used += 1
+        status = merge_web_status(status, new_status)
+        used_by[claim_id] = int(used_by.get(claim_id, 0)) + 1
+        collected.extend(_tag_web_evidence(items, claim_id))
+        followed.append(claim_id)
+
+    summary.update(
+        {
+            "web_calls": used,
+            "web_status": status,
+            "web_calls_by_claim": used_by,
+            "followup_claims": followed,
+        }
+    )
+    return {
+        "evidence": dedupe_claim_evidence(collected),
+        "summary": summary,
+        "status": "followed_up" if followed else state.get("status"),
+    }
+
+
+def route_after_grade(state: FactCheckState) -> Any:
+    """CRAG 3분기: 웹이 필요하면 `retrieve_web`, 아니면 바로 판정 팬아웃."""
+    if claims_needing_web(state):
+        return "retrieve_web"
+    return to_verifiers(state)
+
+
+def route_after_followup(state: FactCheckState) -> Any:
+    summary = state.get("summary") or {}
+    if summary.get("followup_claims"):
+        return to_reverifiers(state)
+    return "compare"
+
+
+# ---------------------------------------------------------------------------
 # 11. blind_verify — CoVe 2단계 (구조적 초안 격리)
 # ---------------------------------------------------------------------------
 
@@ -1569,7 +1979,7 @@ def _llm_verdict(
 ) -> Dict[str, Any]:
     from langchain_core.prompts import ChatPromptTemplate
 
-    from graphs.llm import chat_model
+    from graphs.llm import node_model
 
     rules_text = "\n".join(f"- {line}" for line in rules.get("text") or [])
     prompt = ChatPromptTemplate.from_messages(
@@ -1581,9 +1991,10 @@ def _llm_verdict(
             ),
         ]
     )
-    # 모델 라우팅(추출/판정 2티어)은 F3(#165) 범위다. F2는 기존 env 하나만 쓴다.
-    llm = chat_model(
-        "FACTCHECK_EXTRACT_LLM_MODEL",
+    # 판정은 상위 티어(`FACTCHECK_VERIFY_LLM_MODEL`). 없으면 기존 해석으로 폴백한다.
+    llm = node_model(
+        "verify",
+        overrides=rules.get("model_roles"),
         temperature=0,
         timeout=30,
         max_retries=0,
@@ -1622,11 +2033,16 @@ def _verdict_from_payload(payload: Dict[str, Any], claim_id: str) -> Dict[str, A
 
 
 def blind_verify_node(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """주장 + 근거 + 규칙만 보고 판정한다. payload에 `draft`는 없다."""
+    """주장 + 근거 + 규칙만 보고 판정한다. payload에 `draft`는 없다.
+
+    `rules["pass"]`가 2면 SAFE 후속 재판정이다. 같은 claim_id의 verdict가
+    두 번 쌓이면 `compare`가 더 깊은(depth) 판정을 채택한다.
+    """
     claim = payload.get("claim") or {}
     evidence = payload.get("evidence") or []
     rules = payload.get("rules") or {}
     claim_id = str(claim.get("id") or "")
+    pass_index = max(1, int(rules.get("pass") or 1))
     thresholds = {
         "support": _as_float(
             rules.get("support_threshold", DEFAULT_SUPPORT_THRESHOLD),
@@ -1642,6 +2058,7 @@ def blind_verify_node(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     if not evidence or bool(rules.get("skip_llm")):
         verdict = deterministic_verdict(claim, evidence, thresholds=thresholds)
+        verdict["depth"] = pass_index
         return {"verdicts": [verdict]}
 
     try:
@@ -1651,12 +2068,38 @@ def blind_verify_node(payload: Dict[str, Any]) -> Dict[str, Any]:
         )
     except Exception:  # noqa: BLE001 — 판정 실패는 결정론 폴백
         verdict = deterministic_verdict(claim, evidence, thresholds=thresholds)
+    verdict["depth"] = pass_index
     return {"verdicts": [verdict]}
 
 
 # ---------------------------------------------------------------------------
 # 12. compare — 순수 파이썬 조인 (LLM 호출 0)
 # ---------------------------------------------------------------------------
+
+
+def _verdict_depth(verdict: Dict[str, Any]) -> int:
+    try:
+        return max(1, int(verdict.get("depth") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _prefer_verdict(
+    current: Optional[Dict[str, Any]], candidate: Dict[str, Any]
+) -> Dict[str, Any]:
+    """같은 claim의 판정이 둘 이상이면 더 깊은(후속 재판정) 것을 채택한다."""
+    if current is None:
+        return candidate
+    return candidate if _verdict_depth(candidate) > _verdict_depth(current) else current
+
+
+def verdicts_by_claim(verdicts: List[Verdict]) -> Dict[str, Verdict]:
+    """claim_id → 채택 판정. 후속(depth 2)이 최초(depth 1)를 이긴다."""
+    chosen: Dict[str, Verdict] = {}
+    for item in verdicts or []:
+        claim_id = str(item.get("claim_id") or "")
+        chosen[claim_id] = _prefer_verdict(chosen.get(claim_id), item)
+    return chosen
 
 
 def compare_claims(
@@ -1667,7 +2110,7 @@ def compare_claims(
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """claims × grades × verdicts × evidence를 결정론으로 조인한다."""
     grade_by = {str(item.get("claim_id") or ""): item for item in grades or []}
-    verdict_by = {str(item.get("claim_id") or ""): item for item in verdicts or []}
+    verdict_by = verdicts_by_claim(verdicts)
     evidence_by: Dict[str, List[Evidence]] = {}
     for item in evidence or []:
         evidence_by.setdefault(str(item.get("claim_id") or ""), []).append(item)
@@ -1772,6 +2215,14 @@ def _short_text(text: str, limit: int = 120) -> str:
     return collapsed if len(collapsed) <= limit else collapsed[: limit - 1] + "…"
 
 
+def _model_roles_line(roles: Any) -> str:
+    if not isinstance(roles, dict) or not roles:
+        return "extract=– · grade=– · verify=–"
+    return " · ".join(
+        f"{role}={roles.get(role) or '–'}" for role in ("extract", "grade", "verify")
+    )
+
+
 def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
     """검증 리포트를 결정론으로 만든다. 지문(digest)은 rows에서 계산한다."""
     claims = state.get("claims") or []
@@ -1789,6 +2240,8 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
     )
     llm_calls = int(summary.get("llm_calls") or 0)
     fallbacks = int(summary.get("fallbacks") or 0)
+    web_calls = int(summary.get("web_calls") or 0)
+    web_status = str(summary.get("web_status") or "unknown")
     max_claims = int(budget.get("max_claims") or summary.get("max_claims") or 0)
     write_vault = bool(summary.get("write_vault"))
     skip_llm = bool(summary.get("skip_llm"))
@@ -1818,6 +2271,8 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
         "",
         "> 초안을 보지 않은 독립 검증(CoVe) 결과다. 검증자는 주장과 수집된 근거만 보고 판정했다.",
         f"> 리포트 지문: `{digest[:16]}`",
+        f"> 웹: {web_status} · 웹 검색 {web_calls}회 · "
+        f"모델 역할: {_model_roles_line(summary.get('model_roles_used'))}",
         "",
     ]
     if skip_llm:
@@ -1880,6 +2335,8 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
             f"- 근거 확보율(coverage): {float(summary.get('coverage') or 0.0):.2f}",
             f"- LLM 호출: {llm_calls}회 · 결정론 폴백: {fallbacks}회",
             f"- 볼트 검색 질의: {int(summary.get('vault_queries') or 0)}회",
+            f"- 웹 검색: {int(summary.get('web_calls') or 0)}회 · 상태: "
+            f"{str(summary.get('web_status') or 'unknown')}",
             "",
             f"## 제외된 비검증 문장 ({len(rejected)}건)",
             "",
@@ -1902,8 +2359,14 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
             f"- 중복 제거: {duplicates}건",
             f"- 상한 초과로 제외: {truncated}건",
             f"- 판정 방식: {'결정론' if skip_llm else 'LLM(폴백 포함)'}",
+            f"- CRAG 웹 라우팅: {web_status} · 웹 검색 {web_calls}회 "
+            f"(주장당 상한 {int(budget.get('max_web_per_claim') or 0)}회, 깊이 "
+            f"{int(budget.get('max_depth') or 0)}까지)",
+            f"- SAFE 후속 검색: {len(summary.get('followup_claims') or [])}건",
+            f"- 모델 역할: {_model_roles_line(summary.get('model_roles_used'))}",
             f"- 볼트 쓰기: {'승인 시 기록' if write_vault else '하지 않음'}",
-            "- 한계: 볼트 근거는 사용자 노트로 정본이 아니다. 웹 검증은 F3(#165) 범위다.",
+            "- 한계: 볼트 근거는 사용자 노트로 정본이 아니다. 웹 스니펫은 "
+            "JS 렌더링을 포함하지 않는다(HTTP 본문만).",
             f"- 상태: {status}",
         ]
     )
@@ -1920,6 +2383,9 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
             "not_enough": not_enough,
             "llm_calls": llm_calls,
             "fallbacks": fallbacks,
+            "web_calls": web_calls,
+            "web_status": web_status,
+            "model_roles_used": summary.get("model_roles_used") or {},
             "status": status,
             "report_digest": digest,
         }
@@ -2057,7 +2523,30 @@ def to_verifiers(state: FactCheckState) -> List[Any]:
         items = [
             item for item in evidence if str(item.get("claim_id") or "") == claim_id
         ]
-        sends.append(Send("blind_verify", blind_payload(claim, items, spec)))
+        sends.append(
+            Send("blind_verify", blind_payload(claim, items, spec, pass_index=1))
+        )
+    return sends
+
+
+def to_reverifiers(state: FactCheckState) -> List[Any]:
+    """SAFE 후속 재판정 Send(depth 2). 후속 검색이 실제로 돈 주장만 재판정한다."""
+    from langgraph.types import Send
+
+    claims = state.get("claims") or []
+    evidence = state.get("evidence") or []
+    spec = state.get("spec") or {}
+    summary = state.get("summary") or {}
+    followed = set(summary.get("followup_claims") or [])
+    sends = []
+    for claim in claims:
+        claim_id = str(claim.get("id") or "")
+        if claim_id not in followed:
+            continue
+        items = [
+            item for item in evidence if str(item.get("claim_id") or "") == claim_id
+        ]
+        sends.append(Send("reverify", blind_payload(claim, items, spec, pass_index=2)))
     return sends
 
 
@@ -2189,7 +2678,7 @@ class FactCheckContract:
             for item in evidence
             if item.get("url")
         }
-        verdict_by = {str(item.get("claim_id") or ""): item for item in verdicts}
+        verdict_by = verdicts_by_claim(verdicts)
         for claim in claims:
             claim_id = str(claim.get("id") or "")
             verdict = verdict_by.get(claim_id)
@@ -2290,18 +2779,63 @@ class FactCheckContract:
                     "budget",
                 )
             )
+        # GRAPH-165: 웹 상한은 2N, 주장당 2회, 깊이 2 — 위반은 예산 사고다.
+        web_total = int(budget.get("web_total") or 0)
+        web_calls = int(summary.get("web_calls") or 0)
+        if web_calls > web_total:
+            issues.append(
+                error(
+                    "web_budget_exceeded",
+                    f"웹 검색 {web_calls}회 > 예산 {web_total}회",
+                    "budget",
+                )
+            )
+        max_per_claim = int(
+            budget.get("max_web_per_claim", DEFAULT_MAX_WEB_PER_CLAIM)
+            or DEFAULT_MAX_WEB_PER_CLAIM
+        )
+        for claim_id, count in (summary.get("web_calls_by_claim") or {}).items():
+            if int(count) > max_per_claim:
+                issues.append(
+                    error(
+                        "web_per_claim_budget_exceeded",
+                        f"{claim_id}: 웹 검색 {count}회 > 주장당 상한 "
+                        f"{max_per_claim}회",
+                        "budget",
+                    )
+                )
+        max_depth = int(budget.get("max_depth", DEFAULT_MAX_DEPTH) or DEFAULT_MAX_DEPTH)
+        for verdict in state.get("verdicts") or []:
+            if _verdict_depth(verdict) > max_depth:
+                issues.append(
+                    error(
+                        "verify_depth_exceeded",
+                        f"{verdict.get('claim_id')}: 깊이 "
+                        f"{_verdict_depth(verdict)} > 상한 {max_depth}",
+                        "budget",
+                    )
+                )
+                break
         max_evidence = _as_int(
             budget.get("max_evidence", DEFAULT_MAX_EVIDENCE),
             DEFAULT_MAX_EVIDENCE,
             low=1,
             high=20,
         )
+        web_limit = _as_int(
+            budget.get("web_limit", DEFAULT_WEB_LIMIT),
+            DEFAULT_WEB_LIMIT,
+            low=1,
+            high=10,
+        )
+        per_claim_evidence = max_evidence + max_per_claim * web_limit
         evidence_count = len(state.get("evidence") or [])
-        if claims and evidence_count > len(claims) * max_evidence:
+        if claims and evidence_count > len(claims) * per_claim_evidence:
             issues.append(
                 error(
                     "evidence_budget_exceeded",
-                    f"근거 {evidence_count}건 > 상한 {len(claims) * max_evidence}건",
+                    f"근거 {evidence_count}건 > 상한 "
+                    f"{len(claims) * per_claim_evidence}건",
                     "budget",
                 )
             )
@@ -2342,7 +2876,10 @@ def build_fact_verification_graph(
     builder.add_node("plan_questions", plan_questions_node)
     builder.add_node("retrieve_vault", retrieve_vault_node)
     builder.add_node("grade_retrieval", grade_retrieval_node)
+    builder.add_node("retrieve_web", retrieve_web_node)
     builder.add_node("blind_verify", blind_verify_node)
+    builder.add_node("followup", followup_node)
+    builder.add_node("reverify", blind_verify_node)
     builder.add_node("compare", compare_node)
     builder.add_node("compose_report", compose_report_node)
     builder.add_node("hitl", hitl_node)
@@ -2357,8 +2894,17 @@ def build_fact_verification_graph(
     )
     builder.add_conditional_edges("plan_questions", retrieval_payloads)
     builder.add_edge("retrieve_vault", "grade_retrieval")
-    builder.add_conditional_edges("grade_retrieval", to_verifiers)
-    builder.add_edge("blind_verify", "compare")
+    # CRAG 3분기: correct → 웹 생략 / ambiguous·incorrect → retrieve_web 1차.
+    builder.add_conditional_edges(
+        "grade_retrieval", route_after_grade, {"retrieve_web": "retrieve_web"}
+    )
+    builder.add_conditional_edges("retrieve_web", to_verifiers)
+    builder.add_edge("blind_verify", "followup")
+    # SAFE: NOT_ENOUGH + 예산이면 reverify(depth 2), 아니면 compare.
+    builder.add_conditional_edges(
+        "followup", route_after_followup, {"compare": "compare"}
+    )
+    builder.add_edge("reverify", "compare")
     builder.add_edge("compare", "compose_report")
     builder.add_conditional_edges(
         "compose_report",
@@ -2399,6 +2945,7 @@ __all__ = [
     "blind_payload",
     "build_fact_verification_graph",
     "claim_tokens",
+    "claims_needing_web",
     "compare_claims",
     "compare_node",
     "compose_report_node",
@@ -2407,16 +2954,26 @@ __all__ = [
     "deterministic_queries",
     "deterministic_verdict",
     "filter_claims",
+    "followup_node",
     "grade_claim",
     "grade_retrieval_node",
     "graph",
     "hitl_node",
+    "merge_web_status",
     "normalize_markdown",
     "plan_questions_node",
     "prepare_node",
+    "refined_followup_query",
     "retrieve_vault_node",
+    "retrieve_web_node",
+    "route_after_followup",
+    "route_after_grade",
     "split_sentences",
+    "to_reverifiers",
+    "to_verifiers",
     "token_coverage",
+    "verdicts_by_claim",
     "verify",
+    "web_status_for",
     "write_report_node",
 ]

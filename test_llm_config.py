@@ -25,6 +25,10 @@ def _no_provider_env(monkeypatch):
         "EDITORIAL_LLM_MODEL",
         "ERROR_TRIAGE_LLM_MODEL",
         "SOURCE_VERIFICATION_LLM_MODEL",
+        "FACTCHECK_EXTRACT_LLM_MODEL",
+        "FACTCHECK_VERIFY_LLM_MODEL",
+        "FACTCHECK_LLM_MODEL",
+        "FACT_VERIFICATION_LLM_MODEL",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -108,3 +112,86 @@ def test_skip_llm_path_never_touches_llm():
 
     assert result["status"] == "directions_fallback"
     assert result["directions"]
+
+
+# ---------------------------------------------------------------------------
+# GRAPH-165 F3 — 정적 2티어 노드 역할 라우팅 (`node_model`)
+# ---------------------------------------------------------------------------
+
+
+def test_node_model_has_no_settings_backward_compatible(monkeypatch):
+    """설정이 하나도 없으면 기존 기본 해석과 같다(하위 호환)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    client = llm_mod.node_model("extract")
+
+    assert client.model_name == llm_mod.DEFAULT_MODEL
+    assert llm_mod.resolve_model_role("extract")["source"] == "default"
+
+
+def test_node_model_role_env_precedence(monkeypatch):
+    """역할 env: extract/grade는 저가, verify는 상위 — 서로 다른 env를 본다."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("FACTCHECK_EXTRACT_LLM_MODEL", "cheap-extract")
+    monkeypatch.setenv("FACTCHECK_VERIFY_LLM_MODEL", "strong-verify")
+
+    assert llm_mod.node_model("extract").model_name == "cheap-extract"
+    assert llm_mod.node_model("grade").model_name == "cheap-extract"
+    assert llm_mod.node_model("verify").model_name == "strong-verify"
+    assert llm_mod.resolve_model_role("verify")["source"] == "role_env"
+    assert (
+        llm_mod.resolve_model_role("verify")["env"]
+        == "FACTCHECK_VERIFY_LLM_MODEL"
+    )
+
+
+def test_node_model_spec_override_beats_env(monkeypatch):
+    """실행별 오버라이드(spec.model_roles)가 env보다 강하다. 빈 값은 무시."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("FACTCHECK_EXTRACT_LLM_MODEL", "cheap-extract")
+
+    client = llm_mod.node_model(
+        "extract", overrides={"extract": "run-only-model"}
+    )
+    assert client.model_name == "run-only-model"
+    assert (
+        llm_mod.resolve_model_role(
+            "extract", overrides={"extract": "run-only-model"}
+        )["source"]
+        == "override"
+    )
+
+    ignored = llm_mod.node_model("extract", overrides={"extract": "  "})
+    assert ignored.model_name == "cheap-extract"
+
+
+def test_node_model_graph_then_global_then_default(monkeypatch):
+    """역할 env가 없으면 그래프 폴백 → SONAGI_LLM_MODEL → 기본값 순서다."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("FACT_VERIFICATION_LLM_MODEL", "graph-fallback")
+
+    assert llm_mod.node_model("verify").model_name == "graph-fallback"
+    assert llm_mod.resolve_model_role("verify")["source"] == "graph_env"
+
+    monkeypatch.delenv("FACT_VERIFICATION_LLM_MODEL")
+    monkeypatch.setenv("SONAGI_LLM_MODEL", "shared-model")
+
+    assert llm_mod.node_model("verify").model_name == "shared-model"
+    assert llm_mod.resolve_model_role("verify")["source"] == "global"
+
+
+def test_node_model_without_key_raises_before_network(monkeypatch):
+    """키가 없으면 `chat_model`과 같은 원인·해결책 메시지로 실패한다."""
+    with pytest.raises(llm_mod.LLMNotConfigured) as excinfo:
+        llm_mod.node_model("verify")
+    assert "OPENAI_API_KEY" in str(excinfo.value)
+    assert "skip_llm" in str(excinfo.value)
+
+
+def test_resolve_model_roles_summarizes_three_roles(monkeypatch):
+    monkeypatch.setenv("FACTCHECK_EXTRACT_LLM_MODEL", "cheap")
+    monkeypatch.setenv("FACTCHECK_VERIFY_LLM_MODEL", "strong")
+
+    used = llm_mod.resolve_model_roles()
+
+    assert used == {"extract": "cheap", "grade": "cheap", "verify": "strong"}
