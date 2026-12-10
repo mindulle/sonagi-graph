@@ -470,6 +470,18 @@ def test_audit_js_exposes_zoom_regions(audit_mod):
         assert key in js, key
 
 
+def test_audit_js_exposes_slop_metrics(audit_mod):
+    """#160: 슬롭 지표(bodyText·반복 카드 그리드·한글 줄 길이)를 실제로 방출한다."""
+    js = audit_mod.AUDIT_JS
+    for key in (
+        "bodyText",
+        "repeatedCardGrids",
+        "koreanMaxCharsPerLine",
+        "koreanHeadingMaxLines",
+    ):
+        assert key in js, key
+
+
 def test_parse_args_crops_opt_in(audit_mod, tmp_path):
     args = audit_mod.parse_args(
         ["--url", "https://x.test", "--crops", "--patch-dir", str(tmp_path / "p")]
@@ -507,6 +519,119 @@ def _playwright_available() -> bool:
 
 
 PLAYWRIGHT_AVAILABLE = _playwright_available()
+
+
+# ---------------------------------------------------------------------------
+# 실제 headless Chromium: P3-lite 슬롭 지표 (#160)
+# ---------------------------------------------------------------------------
+
+_SLOP_GRID_CSS = (
+    "body{margin:0;font-family:sans-serif}"
+    ".grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}"
+    ".card{background:#eee;padding:8px}"
+)
+_SLOP_GRID_SECTION = (
+    '<section id="{sid}"><div class="grid">'
+    '<div class="card"><h3>하나</h3><p>내용 하나</p></div>'
+    '<div class="card"><h3>둘</h3><p>내용 둘</p></div>'
+    '<div class="card"><h3>셋</h3><p>내용 셋</p></div>'
+    "</div></section>"
+)
+
+
+@pytest.mark.skipif(not PLAYWRIGHT_AVAILABLE, reason="Playwright Chromium 미설치")
+def test_real_chromium_repeated_three_column_grids_two_sections(audit_mod, tmp_path):
+    """3열 카드 그리드가 2개 섹션에서 반복되면 repeatedCardGrids에 기록된다."""
+    page = tmp_path / "slop_two.html"
+    page.write_text(
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+        f"<style>{_SLOP_GRID_CSS}</style></head><body><main>"
+        + _SLOP_GRID_SECTION.format(sid="s1")
+        + _SLOP_GRID_SECTION.format(sid="s2")
+        + "</main></body></html>",
+        encoding="utf-8",
+    )
+    report = audit_mod.run_audit(
+        [page.as_uri()],
+        profile="dom_static",
+        viewports=[("1440", 1440, 900, 1)],
+        wait_ms=120,
+    )
+    entry = report["entries"][0]
+    grids = entry["repeatedCardGrids"]
+    assert len(grids) == 2
+    assert {g["signature"] for g in grids} == {"h3+p"}
+    assert all(g["cards"] >= 3 and g["columns"] == 3 for g in grids)
+    # copy 규칙 입력으로 쓸 bodyText가 함께 방출된다.
+    assert "내용 하나" in entry["bodyText"]
+
+
+@pytest.mark.skipif(not PLAYWRIGHT_AVAILABLE, reason="Playwright Chromium 미설치")
+def test_real_chromium_single_three_column_section_not_flagged(audit_mod, tmp_path):
+    """1개 섹션만으로는 repeatedCardGrids가 비어 있다(오탐 방지)."""
+    page = tmp_path / "slop_one.html"
+    page.write_text(
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+        f"<style>{_SLOP_GRID_CSS}</style></head><body><main>"
+        + _SLOP_GRID_SECTION.format(sid="s1")
+        + "</main></body></html>",
+        encoding="utf-8",
+    )
+    report = audit_mod.run_audit(
+        [page.as_uri()],
+        profile="dom_static",
+        viewports=[("1440", 1440, 900, 1)],
+        wait_ms=120,
+    )
+    assert report["entries"][0]["repeatedCardGrids"] == []
+
+
+@pytest.mark.skipif(not PLAYWRIGHT_AVAILABLE, reason="Playwright Chromium 미설치")
+def test_real_chromium_korean_measure_flags_long_lines_and_headings(
+    audit_mod, tmp_path
+):
+    page = tmp_path / "korean_long.html"
+    page.write_text(
+        """<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<style>body{margin:0;font-family:sans-serif}</style></head><body><main><section>
+<p style="width:380px;font-size:10px;line-height:1.4;word-break:keep-all">민들레 스튜디오는 조용하고 차분한 디자인을 만들며 아주 긴 한국어 본문 문장을 여기에 넣어서 줄 길이를 측정합니다 진짜로 길게 길게 길게 씁니다</p>
+<h2 style="width:120px;font-size:16px;line-height:1.4;word-break:keep-all">아주 긴 제목이 여러 줄로 접혀서 네 줄을 넘어가는지 확인하는 긴 제목입니다 정말로 길게 길게 씁니다</h2>
+</section></main></body></html>""",
+        encoding="utf-8",
+    )
+    report = audit_mod.run_audit(
+        [page.as_uri()],
+        profile="dom_static",
+        viewports=[("390", 390, 844, 2)],
+        wait_ms=120,
+    )
+    entry = report["entries"][0]
+    assert entry["koreanMaxCharsPerLine"] is not None
+    assert entry["koreanMaxCharsPerLine"] > 34
+    assert entry["koreanHeadingMaxLines"] > 3
+
+
+@pytest.mark.skipif(not PLAYWRIGHT_AVAILABLE, reason="Playwright Chromium 미설치")
+def test_real_chromium_korean_measure_short_lines_pass(audit_mod, tmp_path):
+    page = tmp_path / "korean_short.html"
+    page.write_text(
+        """<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<style>body{margin:0;font-family:sans-serif}</style></head><body><main><section>
+<p style="width:200px;font-size:15px;line-height:1.5;word-break:keep-all">짧은 한글 문장입니다. 아주 짧게 씁니다.</p>
+<h2 style="width:200px;font-size:18px;line-height:1.4;word-break:keep-all">짧은 제목입니다</h2>
+</section></main></body></html>""",
+        encoding="utf-8",
+    )
+    report = audit_mod.run_audit(
+        [page.as_uri()],
+        profile="dom_static",
+        viewports=[("390", 390, 844, 2)],
+        wait_ms=120,
+    )
+    entry = report["entries"][0]
+    assert entry["koreanMaxCharsPerLine"] is not None
+    assert entry["koreanMaxCharsPerLine"] <= 34
+    assert entry["koreanHeadingMaxLines"] <= 3
 
 
 @pytest.fixture

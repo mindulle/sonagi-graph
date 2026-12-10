@@ -95,6 +95,42 @@ python3 scripts/calibrate_critique.py --validate-only
 python3 scripts/calibrate_critique.py --results <결과.json 또는 디렉터리>
 ```
 
+## AI 슬롭 결정론 규칙 — `rules/slop.json` (#160)
+
+장르 JSON의 `anti_patterns`에 산문으로만 있던 "근거 없는 지표·3열 카드 반복·모바일 한글
+줄 길이"를 기계 판정으로 승격한 P3-lite 룰셋이다. `landing.json`이 `"extends": "slop"`을
+선언하므로 `landing`·`portfolio`·`motion`·`client_bespoke`가 모두 상속한다. 세 규칙 모두
+초기에는 `major`/`minor`이며 **blocker로 승격하지 않는다**(오탐 데이터 확보 전).
+
+| 규칙 id | `checkable_by` | 심각도 | 판정 입력 | 발견 조건 |
+| --- | --- | --- | --- | --- |
+| `writing.claim.unmeasured_stat` | `copy` | `major` (MEDIUM) | `candidate["copy_text"]` → `dom_audit.entries[].bodyText` | `%`, `1,000`, `10만/3배/5명`, `5.0`, `★★★★★`가 같은 문장 또는 ±40자 안에 근거 용어(`출처·기준·기간·조사·설문·평균·n=·as of·측정·기록`) 없이 등장 |
+| `layout.cards.repeated_three_column` | `render` | `minor` (LOW) | `dom_audit.entries[].repeatedCardGrids` | 3등분 트랙 그리드 + 카드 3개 이상 + 동일 내부 태그 시그니처(`h3+p`, `img+h3+p`, `icon+h3+p`)가 **2개 이상 섹션**에서 반복 |
+| `type.korean.measure` | `render` | `major` (MEDIUM) | `dom_audit.entries[].koreanMaxCharsPerLine`·`koreanHeadingMaxLines` | 390px 모바일에서 본문 `> 34자/줄` 또는 `h1~h3` 제목 `> 3줄` |
+
+### `copy` 규칙 종류
+
+기존 규칙 엔진은 `attribute`·`source(grep/ast/token)`·`render`·`human`만 지원했다.
+`copy`는 `graphs/design_critique_rules.py`의 `_evaluate_copy_rule()`이 담당하는 순수
+함수 분기이며 `subprocess`를 쓰지 않는다.
+
+- 입력 우선순위: `candidate["copy_text"]` → `dom_audit.entries[].bodyText`.
+- 둘 다 없으면 **발견이 아니라 `not_verified`**(`reason: no_copy_input`)다. "검사 못 했으면
+  발견 아님" 원칙을 copy에도 그대로 적용한다.
+- 위치 표기: `candidate_a:copy:unmeasured_stat:<n>` (`n`은 1부터 증가).
+
+### 측정 한계 (정직한 범위)
+
+- `bodyText`는 `document.body.innerText` 앞 20,000자만 저장한다. 아주 긴 페이지의 하단
+  카피는 검사 범위 밖이다.
+- `repeatedCardGrids`는 `section`/`[data-section]` 기준으로만 센다. 한 섹션만 반복되면
+  지표는 빈 배열이며, 발견을 만들지 않는다. 이는 1섹션 오탐을 막기 위한 의도다.
+- `koreanMaxCharsPerLine`은 블록의 `height / lineHeight` 근사와 글자 수로 계산한다
+  (글자별 `Range` 측정은 느리다). 폰트·자간·`clamp()`에 따라 ±1줄 오차가 있을 수 있어
+  `34자` 임계값은 보수적으로 잡았다. 고아 단어(`orphan_words`)는 계속 `human` 규칙이다.
+- 한글 지표는 `vw <= 500`(모바일)에서만 방출된다. 데스크톱 전용 감사만 있으면
+  `type.korean.measure`는 `not_verified`다.
+
 ## 하지 않는 것
 
 - 위키에만 있는 축(예: landing `customer_fit`·`imagery`)을 근거 없이 기계 판정하지 않는다.
@@ -102,4 +138,5 @@ python3 scripts/calibrate_critique.py --results <결과.json 또는 디렉터리
 - `dom_audit`·`motion_features` 원본을 LLM 프롬프트에 넣지 않는다. 규칙 층과 결정론 축이
   직접 소비하고, 프롬프트에는 이미지·텍스트 속성만 넣는다.
 - portfolio·motion 룰셋(`rules/portfolio.json`·`rules/motion.json`)은 `extends: landing`으로
-  웹 규칙을 상속하고 자산 고유 규칙만 더한다. 규칙을 복제하지 않는다.
+  웹 규칙을 상속하고 자산 고유 규칙만 더한다. 규칙을 복제하지 않는다. `landing`은 다시
+  `extends: slop`으로 P3-lite 슬롭 규칙을 상속한다(위 절).

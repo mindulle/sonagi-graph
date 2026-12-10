@@ -437,7 +437,7 @@ def test_backward_compat_attribute_rule_without_kind():
 
 
 def test_render_and_human_rules_separated_into_not_verified(install_stub):
-    """render·human 규칙은 실행하지 않고 not_verified로 분리하며 findings에 넣지 않는다."""
+    """render·human·copy 규칙은 실행하지 않고 not_verified로 분리하며 findings에 넣지 않는다."""
     install_stub(lambda _ax, swapped, _pv: ("A" if swapped else "B", []))
 
     result = mod.graph.invoke(
@@ -459,7 +459,13 @@ def test_render_and_human_rules_separated_into_not_verified(install_stub):
     _assert_no_numeric_scores(out)
     not_verified = out["rules"]["not_verified"]
     assert len(not_verified) > 0
-    assert all(item["checkable_by"] in ("render", "human") for item in not_verified)
+    assert all(
+        item["checkable_by"] in ("render", "human", "copy") for item in not_verified
+    )
+    # 카피 입력이 없으면 copy 규칙도 발견이 아니라 not_verified로 남는다.
+    copy_unverified = [i for i in not_verified if i["checkable_by"] == "copy"]
+    assert copy_unverified
+    assert all(i["reason"] == "no_copy_input" for i in copy_unverified)
     finding_locs = [f["location"] for f in out["rules"]["findings"]]
     assert not any("render." in loc or "human." in loc for loc in finding_locs)
 
@@ -1084,3 +1090,268 @@ def test_too_many_images_returns_needs_human(tmp_path, monkeypatch):
     )
     assert result["verdict"] == "NEEDS_HUMAN"
     assert any("넘습니다" in ax["rationale"] for ax in result["output"]["axes"])
+
+
+# ---------------------------------------------------------------------------
+# P3-lite AI 슬롭 결정론 규칙 (#160)
+# ---------------------------------------------------------------------------
+
+SLOP_RULE_IDS = {
+    "writing.claim.unmeasured_stat",
+    "layout.cards.repeated_three_column",
+    "type.korean.measure",
+}
+
+
+def _rules_dir():
+    from pathlib import Path
+
+    return Path(mod.DEFAULT_CONFIG_DIR) / "rules"
+
+
+def _slop_ruleset():
+    return mod.load_ruleset("landing", _rules_dir())
+
+
+def _slop_eval(candidate):
+    from graphs.design_critique_rules import evaluate_ruleset_for_candidate
+
+    return evaluate_ruleset_for_candidate(
+        candidate, "candidate_a", _slop_ruleset(), rules_dir=_rules_dir()
+    )
+
+
+def _rule_findings(findings, rule_id):
+    return [f for f in findings if f.get("rule_id") == rule_id]
+
+
+def test_slop_ruleset_inherited_by_landing_without_blocker_promotion():
+    """slop.json은 landing에 상속되고, 3개 규칙 모두 blocker로 승격되지 않는다."""
+    from graphs.design_critique_rules import (
+        VALID_CHECKABLE_BY,
+        load_severity_map,
+        resolve_severity,
+    )
+
+    rules_dir = _rules_dir()
+    slop = json.loads((rules_dir / "slop.json").read_text(encoding="utf-8"))
+    assert slop["asset_type"] == "landing"
+    assert {r["id"] for r in slop["rules"]} == SLOP_RULE_IDS
+
+    sev_map = load_severity_map(rules_dir)
+    for rule in slop["rules"]:
+        assert rule["checkable_by"] in VALID_CHECKABLE_BY
+        assert isinstance(rule["exceptions"], list)
+        assert resolve_severity(rule, sev_map) in ("major", "minor")
+
+    landing = mod.load_ruleset("landing", rules_dir)
+    assert landing.get("extends") == "slop"
+    assert SLOP_RULE_IDS <= {r["id"] for r in landing["rules"]}
+
+    # portfolio·client_bespoke도 landing 경유로 slop 규칙을 상속한다.
+    for asset_type in ("portfolio", "client_bespoke"):
+        ids = {r["id"] for r in mod.load_ruleset(asset_type, rules_dir)["rules"]}
+        assert SLOP_RULE_IDS <= ids
+
+
+def test_copy_rule_flags_ungrounded_percent_and_rating():
+    findings, not_verified = _slop_eval(
+        {"id": "A", "copy_text": "고객 만족도 98% 달성, 평점 5.0"}
+    )
+    copy_findings = _rule_findings(findings, "writing.claim.unmeasured_stat")
+    assert len(copy_findings) == 2
+    assert [f["location"] for f in copy_findings] == [
+        "candidate_a:copy:unmeasured_stat:1",
+        "candidate_a:copy:unmeasured_stat:2",
+    ]
+    assert all(f["severity"] == "major" for f in copy_findings)
+    assert "writing.claim.unmeasured_stat" not in {i["rule_id"] for i in not_verified}
+
+
+def test_copy_rule_flags_star_rating_and_korean_units():
+    findings, _ = _slop_eval(
+        {"id": "A", "copy_text": "★★★★★ 최고 평점, 누적 사용자 10만명 돌파"}
+    )
+    copy_findings = _rule_findings(findings, "writing.claim.unmeasured_stat")
+    assert len(copy_findings) == 2
+    fixes = " ".join(f["fix"] for f in copy_findings)
+    assert "★★★★★" in fixes
+    assert "10만" in fixes
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2025년 1분기 설문 기준 만족도 98%",
+        "출처: 내부 조사 누적 사용자 10만명",
+        "3개월 기간 평균 평점 5.0",
+        "as of 2025-01 측정 전환율 12%",
+    ],
+)
+def test_copy_rule_accepts_grounded_stats(text):
+    findings, _ = _slop_eval({"id": "A", "copy_text": text})
+    assert _rule_findings(findings, "writing.claim.unmeasured_stat") == []
+
+
+def test_copy_rule_uses_dom_audit_body_text_when_copy_text_absent():
+    findings, not_verified = _slop_eval(
+        {
+            "id": "A",
+            "dom_audit": {
+                "entries": [
+                    {"tag": "home-390", "bodyText": "재구매율 87%를 달성했습니다."}
+                ]
+            },
+        }
+    )
+    copy_findings = _rule_findings(findings, "writing.claim.unmeasured_stat")
+    assert len(copy_findings) == 1
+    assert copy_findings[0]["location"] == "candidate_a:copy:unmeasured_stat:1"
+    assert "writing.claim.unmeasured_stat" not in {i["rule_id"] for i in not_verified}
+
+
+def test_copy_rule_without_input_is_not_verified():
+    findings, not_verified = _slop_eval({"id": "A"})
+    assert _rule_findings(findings, "writing.claim.unmeasured_stat") == []
+    item = [i for i in not_verified if i["rule_id"] == "writing.claim.unmeasured_stat"]
+    assert item
+    assert item[0]["checkable_by"] == "copy"
+    assert item[0]["reason"] == "no_copy_input"
+
+
+def test_copy_text_takes_priority_over_dom_body_text():
+    findings, _ = _slop_eval(
+        {
+            "id": "A",
+            "copy_text": "2025년 설문 기준 만족도 98%",
+            "dom_audit": {"entries": [{"tag": "home", "bodyText": "만족도 98%"}]},
+        }
+    )
+    assert _rule_findings(findings, "writing.claim.unmeasured_stat") == []
+
+
+def test_repeated_card_grid_flags_two_sections():
+    findings, not_verified = _slop_eval(
+        {
+            "id": "A",
+            "dom_audit": {
+                "entries": [
+                    {
+                        "tag": "home-1440",
+                        "repeatedCardGrids": [
+                            {"signature": "h3+p", "cards": 3},
+                            {"signature": "img+h3+p", "cards": 3},
+                        ],
+                    }
+                ]
+            },
+        }
+    )
+    hits = _rule_findings(findings, "layout.cards.repeated_three_column")
+    assert len(hits) == 1
+    assert hits[0]["severity"] == "minor"
+    assert "3열 카드 반복 섹션 2개" in hits[0]["fix"]
+    assert "layout.cards.repeated_three_column" not in {
+        i["rule_id"] for i in not_verified
+    }
+
+
+def test_repeated_card_grid_single_section_metric_passes():
+    # AUDIT_JS는 1개 섹션만 있으면 빈 배열을 돌려준다 → 측정됐고 위반 없음.
+    findings, not_verified = _slop_eval(
+        {
+            "id": "A",
+            "dom_audit": {"entries": [{"tag": "home", "repeatedCardGrids": []}]},
+        }
+    )
+    assert _rule_findings(findings, "layout.cards.repeated_three_column") == []
+    assert "layout.cards.repeated_three_column" not in {
+        i["rule_id"] for i in not_verified
+    }
+
+
+def test_repeated_card_grid_missing_metric_is_not_verified():
+    findings, not_verified = _slop_eval(
+        {"id": "A", "dom_audit": {"entries": [{"tag": "home"}]}}
+    )
+    assert _rule_findings(findings, "layout.cards.repeated_three_column") == []
+    assert "layout.cards.repeated_three_column" in {i["rule_id"] for i in not_verified}
+
+
+def test_korean_measure_flags_long_body_lines():
+    findings, _ = _slop_eval(
+        {
+            "id": "A",
+            "dom_audit": {
+                "entries": [
+                    {
+                        "tag": "home-390",
+                        "koreanMaxCharsPerLine": 41.2,
+                        "koreanHeadingMaxLines": 2,
+                    }
+                ]
+            },
+        }
+    )
+    hits = _rule_findings(findings, "type.korean.measure")
+    assert len(hits) == 1
+    assert hits[0]["severity"] == "major"
+    assert "41.2자/줄 > 34" in hits[0]["fix"]
+
+
+def test_korean_measure_flags_long_headings():
+    findings, _ = _slop_eval(
+        {
+            "id": "A",
+            "dom_audit": {
+                "entries": [
+                    {
+                        "tag": "home-390",
+                        "koreanMaxCharsPerLine": 22.0,
+                        "koreanHeadingMaxLines": 4,
+                    }
+                ]
+            },
+        }
+    )
+    hits = _rule_findings(findings, "type.korean.measure")
+    assert len(hits) == 1
+    assert "제목 최대 4줄 > 3" in hits[0]["fix"]
+
+
+def test_korean_measure_short_lines_pass():
+    findings, not_verified = _slop_eval(
+        {
+            "id": "A",
+            "dom_audit": {
+                "entries": [
+                    {
+                        "tag": "home-390",
+                        "koreanMaxCharsPerLine": 24.0,
+                        "koreanHeadingMaxLines": 2,
+                    }
+                ]
+            },
+        }
+    )
+    assert _rule_findings(findings, "type.korean.measure") == []
+    assert "type.korean.measure" not in {i["rule_id"] for i in not_verified}
+
+
+def test_korean_measure_missing_metrics_is_not_verified():
+    findings, not_verified = _slop_eval(
+        {
+            "id": "A",
+            "dom_audit": {
+                "entries": [
+                    {
+                        "tag": "home-390",
+                        "koreanMaxCharsPerLine": None,
+                        "koreanHeadingMaxLines": None,
+                    }
+                ]
+            },
+        }
+    )
+    assert _rule_findings(findings, "type.korean.measure") == []
+    assert "type.korean.measure" in {i["rule_id"] for i in not_verified}

@@ -637,6 +637,148 @@ AUDIT_JS = r"""(cfg) => {
     motionStateOnlyViolations.push({ kind: 'stepper_desync', detail: stepperSyncDetail });
   }
 
+  // Slop metrics (#160): repeated 3-equal-track card grids + Korean line measure.
+  // Grid tracks are read from the resolved computed value (px after layout), so
+  // `repeat(3, 1fr)` and `1fr 1fr 1fr` both read as three near-equal tracks.
+  const parseTrackSizes = (value) => {
+    const parts = [];
+    let depth = 0;
+    let cur = '';
+    for (const ch of String(value || '')) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      if (/\s/.test(ch) && depth === 0) {
+        if (cur) { parts.push(cur); cur = ''; }
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur) parts.push(cur);
+    return parts
+      .map(tok => {
+        const m = tok.match(/^(-?[\d.]+)px$/);
+        return m ? parseFloat(m[1]) : NaN;
+      })
+      .filter(n => Number.isFinite(n));
+  };
+  const isThreeEqualTrack = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const cs = getComputedStyle(el);
+    if (!cs.display || cs.display.indexOf('grid') === -1) return false;
+    const tracks = parseTrackSizes(cs.gridTemplateColumns);
+    if (tracks.length !== 3) return false;
+    const max = Math.max(...tracks);
+    const min = Math.min(...tracks);
+    return max > 0 && (max - min) <= 1;
+  };
+  const CARD_LEAF_TAGS = new Set(['h1','h2','h3','h4','h5','h6','p','img','svg','picture','i','button','a','ul','ol','blockquote','hr']);
+  const cardSignature = (card) => {
+    const parts = [];
+    const walk = (node, depth) => {
+      if (depth > 3 || parts.length >= 6) return;
+      for (const child of node.children) {
+        if (!isVisible(child)) continue;
+        const tag = child.tagName.toLowerCase();
+        let mapped = tag;
+        const cls = String(child.getAttribute('class') || '');
+        if (tag === 'svg' || tag === 'picture' || tag === 'i') mapped = 'icon';
+        else if (tag === 'span' && /icon/i.test(cls)) mapped = 'icon';
+        if (CARD_LEAF_TAGS.has(tag) || mapped === 'icon') {
+          if (parts.indexOf(mapped) === -1) parts.push(mapped);
+          continue;
+        }
+        walk(child, depth + 1);
+        if (parts.length >= 6) return;
+      }
+    };
+    walk(card, 0);
+    return parts.join('+');
+  };
+  const repeatedCardGrids = [];
+  const seenGridSections = new Set();
+  for (const section of document.querySelectorAll('section, [data-section]')) {
+    if (!isVisible(section) || seenGridSections.has(section)) continue;
+    const grids = [];
+    if (isThreeEqualTrack(section)) grids.push(section);
+    for (const gridEl of section.querySelectorAll('div, ul, ol')) {
+      if (grids.length >= 6) break;
+      if (isThreeEqualTrack(gridEl)) grids.push(gridEl);
+    }
+    for (const grid of grids) {
+      const cards = [...grid.children].filter(isVisible);
+      if (cards.length < 3) continue;
+      const counts = {};
+      for (const card of cards) {
+        const sig = cardSignature(card);
+        if (!sig) continue;
+        counts[sig] = (counts[sig] || 0) + 1;
+      }
+      let hit = null;
+      for (const sig of Object.keys(counts)) {
+        if (counts[sig] >= 3) { hit = sig; break; }
+      }
+      if (!hit) continue;
+      seenGridSections.add(section);
+      if (repeatedCardGrids.length < 20) {
+        repeatedCardGrids.push({
+          tag: (section.tagName || 'SECTION').toLowerCase(),
+          id: section.id || '',
+          signature: hit,
+          cards: counts[hit],
+          columns: 3,
+        });
+      }
+      break;
+    }
+  }
+  // 1개 섹션만으로는 발견하지 않는다(오탐 방지): 2개 이상 반복될 때만 기록한다.
+  if (repeatedCardGrids.length < 2) repeatedCardGrids.length = 0;
+
+  // Korean measure is only meaningful at phone width. Blocks use `height / lineHeight`
+  // as a fast deterministic approximation; a per-character Range walk is too slow.
+  let koreanMaxCharsPerLine = null;
+  let koreanHeadingMaxLines = null;
+  let koreanMeasureBlocks = 0;
+  if (vw <= 500) {
+    const lineHeightOf = (el, cs) => {
+      const lh = parseFloat(cs.lineHeight);
+      if (Number.isFinite(lh) && lh > 0) return lh;
+      return (parseFloat(cs.fontSize) || 16) * 1.5;
+    };
+    const contentHeightOf = (el, cs) => {
+      const r = el.getBoundingClientRect();
+      const padT = parseFloat(cs.paddingTop) || 0;
+      const padB = parseFloat(cs.paddingBottom) || 0;
+      return Math.max(0, r.height - padT - padB);
+    };
+    const headingTags = new Set(['h1', 'h2', 'h3']);
+    let nodeCount = 0;
+    for (const el of document.querySelectorAll('p, li, blockquote, figcaption, td, th, h1, h2, h3, h4, h5, h6')) {
+      if (nodeCount >= 1500) break;
+      nodeCount += 1;
+      if (!isVisible(el)) continue;
+      const txt = (el.innerText || '').trim();
+      if (txt.length < 8 || !hangulRe.test(txt)) continue;
+      const cs = getComputedStyle(el);
+      const lh = lineHeightOf(el, cs);
+      const height = contentHeightOf(el, cs);
+      if (height <= 0) continue;
+      const lines = Math.max(1, Math.round(height / lh));
+      if (headingTags.has(el.tagName.toLowerCase())) {
+        if (koreanHeadingMaxLines === null || lines > koreanHeadingMaxLines) {
+          koreanHeadingMaxLines = lines;
+        }
+        continue;
+      }
+      if (el.children.length > 0) continue;
+      koreanMeasureBlocks += 1;
+      const charsPerLine = txt.length / lines;
+      if (koreanMaxCharsPerLine === null || charsPerLine > koreanMaxCharsPerLine) {
+        koreanMaxCharsPerLine = Math.round(charsPerLine * 10) / 10;
+      }
+    }
+  }
+
   // Cross-route parity hooks
   const headerEl = document.querySelector('header');
   const headerHeight = headerEl && isVisible(headerEl) ? Math.round(headerEl.getBoundingClientRect().height) : 0;
@@ -751,6 +893,11 @@ AUDIT_JS = r"""(cfg) => {
       bodyFontFamily,
       bodyFontSize,
     },
+    bodyText: bodyText.slice(0, 20000),
+    repeatedCardGrids,
+    koreanMaxCharsPerLine,
+    koreanHeadingMaxLines,
+    koreanMeasureBlocks,
     scrollY,
     regions,
   };
