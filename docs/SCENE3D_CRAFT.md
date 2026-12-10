@@ -80,6 +80,12 @@ gp66은 mentor·ComfyUI·오너 앱과 **공유**된다. 가드가 오탐으로 
 | baseline VRAM | `memory.used ≤ 142 + 256 MiB`. 넘으면 숨은 연산으로 보고 거부 |
 | 실행 후 | `assert_vram_released`: compute-apps **0건** + baseline 복귀. 실패는 경고가 아니라 `VramNotReleased` |
 
+Windows WDDM은 데스크톱 셸(`dwm.exe`·`explorer.exe`·`csrss.exe` 등)을 항상
+compute-apps로 올리면서 VRAM을 `[N/A]`로 보고한다. `gpu_host`는 **Windows 프로브
+행**이 `WINDOWS_IDLE_SHELL_PROCESSES`에 있고 메모리가 0/미상일 때만 그 행을
+무시하고 `ignored_windows_apps`에 기록한다. WSL 행, 비셸 프로세스(`python.exe` 등),
+0이 아닌 메모리는 그대로 `GpuBusyError`다 — `assert_vram_released`도 같은 규칙을 쓴다.
+
 Phase 1 실측(gp66, Blender 4.2.23 LTS, RTX 3070 Laptop 8,192 MiB):
 
 | 항목 | 값 |

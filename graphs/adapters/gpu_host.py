@@ -7,7 +7,7 @@
 | 계층 | 책임 |
 | --- | --- |
 | `probe_host` | Windows `nvidia-smi` + WSL `nvidia-smi` + ComfyUI 상태 + Blender 버전을 **한 왕복**으로 읽는다 |
-| `check_gpu_idle` | compute-apps 0건 + baseline VRAM(≈142 MiB) 대비 256 MiB 이내 + ComfyUI 미기동. 하나라도 어긋나면 `GpuBusyError` |
+| `check_gpu_idle` | compute-apps 0건(Windows WDDM 유휴 데스크톱 셸은 제외) + baseline VRAM(≈142 MiB) 대비 256 MiB 이내 + ComfyUI 미기동. 하나라도 어긋나면 `GpuBusyError` |
 | `assert_vram_released` | 종료 후 compute-apps 0건 + VRAM 복귀. 실패는 경고가 아니라 `VramNotReleased` |
 | `ssh_python`/`push_file`/`pull_file` | base64 브리지. 실행은 전부 `graphs/core/exec.py` 경유 |
 | `pull_tree` | 렌더 4장 + audit.json + GLB를 `tar \\| base64` **한 번**으로 받는다(24 MB 상한) |
@@ -32,6 +32,7 @@ import binascii
 import io
 import json
 import os
+import re
 import shlex
 import tarfile
 from dataclasses import dataclass
@@ -65,6 +66,28 @@ TAR_MARKER = "SCENE3D_TAR:"
 #: Windows nvidia-smi(WSL interop 경유). Windows 네이티브 앱은 WSL 쪽
 #: compute-apps에 항상 나오지 않으므로 이중 프로브가 필요하다.
 WINDOWS_NVIDIA_SMI = "/mnt/c/Windows/System32/nvidia-smi.exe"
+
+#: Windows WDDM은 데스크톱 합성기·셸을 항상 compute-apps로 나열하면서 VRAM을
+#: `[N/A]`로 보고한다. 이 행들은 실제 GPU 연산이 아니므로 **Windows 프로브에서
+#: 온 행에 한해**, 이름이 아래 목록이고 메모리가 0/미상일 때만 무시한다.
+#: WSL 행 · 비셸 프로세스 · 0이 아닌 메모리는 절대 무시하지 않는다.
+WINDOWS_IDLE_SHELL_PROCESSES: frozenset[str] = frozenset(
+    {
+        "dwm.exe",
+        "explorer.exe",
+        "csrss.exe",
+        "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe",
+        "searchhost.exe",
+        "textinputhost.exe",
+        "lockapp.exe",
+    }
+)
+
+#: nvidia-smi/WDDM이 메모리 대신 내놓는 "모른다/0" 표기(소문자 정규화 후 비교).
+_UNKNOWN_MEMORY_TOKENS: frozenset[str] = frozenset(
+    {"", "-", "na", "n/a", "[n/a]", "not supported", "unknown", "none", "null"}
+)
 
 
 class Scene3DError(RuntimeError):
@@ -294,6 +317,65 @@ def pull_file(
 
 # ------------------------------------------------------------------ GPU 프로브
 
+
+def _row_fields(row: Any) -> tuple[str, str, str]:
+    """`pid, process_name, used_memory` 행을 (pid, name, memory)로 나눈다.
+
+    nvidia-smi CSV는 프로세스 이름에 쉼표가 들어가면 따옴표로 감싼다. 마지막
+    토큰을 메모리로 보고 그 앞을 이름으로 합쳐 경로가 깨지지 않게 한다.
+    """
+    parts = [part.strip() for part in str(row or "").split(",")]
+    if len(parts) >= 3:
+        return parts[0], ",".join(parts[1:-1]).strip(), parts[-1]
+    if len(parts) == 2:
+        return "", parts[0], parts[1]
+    return "", (parts[0] if parts else ""), ""
+
+
+def _process_basename(name: str) -> str:
+    """`C:\\Windows\\System32\\DWM.EXE` → `dwm.exe` (구분자·대소문자 무시)."""
+    token = (name or "").strip().strip("\"'").strip()
+    return re.split(r"[\\/]", token)[-1].strip().strip("\"'").strip().lower()
+
+
+def _memory_unknown_or_zero(memory: str) -> bool:
+    """메모리 토큰이 미상(`[N/A]`·`Not Supported` 등)이거나 0인가."""
+    token = (memory or "").strip().strip("\"'").strip().lower()
+    if token in _UNKNOWN_MEMORY_TOKENS:
+        return True
+    compact = token.replace(" ", "")
+    return (
+        re.fullmatch(r"0+(?:\.0+)?(?:kib|kb|k|mib|mb|m|gib|gb|g|b)?", compact)
+        is not None
+    )
+
+
+def is_idle_windows_shell_row(row: Any) -> bool:
+    """**Windows 프로브** 행이 무시 가능한 유휴 데스크톱 셸인가.
+
+    이름이 `WINDOWS_IDLE_SHELL_PROCESSES`에 있고 메모리가 0/미상일 때만 True다.
+    호출자는 이 판정을 Windows 프로브 행에만 적용해야 한다 — WSL 행에 쓰면
+    WSL의 `dwm.exe` 같은 연산 프로세스를 놓친다(금지).
+    """
+    _, name, memory = _row_fields(row)
+    return _process_basename(
+        name
+    ) in WINDOWS_IDLE_SHELL_PROCESSES and _memory_unknown_or_zero(memory)
+
+
+def _filter_windows_apps(windows_apps: Sequence[Any]) -> tuple[list[str], list[str]]:
+    """Windows compute-apps를 (연산 행, 무시한 유휴 셸 행)으로 나눈다."""
+    compute: list[str] = []
+    ignored: list[str] = []
+    for row in windows_apps:
+        text = str(row)
+        if is_idle_windows_shell_row(text):
+            ignored.append(text)
+        else:
+            compute.append(text)
+    return compute, ignored
+
+
 _PROBE_CODE = """
 import json, os, subprocess, urllib.request
 
@@ -365,12 +447,16 @@ def _split_probe(payload: Any) -> Dict[str, Any]:
     - list: 예전 테스트 목(compute-apps 문자열 목록) 호환. 그대로 앱 목록으로 본다.
     """
     if isinstance(payload, dict):
-        windows_apps = list(payload.get("windows_apps") or [])
-        wsl_apps = list(payload.get("wsl_apps") or [])
+        windows_apps = [str(item) for item in (payload.get("windows_apps") or [])]
+        wsl_apps = [str(item) for item in (payload.get("wsl_apps") or [])]
+        # WDDM 유휴 데스크톱 셸은 Windows 프로브 행일 때만 무시한다. 원본 행은
+        # 디버그용으로 `windows_apps`에 그대로 두고, 무시한 행을 따로 기록한다.
+        windows_compute, ignored = _filter_windows_apps(windows_apps)
         return {
             "windows_apps": windows_apps,
             "wsl_apps": wsl_apps,
-            "apps": windows_apps + wsl_apps,
+            "apps": windows_compute + wsl_apps,
+            "ignored_windows_apps": ignored,
             "vram": payload.get("vram"),
             "comfyui": bool(payload.get("comfyui", False)),
             "blender_version": str(payload.get("blender_version") or ""),
@@ -381,6 +467,7 @@ def _split_probe(payload: Any) -> Dict[str, Any]:
             "windows_apps": [],
             "wsl_apps": apps,
             "apps": apps,
+            "ignored_windows_apps": [],
             "vram": None,
             "comfyui": False,
             "blender_version": "",
@@ -420,8 +507,10 @@ def check_gpu_idle(
     """공유 GPU가 정말 비었을 때만 통과한다. 아니면 `GpuBusyError`.
 
     판정 순서: compute-apps(Windows+WSL) 0건 → ComfyUI 미기동 → VRAM이
-    baseline+tolerance 이내. `allow_names`는 **실행 전에는 예외를 만들지 않는다**
-    (남의 Blender를 죽이거나 무시하지 않는다) — 기록용으로만 결과에 싣는다.
+    baseline+tolerance 이내. Windows WDDM이 항상 올리는 유휴 데스크톱 셸
+    (`dwm.exe`·`explorer.exe` 등, 메모리 `[N/A]`)은 Windows 프로브 행일 때만
+    무시하고 `ignored_windows_apps`에 기록한다. `allow_names`는 **실행 전에는
+    예외를 만들지 않는다**(남의 Blender를 죽이거나 무시하지 않는다) — 기록용이다.
     """
     paths = paths or GpuHostPaths()
     info = probe_host(paths=paths, runner=runner, timeout=timeout)
@@ -450,12 +539,13 @@ def check_gpu_idle(
         "comfyui": False,
         "vram": info.get("vram"),
         "blender_version": info.get("blender_version", ""),
+        "ignored_windows_apps": list(info.get("ignored_windows_apps") or []),
         "allowed_names": list(allow_names),
     }
 
 
 _RELEASE_CODE = """
-import json, subprocess
+import json, os, subprocess
 
 def _csv(args):
     try:
@@ -464,8 +554,15 @@ def _csv(args):
         return []
     return [line.strip() for line in out.splitlines() if line.strip()]
 
-apps = _csv(['nvidia-smi', '--query-compute-apps=pid,process_name,used_memory',
-             '--format=csv,noheader'])
+WINDOWS_SMI = {windows_smi!r}
+
+windows_apps = []
+if os.path.isfile(WINDOWS_SMI):
+    windows_apps = _csv([WINDOWS_SMI, '--query-compute-apps=pid,process_name,used_memory',
+                         '--format=csv,noheader'])
+
+wsl_apps = _csv(['nvidia-smi', '--query-compute-apps=pid,process_name,used_memory',
+                 '--format=csv,noheader'])
 gpu = _csv(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader,nounits'])
 used = None
 if gpu:
@@ -473,7 +570,10 @@ if gpu:
         used = int(float(gpu[0].split(',')[0]))
     except ValueError:
         used = None
-print(json.dumps({{'apps': [a for a in apps if a], 'used_mib': used}}))
+print(json.dumps({{'windows_apps': [a for a in windows_apps if a],
+                  'wsl_apps': [a for a in wsl_apps if a],
+                  'apps': [a for a in wsl_apps if a],
+                  'used_mib': used}}))
 """.strip()
 
 
@@ -488,12 +588,15 @@ def assert_vram_released(
 ) -> Dict[str, Any]:
     """종료 후 VRAM 복귀 검증. compute-apps는 0건이어야 한다(강제 종료 없음).
 
-    복귀하지 않았으면 `VramNotReleased` — 다음 실행이 남의 작업과 겹치기 때문에
-    경고가 아니라 오류로 올린다. `allow_names`는 결과 기록용이다.
+    Windows WDDM이 항상 올리는 유휴 데스크톱 셸(`dwm.exe`·`explorer.exe` 등,
+    메모리 `[N/A]`)은 Windows 프로브 행일 때만 무시한다. WSL 행·비셸 프로세스·
+    0이 아닌 메모리는 그대로 실패다. 복귀하지 않았으면 `VramNotReleased` —
+    다음 실행이 남의 작업과 겹치기 때문에 경고가 아니라 오류로 올린다.
+    `allow_names`는 결과 기록용이다.
     """
     paths = paths or GpuHostPaths()
     out = ssh_python(
-        _RELEASE_CODE,
+        _RELEASE_CODE.format(windows_smi=WINDOWS_NVIDIA_SMI),
         paths=paths,
         runner=runner,
         timeout=timeout,
@@ -502,7 +605,12 @@ def assert_vram_released(
     info = _last_json(out)
     if not isinstance(info, dict):
         raise Scene3DError("VRAM 복귀 응답이 dict가 아니다")
-    apps = list(info.get("apps") or [])
+    if "windows_apps" in info or "wsl_apps" in info:
+        windows_compute, ignored = _filter_windows_apps(info.get("windows_apps") or [])
+        apps = windows_compute + [str(app) for app in (info.get("wsl_apps") or [])]
+    else:  # 예전 목 응답(`{"apps": [...]}`) 호환 — WSL로 본다(무시 없음).
+        apps = [str(app) for app in (info.get("apps") or [])]
+        ignored = []
     used = info.get("used_mib")
     if apps:
         raise VramNotReleased(
@@ -519,6 +627,7 @@ def assert_vram_released(
         "used_mib": used,
         "baseline_mib": int(baseline_mib),
         "tolerance_mib": int(tolerance_mib),
+        "ignored_windows_apps": ignored,
         "allowed_names": list(allow_names),
     }
 
@@ -687,6 +796,7 @@ __all__ = [
     "Scene3DError",
     "TransferTooLarge",
     "VramNotReleased",
+    "WINDOWS_IDLE_SHELL_PROCESSES",
     "assert_vram_released",
     "blender_argv",
     "call",
