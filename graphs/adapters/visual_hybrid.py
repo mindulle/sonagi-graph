@@ -44,11 +44,8 @@ GPU 가드·LoRA 주입·503 폴백·`finally: stop`을 검증한다. 실 GPU를
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import os
-import shlex
 import shutil
 import socket
 import sys
@@ -59,7 +56,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from graphs.adapters import mockups
+from graphs.adapters import gpu_host, mockups
 from graphs.core import artifacts, exec as core_exec
 
 #: argv → 실행 결과. 넘기지 않으면 `core_exec.run`이 실제 프로세스를 띄운다.
@@ -233,8 +230,9 @@ class VisualHybridError(RuntimeError):
     """러너가 끝까지 가지 못했을 때(SSH·ComfyUI·후처리·게이트)."""
 
 
-class GpuBusyError(VisualHybridError):
-    """공유 GPU에 외부 연산 프로세스가 있어 시작하지 않는다(가드)."""
+#: 이전 이름 그대로 쓰는 호출부를 위한 **동일 클래스** re-export(#171).
+#: `gpu_host.check_gpu_idle()`이 올리는 예외를 `visual_hybrid.GpuBusyError`로 잡는다.
+GpuBusyError = gpu_host.GpuBusyError
 
 
 # ------------------------------------------------------------------ 경로·프리셋
@@ -303,25 +301,9 @@ def _stderr(result: Any) -> str:
 
 
 # ------------------------------------------------------------------ SSH 브리지
-
-
-def _remote_argv(paths: VisualPaths, *, inline_code: Optional[str] = None) -> List[str]:
-    """로컬 → `ssh <host> wsl -d <distro> -- python3 ...` argv.
-
-    ssh는 argv를 공백으로 이어 원격 셸에 넘기므로, 원격 명령 전체를 **하나의
-    셸 인용 문자열**로 만든다(`shlex.quote`). `inline_code`가 있으면 base64로
-    감싸 `-c`로 넘기고(바이트 페이로드는 stdin), 없으면 코드가 stdin으로 간다.
-    """
-    if inline_code is None:
-        remote = f"wsl -d {paths.distro} -- python3 -u -"
-    else:
-        bootstrap = (
-            "exec(__import__('base64').b64decode("
-            f"{base64.b64encode(inline_code.encode('utf-8')).decode('ascii')!r}"
-            ").decode('utf-8'))"
-        )
-        remote = f"wsl -d {paths.distro} -- python3 -u -c {shlex.quote(bootstrap)}"
-    return ["ssh", "-o", "ConnectTimeout=10", paths.ssh_host, remote]
+#
+# 실제 구현은 `graphs/adapters/gpu_host.py`(3D와 공유, #171)에 있다. 여기서는
+# 오류 타입만 `VisualHybridError`로 번역해 이 모듈의 공개 계약을 유지한다.
 
 
 def _ssh_python(
@@ -333,30 +315,19 @@ def _ssh_python(
     timeout: float = 120,
     what: str = "원격 파이썬",
 ) -> str:
-    """원격(WSL) 파이썬을 한 번 실행하고 stdout을 돌려준다. 실패는 예외.
-
-    `payload`가 있으면 코드를 base64 `-c`로 넘기고 stdin은 페이로드가 쓴다
-    (base64 이미지 업로드). 없으면 코드를 stdin으로 보낸다.
-    """
+    """원격(WSL) 파이썬을 한 번 실행하고 stdout을 돌려준다. 실패는 예외."""
     paths = paths or VisualPaths()
-    if payload is None:
-        argv = _remote_argv(paths)
-        stdin_text: Optional[str] = code
-    else:
-        argv = _remote_argv(paths, inline_code=code)
-        stdin_text = payload
-    result = _runner(runner)(
-        argv,
-        stdin_text=stdin_text,
-        timeout=timeout,
-        check=False,
-    )
-    if not _ok(result):
-        raise VisualHybridError(
-            f"{what} 실패 (종료 코드 {getattr(result, 'returncode', '?')}): "
-            f"{_stderr(result).strip()[:400]}"
+    try:
+        return gpu_host.ssh_python(
+            code,
+            paths=paths,
+            runner=runner,
+            payload=payload,
+            timeout=timeout,
+            what=what,
         )
-    return _stdout(result)
+    except gpu_host.Scene3DError as exc:
+        raise VisualHybridError(str(exc)) from exc
 
 
 def check_gpu_idle(
@@ -365,26 +336,16 @@ def check_gpu_idle(
     """공유 GPU(`mindulle-gp66`)에 외부 연산 프로세스가 있는지 확인한다.
 
     있으면 `GpuBusyError`로 **시작 전에** 멈춘다. 조용히 남의 작업을 죽이지 않는다.
+    Windows 네이티브 앱까지 보려면 이중 프로브가 필요하다 — 구현은 `gpu_host`가
+    소유하고, 이 함수는 기존 시그니처(`{"idle": bool, "procs": [...]}`)만 유지한다.
     """
-    code = (
-        "import subprocess, json\n"
-        "raw = subprocess.check_output([\n"
-        "    'nvidia-smi', '--query-compute-apps=pid,process_name,used_memory',\n"
-        "    '--format=csv,noheader'], text=True).strip()\n"
-        "print(json.dumps([line for line in raw.splitlines() if line.strip()]))\n"
-    )
-    out = _ssh_python(
-        code, paths=paths, runner=runner, timeout=30, what="GPU 가드 확인"
-    ).strip()
+    paths = paths or VisualPaths()
     try:
-        procs = json.loads(out.splitlines()[-1]) if out else []
-    except (json.JSONDecodeError, IndexError):
-        raise VisualHybridError(f"nvidia-smi 출력을 해석할 수 없다: {out[:200]}")
-    if procs:
-        raise GpuBusyError(
-            f"mindulle-gp66 GPU에 외부 연산 프로세스가 있다({len(procs)}건: "
-            f"{procs[:3]}). 공유 GPU 가드로 중단한다."
-        )
+        gpu_host.check_gpu_idle(paths=paths, runner=runner)
+    except gpu_host.GpuBusyError:
+        raise
+    except gpu_host.Scene3DError as exc:
+        raise VisualHybridError(str(exc)) from exc
     return {"idle": True, "procs": []}
 
 
@@ -397,22 +358,17 @@ def push_file(
     timeout: float = 120,
 ) -> None:
     """로컬 파일을 base64로 감싸 WSL에 쓴다(core/exec는 텍스트만 다룬다)."""
-    data = Path(local_path).read_bytes()
-    payload = base64.b64encode(data).decode("ascii")
-    code = (
-        "import sys, base64, os\n"
-        f"p = {remote_path!r}\n"
-        "os.makedirs(os.path.dirname(p), exist_ok=True)\n"
-        "open(p, 'wb').write(base64.b64decode(sys.stdin.read()))\n"
-    )
-    _ssh_python(
-        code,
-        paths=paths,
-        runner=runner,
-        payload=payload,
-        timeout=timeout,
-        what="이미지 업로드",
-    )
+    try:
+        gpu_host.push_file(
+            local_path,
+            remote_path,
+            paths=paths or VisualPaths(),
+            runner=runner,
+            timeout=timeout,
+            what="이미지 업로드",
+        )
+    except gpu_host.Scene3DError as exc:
+        raise VisualHybridError(str(exc)) from exc
 
 
 def pull_file(
@@ -424,22 +380,17 @@ def pull_file(
     timeout: float = 120,
 ) -> Path:
     """WSL 파일을 base64로 받아 로컬에 쓴다."""
-    code = (
-        "import sys, base64\n"
-        f"sys.stdout.write(base64.b64encode(open({remote_path!r}, 'rb').read()).decode('ascii'))\n"
-    )
-    out = _ssh_python(
-        code, paths=paths, runner=runner, timeout=timeout, what="이미지 다운로드"
-    ).strip()
-    if not out:
-        raise VisualHybridError(f"원격 산출물이 비었다: {remote_path}")
-    target = Path(local_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        target.write_bytes(base64.b64decode(out))
-    except (ValueError, binascii.Error) as exc:
-        raise VisualHybridError(f"원격 산출물 디코딩 실패: {exc}") from exc
-    return target
+        return gpu_host.pull_file(
+            remote_path,
+            local_path,
+            paths=paths or VisualPaths(),
+            runner=runner,
+            timeout=timeout,
+            what="이미지 다운로드",
+        )
+    except gpu_host.Scene3DError as exc:
+        raise VisualHybridError(str(exc)) from exc
 
 
 # ------------------------------------------------------------------ Stage 1 초안

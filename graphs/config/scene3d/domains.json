@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "allowed": {
+    "architectural_sculpture": {
+      "label": "건축 조각·파빌리온",
+      "default_profile": "hero",
+      "ground_mode": "grounded"
+    },
+    "product_packaging_mockup": {
+      "label": "제품·패키지 스튜디오 목업",
+      "default_profile": "hero",
+      "ground_mode": "grounded"
+    },
+    "geometric_exhibition": {
+      "label": "기하 전시 오브제",
+      "default_profile": "prop",
+      "ground_mode": "grounded"
+    },
+    "cc0_asset_staging": {
+      "label": "CC0 에셋 스테이징",
+      "default_profile": "prop",
+      "ground_mode": "grounded"
+    }
+  },
+  "reject_terms": [
+    "인물",
+    "사람",
+    "캐릭터",
+    "얼굴",
+    "초상",
+    "human",
+    "character",
+    "portrait",
+    "figure",
+    "face",
+    "anatomy",
+    "creature"
+  ],
+  "reject_message": "유기적 인물·캐릭터의 절차 생성은 이 파이프라인 범위 밖이다. CC0 에셋을 쓰려면 domain=cc0_asset_staging 으로 소스를 명시하라.",
+  "override": "spec.allow_organic_character=true (경고 기록, 게이트는 그대로)"
+}

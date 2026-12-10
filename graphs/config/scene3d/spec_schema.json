@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "type": "object",
+  "required": ["domain", "scene_spec"],
+  "additionalProperties": false,
+  "properties": {
+    "domain": {
+      "type": "string",
+      "enum": [
+        "architectural_sculpture",
+        "product_packaging_mockup",
+        "geometric_exhibition",
+        "cc0_asset_staging"
+      ]
+    },
+    "profile": {"type": "string", "enum": ["hero", "prop"]},
+    "hitl": {"type": "string", "enum": ["normal", "strict", "auto"]},
+    "skip_llm": {"type": "boolean"},
+    "ground_mode": {"type": "string", "enum": ["grounded", "floating"]},
+    "allow_organic_character": {"type": "boolean"},
+    "allow_blender_major": {"type": "boolean"},
+    "model_roles": {"type": "object"},
+    "scene_spec": {
+      "type": "object",
+      "required": ["seed", "camera", "materials", "lighting"],
+      "additionalProperties": false,
+      "properties": {
+        "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "camera": {
+          "type": "object",
+          "required": ["azimuth_deg", "elevation_deg", "focal_mm"],
+          "additionalProperties": false,
+          "properties": {
+            "azimuth_deg": {"type": "number", "minimum": -180, "maximum": 180},
+            "elevation_deg": {"type": "number", "minimum": -10, "maximum": 80},
+            "focal_mm": {"type": "number", "minimum": 24, "maximum": 200}
+          }
+        },
+        "materials": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["preset_id"],
+            "additionalProperties": false,
+            "properties": {
+              "preset_id": {"type": "string", "maxLength": 64},
+              "slot": {"type": "string", "enum": ["body", "accent", "glass", "metal"]}
+            }
+          }
+        },
+        "lighting": {
+          "type": "object",
+          "required": ["preset_id"],
+          "additionalProperties": false,
+          "properties": {
+            "preset_id": {"type": "string", "maxLength": 64}
+          }
+        },
+        "decimate": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target_triangles": {"type": "integer", "minimum": 1000, "maximum": 200000}
+          }
+        },
+        "texture": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_dimension": {"type": "integer", "enum": [512, 1024, 2048]},
+            "format": {"type": "string", "enum": ["WEBP", "JPEG", "PNG"]},
+            "channel_pack": {"type": "string", "enum": ["ORM", "none"]}
+          }
+        },
+        "label": {"type": "string", "maxLength": 80}
+      }
+    }
+  }
+}

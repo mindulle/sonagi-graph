@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "export": {
+    "image_format": "WEBP",
+    "image_quality": 85,
+    "channel_pack": "ORM",
+    "texture_max_dimension": 2048,
+    "draco": true
+  },
+  "lighting_presets": {
+    "three_point_soft": {
+      "label": "3점 소프트 스튜디오",
+      "key_energy": 900.0,
+      "fill_energy": 260.0,
+      "rim_energy": 420.0,
+      "color_temp_k": 5200
+    },
+    "museum_diffuse": {
+      "label": "미술관 확산 조명",
+      "key_energy": 700.0,
+      "fill_energy": 420.0,
+      "rim_energy": 180.0,
+      "color_temp_k": 4800
+    },
+    "golden_hour": {
+      "label": "골든아워 사이드",
+      "key_energy": 1100.0,
+      "fill_energy": 180.0,
+      "rim_energy": 520.0,
+      "color_temp_k": 3600
+    }
+  },
+  "presets": {
+    "concrete_matte": {
+      "label": "무광 콘크리트",
+      "base_color": [0.62, 0.61, 0.59],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "transmission": 0.0,
+      "ior": 1.45
+    },
+    "plaster_chalk": {
+      "label": "석고 화이트",
+      "base_color": [0.88, 0.87, 0.84],
+      "metallic": 0.0,
+      "roughness": 0.75,
+      "transmission": 0.0,
+      "ior": 1.45
+    },
+    "brushed_aluminum": {
+      "label": "브러시드 알루미늄",
+      "base_color": [0.72, 0.73, 0.75],
+      "metallic": 1.0,
+      "roughness": 0.34,
+      "transmission": 0.0,
+      "ior": 1.5
+    },
+    "frosted_glass": {
+      "label": "프로스트 유리",
+      "base_color": [0.92, 0.96, 0.98],
+      "metallic": 0.0,
+      "roughness": 0.08,
+      "transmission": 1.0,
+      "ior": 1.52,
+      "web_fallback": {"transmission": 0.9, "roughness": 0.15}
+    },
+    "anodized_graphite": {
+      "label": "아노다이즈 그라파이트",
+      "base_color": [0.16, 0.17, 0.18],
+      "metallic": 1.0,
+      "roughness": 0.42,
+      "transmission": 0.0,
+      "ior": 1.5
+    },
+    "kraft_paper": {
+      "label": "크라프트 패키지",
+      "base_color": [0.66, 0.52, 0.36],
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "transmission": 0.0,
+      "ior": 1.45
+    }
+  }
+}
