@@ -4,9 +4,11 @@
 - subprocess 0 원칙: 외부 린터 바이너리(rg, eslint, node 등)를 호출하지 않고 파이썬 표준 라이브러리만 사용한다.
 - 규칙 kind: attribute(기존 후보 dict 속성 검사) | source(신규: path glob + grep/ast/token).
   kind가 없는 기존 룰셋은 attribute로 하위 호환한다.
-- 모든 규칙은 checkable_by(grep | ast | token | render | human)를 가진다.
+- 모든 규칙은 checkable_by(grep | ast | token | render | copy | human)를 가진다.
 - render 규칙은 후보 dict에 `dom_audit`가 제공되면 결정론적으로 평가하고,
   없거나 해당 지표가 측정되지 않았으면 `not_verified` 배열로 분리 보고한다("검사 못 했으면 발견 아님").
+- copy 규칙은 `candidate["copy_text"]` 또는 `dom_audit.entries[].bodyText`를 본다.
+  어느 쪽도 없으면 역시 `not_verified`다.
 - human 규칙은 실행하지 않고 `not_verified` 배열로 분리 보고한다.
 - exceptions(path glob + 면제 이유 + 근거)에 걸리면 발견을 만들지 않는다.
 - 심각도 매핑(HIGH/MEDIUM/LOW → blocker/major/minor)은 severity_map.json 데이터에서 읽는다.
@@ -26,7 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 VALID_RULE_KINDS = ("attribute", "source")
-VALID_CHECKABLE_BY = ("grep", "ast", "token", "render", "human")
+VALID_CHECKABLE_BY = ("grep", "ast", "token", "render", "copy", "human")
 NON_EXECUTABLE_CHECKERS = ("render", "human")
 
 _FAST_SKIP_DIRS = {
@@ -45,6 +47,31 @@ _FAST_SKIP_DIRS = {
 }
 
 _MAX_SOURCE_BYTES = 512 * 1024
+
+#: `checkable_by: copy` 규칙의 기본 수치 패턴(#160). 룰 JSON이 `patterns`를 주면 그것을 쓴다.
+_COPY_STAT_PATTERNS: Tuple[str, ...] = (
+    r"\d+(?:\.\d+)?\s*%",
+    r"\d{1,3}(?:,\d{3})+",
+    r"\d+\s*(?:배|만|명|개사|위)",
+    r"(?<!\d)5\.0(?!\d)",
+    r"★★★★★",
+)
+#: 수치를 '측정된 주장'으로 바꾸는 근거 용어. 같은 문장/±40자 안에 있으면 통과.
+_COPY_GROUNDING_TERMS: Tuple[str, ...] = (
+    "출처",
+    "기준",
+    "기간",
+    "조사",
+    "설문",
+    "평균",
+    "n=",
+    "as of",
+    "측정",
+    "기록",
+)
+_COPY_GROUNDING_WINDOW = 40
+_COPY_MAX_FINDINGS = 10
+_COPY_SENTENCE_BOUNDARIES = ".!?。！？\n"
 
 # 프레임워크 스캐폴딩 기본 자산(GRAPH-139).
 # Next.js `create-next-app`이 public/에 깔아 두는 스타터 자산은 우리 디자인이
@@ -993,6 +1020,8 @@ _RENDER_RULE_CHECK_ALIASES: Dict[str, str] = {
     "render.scroll.end_state_opacity": "end_state_opacity",
     "render.scroll.stepper_sync": "stepper_sync",
     "render.parity.cross_route": "cross_route_parity",
+    "layout.cards.repeated_three_column": "repeated_card_grid",
+    "type.korean.measure": "korean_measure",
 }
 
 #: render 검사 이름 → `dom_audit.entries[].regions[].kind`. 발견에 `region_id`를
@@ -1203,6 +1232,34 @@ def _render_check_metrics(
             f" (모션 단독 상태 {len(violations)}건)" if violations else ""
         )
 
+    # --- P3-lite 슬롭 지표(#160) -------------------------------------------------
+    if check_name == "repeated_card_grid":
+        grids = entry.get("repeatedCardGrids")
+        if not isinstance(grids, list):
+            # 지표가 없으면(null 포함) "검사 못 했으면 발견 아님".
+            return None
+        return bool(grids), (
+            f" (3열 카드 반복 섹션 {len(grids)}개: "
+            f"{', '.join(str(g.get('signature') or '') for g in grids[:3] if isinstance(g, dict))})"
+            if grids
+            else ""
+        )
+
+    if check_name == "korean_measure":
+        max_chars = entry.get("koreanMaxCharsPerLine")
+        max_lines = entry.get("koreanHeadingMaxLines")
+        if max_chars is None and max_lines is None:
+            return None
+        violated = False
+        parts: List[str] = []
+        if isinstance(max_chars, (int, float)) and max_chars > 34:
+            violated = True
+            parts.append(f"본문 최대 {round(float(max_chars), 1)}자/줄 > 34")
+        if isinstance(max_lines, (int, float)) and max_lines > 3:
+            violated = True
+            parts.append(f"제목 최대 {int(max_lines)}줄 > 3")
+        return violated, (f" ({', '.join(parts)})" if parts else "")
+
     return None
 
 
@@ -1328,16 +1385,137 @@ def _evaluate_render_rule(
     return findings, None
 
 
+def _copy_sentence_window(text: str, start: int, end: int) -> str:
+    """매치 주변의 '같은 문장 또는 ±40자' 창을 만든다.
+
+    근거 용어(출처·기간·설문 등)가 이 창 안에 있으면 그 수치는 무근거가 아니다.
+    """
+    left = start
+    while left > 0 and text[left - 1] not in _COPY_SENTENCE_BOUNDARIES:
+        left -= 1
+    right = end
+    while right < len(text) and text[right] not in _COPY_SENTENCE_BOUNDARIES:
+        right += 1
+    lo = min(left, max(0, start - _COPY_GROUNDING_WINDOW))
+    hi = max(right, min(len(text), end + _COPY_GROUNDING_WINDOW))
+    return text[lo:hi]
+
+
+def _candidate_copy_texts(
+    candidate: Dict[str, Any], entries: List[Dict[str, Any]]
+) -> List[str]:
+    """copy 규칙 입력을 고른다.
+
+    우선순위: `candidate["copy_text"]` → `dom_audit.entries[].bodyText`.
+    앞의 입력이 있으면 뒤는 보지 않는다(중복 발견 방지).
+    """
+    raw = candidate.get("copy_text")
+    if isinstance(raw, str) and raw.strip():
+        return [raw]
+    texts: List[str] = []
+    seen = set()
+    for entry in entries:
+        body = entry.get("bodyText")
+        if not isinstance(body, str) or not body.strip():
+            continue
+        if body in seen:
+            continue
+        seen.add(body)
+        texts.append(body)
+    return texts
+
+
+def _evaluate_copy_rule(
+    rule: Dict[str, Any],
+    candidate: Dict[str, Any],
+    entries: List[Dict[str, Any]],
+    candidate_label: str,
+    severity: str,
+) -> Tuple[List[Dict[str, str]], Optional[Dict[str, str]]]:
+    """`checkable_by: copy` 규칙을 후보 카피 텍스트에서 결정론적으로 평가한다.
+
+    순수 함수·subprocess 0. 입력이 없으면 발견을 만들지 않고 not_verified로 돌린다.
+    """
+    rule_id = str(rule.get("id") or rule.get("field") or "unknown")
+    fix_msg = str(rule.get("fix", f"{rule_id} 카피 규칙을 충족하도록 수정하세요."))
+    location_segment = str(
+        rule.get("copy_location") or rule_id.split(".")[-1] or "copy"
+    )
+
+    def _unverified(reason: str) -> Dict[str, str]:
+        return {
+            "rule_id": rule_id,
+            "checkable_by": "copy",
+            "severity": severity,
+            "location": f"{candidate_label}:{rule.get('location', rule_id)}",
+            "reason": reason,
+        }
+
+    texts = _candidate_copy_texts(candidate, entries)
+    if not texts:
+        return [], _unverified("no_copy_input")
+
+    patterns = rule.get("patterns") or list(_COPY_STAT_PATTERNS)
+    grounding = rule.get("grounding_terms") or list(_COPY_GROUNDING_TERMS)
+    grounding_terms = [re.escape(str(t)) for t in grounding if str(t)]
+    grounding_re = (
+        re.compile("|".join(grounding_terms), re.IGNORECASE)
+        if grounding_terms
+        else None
+    )
+    try:
+        max_findings = int(rule.get("max_findings") or _COPY_MAX_FINDINGS)
+    except (TypeError, ValueError):
+        max_findings = _COPY_MAX_FINDINGS
+
+    compiled: List[re.Pattern[str]] = []
+    for pattern in patterns:
+        try:
+            compiled.append(re.compile(str(pattern)))
+        except re.error:
+            continue
+
+    findings: List[Dict[str, str]] = []
+    counter = 0
+    stop = False
+    for text in texts:
+        for regex in compiled:
+            for match in regex.finditer(text):
+                if len(findings) >= max_findings:
+                    stop = True
+                    break
+                window = _copy_sentence_window(text, match.start(), match.end())
+                if grounding_re is not None and grounding_re.search(window):
+                    continue
+                counter += 1
+                findings.append(
+                    {
+                        "rule_id": rule_id,
+                        "severity": severity,
+                        "location": f"{candidate_label}:copy:{location_segment}:{counter}",
+                        "fix": f"{fix_msg} (근거 없는 수치: {match.group(0).strip()})",
+                    }
+                )
+            if stop:
+                break
+        if stop:
+            break
+
+    return findings, None
+
+
 def evaluate_ruleset_for_candidate(
     candidate: Dict[str, Any],
     candidate_label: str,
     ruleset: Dict[str, Any],
     rules_dir: Optional[Path] = None,
 ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
-    """단일 후보에 대해 attribute, source 및 render(dom_audit) 규칙을 평가한다.
+    """단일 후보에 대해 attribute, source, copy 및 render(dom_audit) 규칙을 평가한다.
 
     반환: (findings, not_verified)
     - human 규칙은 실행하지 않고 not_verified에 분리한다.
+    - copy 규칙은 `candidate["copy_text"]` 또는 `dom_audit.entries[].bodyText`가
+      있을 때만 결정론적으로 평가하고, 없으면 not_verified에 분리한다.
     - render 규칙은 `candidate["dom_audit"]`가 있으면 결정론적으로 평가하고,
       없거나 해당 지표가 측정되지 않았으면 not_verified에 분리한다.
     - 검사하지 못한 source 규칙(소스 입력 없음)도 findings에 넣지 않고 not_verified에 분리한다.
@@ -1422,6 +1600,19 @@ def evaluate_ruleset_for_candidate(
                         ),
                     }
                 )
+            continue
+
+        if checkable_by == "copy":
+            copy_findings, unverified_item = _evaluate_copy_rule(
+                rule,
+                candidate,
+                dom_entries,
+                candidate_label,
+                severity,
+            )
+            findings.extend(copy_findings)
+            if unverified_item is not None:
+                not_verified.append(unverified_item)
             continue
 
         if kind == "source":
