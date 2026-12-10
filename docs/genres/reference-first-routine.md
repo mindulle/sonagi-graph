@@ -147,6 +147,28 @@ python3 scripts/visual_hybrid.py --run --mode refine-tile --preset care-interior
 비평 게이트가 통과한다. 로고·일러스트·아이콘 콘테스트처럼 AI가 금지된 곳에는
 생성 소재를 쓰지 않는다([`docs/CONTEST_PLAYBOOK.md`](../CONTEST_PLAYBOOK.md) §2).
 
+## ②.7 흑백 뼈대 3안 브레이크 (선택 — `spec.fidelity="wireframe"`)
+
+색·카피·이미지를 입히기 전에 **구조**를 먼저 고정한다. `entry_pack`을
+`spec.fidelity="wireframe"`으로 실행하면 서로 다른 아키타입 3안(포스터 히어로·
+에디토리얼 스플릿·매거진 그리드)을 1200×900 흑백 SVG로 보여주고, 사람이 1~3개를
+고른 뒤에야 변주·렌더로 넘어간다. 2단계 HITL이다.
+
+```bash
+# 1단계: 뼈대 3안 승인 → 2단계: 최종 후보 승인
+scripts/contest_entry.sh briefs/acme-web.json web
+```
+
+- 뼈대는 결정론이다. 4색(`#111111`·`#9a9a9a`·`#d8d8d8`·`#ffffff`)만 쓰고
+  `<image>`·그라디언트·필터·외부 폰트·실제 브리프 문장을 넣지 않는다.
+- 게이트는 fail-closed다: 정확히 3개·1200×900·4색·금지 요소 0·허용 라벨·
+  구조 시그니처 상이(IoU < 0.55). 3개를 못 채우면 `WireframeGateError`로 멈춘다.
+- 승인은 3안 SHA-256 지문에 묶인다. 지문이 바뀌면 `stale`로 되돌린다.
+- 선택한 아키타입 밖으로 변주가 새지 않도록 `variants`가 `spec.layouts`를 좁힌다.
+- `fidelity`가 없으면 기존 경로가 바뀌지 않는다. 구조 카탈로그 정본은
+  `graphs/adapters/wireframes.py`, 콘테스트 절차는
+  `docs/CONTEST_PLAYBOOK.md §5.3`이다.
+
 ## ③ 직접 구현 (HTML/CSS/SVG)
 
 `entry_pack`의 고정 SVG 스킨을 흉내 내지 않는다. **실제 HTML/CSS/SVG로 직접

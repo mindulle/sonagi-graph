@@ -248,6 +248,44 @@ def composition_layout(value: Any) -> Optional[str]:
     return COMPOSITION_LAYOUTS.get(key) if key else None
 
 
+#: 공간 아키타입 → 대표 정본 구도(레이아웃 키). 흑백 뼈대(#161) HITL에서 고른
+#: 아키타입을 후속 변주 레이아웃으로 1:1 고정할 때 쓴다.
+ARCHETYPE_COMPOSITIONS: Dict[str, str] = {
+    diversity_module.ARCHETYPE_FULL_BLEED: "full-bleed-scrim",
+    diversity_module.ARCHETYPE_EDITORIAL_OVERLAP: "editorial-overlap",
+    diversity_module.ARCHETYPE_ASYMMETRIC_SPLIT: "split-framed",
+    diversity_module.ARCHETYPE_BENTO: "magazine-grid",
+    diversity_module.ARCHETYPE_PEDESTAL: "poster-cards",
+    diversity_module.ARCHETYPE_CENTER: "center-cards",
+}
+
+
+def compositions_for_archetypes(archetypes: Any) -> List[str]:
+    """아키타입 목록 → 대표 구도 목록(순서 유지, 중복 제거, 미지원은 버림).
+
+    `wireframe_selection`(사람이 고른 1~3개 구조)을 `spec.layouts`/`explore_compositions`
+    로 좁힐 때 쓴다. `assign_distinct_compositions()`가 선택 밖으로 새지 않게 한다.
+    """
+    if isinstance(archetypes, str):
+        archetypes = [archetypes]
+    resolved: List[str] = []
+    for archetype in archetypes or ():
+        composition = ARCHETYPE_COMPOSITIONS.get(str(archetype))
+        if composition and composition not in resolved:
+            resolved.append(composition)
+    return resolved
+
+
+def layouts_for_archetypes(archetypes: Any) -> List[str]:
+    """아키타입 목록 → 렌더러 layout 키 목록(`composition_layout` 정규화)."""
+    layouts: List[str] = []
+    for composition in compositions_for_archetypes(archetypes):
+        layout = composition_layout(composition)
+        if layout and layout not in layouts:
+            layouts.append(layout)
+    return layouts
+
+
 # ---------------------------------------------------------------------------
 # 이미지 재료(artwork_type) → 레이아웃 라우팅 가드 (--skip-llm 후속)
 # ---------------------------------------------------------------------------
