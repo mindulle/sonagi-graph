@@ -72,8 +72,8 @@ def test_dockerfile_packages_and_binaries_are_consistent():
 def test_registered_graphs_match_expected_count():
     data = _load_langgraph()
     graphs = data["graphs"]
-    # 14개 등록(AGENTS.md·GRAPH_REGISTRY.md와 동기). 신규 그래프 추가 시 함께 올린다.
-    assert len(graphs) == 14
+    # 15개 등록(AGENTS.md·GRAPH_REGISTRY.md와 동기). 신규 그래프 추가 시 함께 올린다.
+    assert len(graphs) == 15
     for name, ref in graphs.items():
         assert re.match(r"^\./graphs/[\w]+_graph\.py:graph$", ref), (name, ref)
 

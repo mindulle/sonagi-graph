@@ -17,6 +17,7 @@ from graphs.adapters import (
     mockups,
     preflight,
     remote_assets,
+    retrieval,
     visual_hybrid,
     zoom_patches,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "mockups",
     "preflight",
     "remote_assets",
+    "retrieval",
     "visual_hybrid",
     "zoom_patches",
 ]

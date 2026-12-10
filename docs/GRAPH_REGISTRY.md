@@ -22,13 +22,14 @@
 | `copywriting_craft` | 클리셰 필터 → 카피 3안 | 5 | 0 | ✅ | KEEP | core 계약 적용 |
 | `design_token_sync` | 토큰 컴파일 → Figma | 5 | 0 | ❌ | KEEP | 테스트 추가 |
 | `knowledge_harvester` | 공공 아카이브 수집 | 8 | 0 | ✅ | KEEP | core 계약 적용 |
-| `source_verification` | SearXNG 검증 | 4 | 0 | ❌ | KEEP | 테스트 추가 |
+| `source_verification` | SearXNG 검증 | 4 | 0 | ✅ | KEEP | L2 있음(문서 정정) |
 | `market_intelligence` | 시장 수집·분석 | 4 | 0 | ❌ | KEEP | 테스트 추가 |
 | `error_triage` | Sentry 오류 분석 | 3 | 0 | ✅ | KEEP | core 계약 적용 |
 | `asset_craft` | 렌더 후보 생성·선택 | 7 | 1 | ❌ | **MERGE** | `core/assets` 어댑터로 흡수, 독립 그래프 등록 해제 |
 | `logo_design` | 로고 패키지 검증 (press 이후) | 10 | 1 | ✅ | **MERGE (조건부)** | `entry_pack` brand profile이 context_test·critic·print_prep 흡수 후 폐기 |
 | `package_series` | 3건 배치 납품 | 4 | 0 | ✅ | **MERGE (조건부)** | brand profile의 배치 모드로 흡수 |
 | `spike_test` | 스파이크 | 2 | 0 | ❌ | **DELETE** | 등록 해제 |
+| `fact_verification` | 검증 가능한 원자 주장 인벤토리(F1) | 3 | 0 | ✅ | **KEEP** | F2(블라인드 검증)·F3(웹 라우팅) 추가 |
 
 ### 판정 요약
 
