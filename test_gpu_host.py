@@ -310,3 +310,152 @@ def test_call_classifies_blender_failure():
     runner = ScriptRunner(lambda argv, stdin: Result(3, "", "Blender crashed"))
     with pytest.raises(gpu_host.BlenderRunError):
         gpu_host.call(["ssh", "host", "blender"], runner=runner)
+
+
+# ---------------------------------------------------------------------------
+# 8. Windows WDDM 유휴 데스크톱 셸 — 오탐만 좁게 무시
+# ---------------------------------------------------------------------------
+
+#: `mindulle-gp66`의 실제 `nvidia-smi.exe` 출력(gp66_scene3d_probe.py 실측).
+REAL_GP66_WINDOWS_IDLE_ROWS = [
+    "2120, C:\\Windows\\System32\\dwm.exe, [N/A]",
+    "10276, C:\\Windows\\explorer.exe, [N/A]",
+]
+
+
+def test_windows_idle_shell_allowlist_is_closed():
+    assert gpu_host.WINDOWS_IDLE_SHELL_PROCESSES == frozenset(
+        {
+            "dwm.exe",
+            "explorer.exe",
+            "csrss.exe",
+            "shellexperiencehost.exe",
+            "startmenuexperiencehost.exe",
+            "searchhost.exe",
+            "textinputhost.exe",
+            "lockapp.exe",
+        }
+    )
+
+
+def test_windows_wddm_idle_desktop_shells_pass_guard_and_release():
+    runner = probe_runner(windows_apps=list(REAL_GP66_WINDOWS_IDLE_ROWS))
+    outcome = gpu_host.check_gpu_idle(runner=runner)
+    assert outcome["idle"] is True
+    assert outcome["ignored_windows_apps"] == REAL_GP66_WINDOWS_IDLE_ROWS
+
+    # 원본 행은 디버그용으로 남고, 연산 목록에서만 빠진다.
+    info = gpu_host.probe_host(runner=runner)
+    assert info["windows_apps"] == REAL_GP66_WINDOWS_IDLE_ROWS
+    assert info["apps"] == []
+
+    release = result_runner(
+        {
+            "windows_apps": list(REAL_GP66_WINDOWS_IDLE_ROWS),
+            "wsl_apps": [],
+            "used_mib": 142,
+        }
+    )
+    released = gpu_host.assert_vram_released(runner=release)
+    assert released["released"] is True
+    assert released["ignored_windows_apps"] == REAL_GP66_WINDOWS_IDLE_ROWS
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "C:\\Windows\\System32\\DWM.EXE",
+        "C:/Windows/Explorer.exe",
+        "c:/windows/system32/dwm.exe",
+        "DWM.EXE",
+        "C:/Windows/System32/SearchHost.exe",
+        '"C:\\Windows\\System32\\dwm.exe"',
+    ],
+)
+def test_windows_shell_name_case_and_path_variants_are_ignored(name):
+    runner = probe_runner(windows_apps=[f"77, {name}, [N/A]"])
+    assert gpu_host.check_gpu_idle(runner=runner)["idle"] is True
+
+
+@pytest.mark.parametrize(
+    "memory", ["[N/A]", "N/A", "Not Supported", "unknown", "", "0", "0 MiB", "0.0 MiB"]
+)
+def test_windows_shell_unknown_or_zero_memory_is_ignored(memory):
+    runner = probe_runner(
+        windows_apps=[f"2120, C:\\Windows\\System32\\dwm.exe, {memory}"]
+    )
+    assert gpu_host.check_gpu_idle(runner=runner)["idle"] is True
+
+
+@pytest.mark.parametrize("memory", ["256 MiB", "1 MiB", "0.5 MiB", "4GiB"])
+def test_windows_shell_with_nonzero_memory_is_busy(memory):
+    runner = probe_runner(
+        windows_apps=[f"2120, C:\\Windows\\System32\\dwm.exe, {memory}"]
+    )
+    with pytest.raises(gpu_host.GpuBusyError):
+        gpu_host.check_gpu_idle(runner=runner)
+    release = result_runner(
+        {
+            "windows_apps": [f"2120, C:\\Windows\\System32\\dwm.exe, {memory}"],
+            "wsl_apps": [],
+            "used_mib": 142,
+        }
+    )
+    with pytest.raises(gpu_host.VramNotReleased):
+        gpu_host.assert_vram_released(runner=release)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["python.exe", "blender.exe", "obs64.exe", "chrome.exe", "whisper.exe"],
+)
+def test_windows_non_shell_with_na_memory_is_still_busy(name):
+    for memory in ("[N/A]", "0 MiB"):
+        runner = probe_runner(windows_apps=[f"999, C:\\Tools\\{name}, {memory}"])
+        with pytest.raises(gpu_host.GpuBusyError):
+            gpu_host.check_gpu_idle(runner=runner)
+
+
+def test_wsl_shell_row_is_never_ignored():
+    # WSL 행은 소스가 다르므로 Windows 셸 allowlist를 적용하면 안 된다.
+    runner = probe_runner(wsl_apps=["2120, dwm.exe, [N/A]"])
+    with pytest.raises(gpu_host.GpuBusyError):
+        gpu_host.check_gpu_idle(runner=runner)
+
+    combined = probe_runner(
+        windows_apps=list(REAL_GP66_WINDOWS_IDLE_ROWS),
+        wsl_apps=["4242, /usr/bin/python3, 512MiB"],
+    )
+    with pytest.raises(gpu_host.GpuBusyError):
+        gpu_host.check_gpu_idle(runner=combined)
+
+    release = result_runner(
+        {
+            "windows_apps": list(REAL_GP66_WINDOWS_IDLE_ROWS),
+            "wsl_apps": ["2120, dwm.exe, [N/A]"],
+            "used_mib": 142,
+        }
+    )
+    with pytest.raises(gpu_host.VramNotReleased):
+        gpu_host.assert_vram_released(runner=release)
+
+
+def test_windows_idle_shells_do_not_mask_high_vram():
+    runner = probe_runner(
+        windows_apps=list(REAL_GP66_WINDOWS_IDLE_ROWS),
+        vram={"name": "RTX", "used_mib": 500, "total_mib": 8192},
+    )
+    with pytest.raises(gpu_host.GpuBusyError):
+        gpu_host.check_gpu_idle(runner=runner)
+
+
+def test_windows_non_shell_leftover_fails_release():
+    release = result_runner(
+        {
+            "windows_apps": ["999, C:\\Windows\\python.exe, [N/A]"],
+            "wsl_apps": [],
+            "used_mib": 142,
+        }
+    )
+    with pytest.raises(gpu_host.VramNotReleased):
+        gpu_host.assert_vram_released(runner=release)
