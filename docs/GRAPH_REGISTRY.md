@@ -29,7 +29,7 @@
 | `logo_design` | 로고 패키지 검증 (press 이후) | 10 | 1 | ✅ | **MERGE (조건부)** | `entry_pack` brand profile이 context_test·critic·print_prep 흡수 후 폐기 |
 | `package_series` | 3건 배치 납품 | 4 | 0 | ✅ | **MERGE (조건부)** | brand profile의 배치 모드로 흡수 |
 | `spike_test` | 스파이크 | 2 | 0 | ❌ | **DELETE** | 등록 해제 |
-| `fact_verification` | 검증 가능한 원자 주장 인벤토리(F1) | 3 | 0 | ✅ | **KEEP** | F2(블라인드 검증)·F3(웹 라우팅) 추가 |
+| `fact_verification` | 원자 주장 인벤토리(F1) → 초안 가린 독립 검증(F2) | 10 | 0 | ✅ | **KEEP** | F3(웹 라우팅·2티어 모델) 추가 |
 
 ### 판정 요약
 

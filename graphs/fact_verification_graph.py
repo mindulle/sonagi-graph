@@ -1,36 +1,57 @@
-"""fact_verification — 검증 가능한 원자 주장 인벤토리 (GRAPH-163 / F1).
+"""fact_verification — 초안을 가린 독립 검증(CoVe) + 볼트 우선 검색 (GRAPH-164 / F2).
 
-설계 정본: `docs`/이슈의 fact-check 설계안 §2·§3·§4·§11 PR A.
-F1은 **LLM 없이도 도는, 비용 0의 결정론 주장 인벤토리**다. 판정(참/거짓)은
-F2·F3의 일이며, 이 그래프는 다음 세 노드로 끝난다::
+설계 정본: 이슈의 fact-check 설계안 §3·§5·§11 PR B.
 
-    START → prepare → decompose → compose_report → END
+F1의 결정론 주장 인벤토리 위에 **드래프트 블라인드 검증**을 얹는다. 핵심은
+"프롬프트에서 초안을 빼기"가 아니라 **노드가 초안을 볼 수 있는 경로 자체를
+없애는 것**이다. `blind_payload()`는 `{"claim", "evidence", "rules"}`만 담고,
+`Send("blind_verify", ...)`가 그 dict 하나만 노드 입력으로 넘긴다. 초안(draft)은
+payload에 없다 — 노드는 전역 상태도 보지 못한다.
 
-- `prepare`       : `draft` 또는 `draft_path`를 정규화하고 정적 예산을 확정한다.
-- `decompose`     : FActScore·VeriScore식 원자 주장 분해. LLM 경로 + 결정론
-                    필터 + 결정론 폴백(1급 경로)을 모두 갖는다.
-- `compose_report`: 한국어 인벤토리 리포트를 결정론으로 만든다(타임스탬프 없음).
+흐름::
+
+    START → prepare → decompose → plan_questions
+          → (Send per claim) retrieve_vault → grade_retrieval
+          → (Send per claim) blind_verify → compare → compose_report
+          → hitl ─(interrupt_before write_report)→ write_report → END
 
 가드레일
 --------
 - `graphs/**` 직접 `subprocess` 금지. 볼트 검색은 `graphs.adapters.retrieval`이
-  `graphs/core/exec.py`를 경유해 부르고, 웹 검색은 `urllib` HTTP만 쓴다.
+  `graphs/core/exec.py`를 경유하고, 웹 경로는 F3(#165)의 일이다.
+- 판정 후처리는 결정론이다: 인용이 근거 스니펫에 그대로 없으면 신뢰도를
+  `low`로 강등하고, 지어낸 URL은 실제 수집 URL과의 교집합만 남긴다.
+  `SUPPORTED`/`REFUTED`인데 URL이 없으면 `NOT_ENOUGH_EVIDENCE`로 강등한다.
+- 볼트 쓰기는 `spec.write_vault=true` + HITL 승인일 때만. 기본은 `false`.
 - 리포트에 시각·실행 ID를 넣지 않는다. 같은 입력 2회에 바이트 동일한
-  `report_md`(L3)가 나와야 한다.
+  `report_md`와 `manifest_digest()`가 나와야 한다(L3).
 """
 
 from __future__ import annotations
 
 import hashlib
+import operator
 import os
 import re
+from collections import Counter
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple, TypedDict
+from typing import (
+    Annotated,
+    Any,
+    Dict,
+    List,
+    Literal,
+    Optional,
+    Tuple,
+    TypedDict,
+)
 
 from pydantic import BaseModel, Field
 
+from graphs.adapters import retrieval
+from graphs.core import artifacts, hitl
 from graphs.core import env as core_env
-from graphs.core.contract import VerifyResult, error, warning
+from graphs.core.contract import Issue, VerifyResult, error, warning
 
 # ---------------------------------------------------------------------------
 # 1. 상태 스키마 (설계안 §3.2)
@@ -40,6 +61,10 @@ ClaimKind = Literal[
     "numeric", "temporal", "attribution", "definition", "causal", "other"
 ]
 CLAIM_KINDS = ("numeric", "temporal", "attribution", "definition", "causal", "other")
+
+VERDICT_LABELS = ("SUPPORTED", "REFUTED", "AMBIGUOUS", "NOT_ENOUGH_EVIDENCE")
+GRADE_LABELS = ("correct", "ambiguous", "incorrect")
+CONFIDENCE_LEVELS = ("low", "medium", "high")
 
 
 class Claim(TypedDict):
@@ -65,6 +90,28 @@ class Evidence(TypedDict):
     fetched_at: str
 
 
+class Grade(TypedDict):
+    """CRAG식 볼트 근거 등급 한 건."""
+
+    claim_id: str
+    grade: str  # "correct" | "ambiguous" | "incorrect"
+    reason: str
+    score: float  # 0.0~1.0 — 결정론 coverage
+    mode: str  # "llm" | "deterministic"
+
+
+class Verdict(TypedDict):
+    """초안을 보지 않은 독립 판정 한 건."""
+
+    claim_id: str
+    label: str  # SUPPORTED | REFUTED | AMBIGUOUS | NOT_ENOUGH_EVIDENCE
+    confidence: str  # low | medium | high
+    quote: str
+    source_urls: List[str]
+    rationale: str
+    mode: str  # "llm" | "deterministic"
+
+
 class FactCheckState(TypedDict, total=False):
     draft: str
     draft_path: Optional[str]
@@ -73,11 +120,22 @@ class FactCheckState(TypedDict, total=False):
     claims: List[Claim]
     rejected_claims: List[Claim]
     budget: Dict[str, int]
-    evidence: Annotated[
-        List[Evidence], lambda left, right: (left or []) + (right or [])
-    ]
+    questions: Dict[str, List[str]]
+    evidence: Annotated[List[Evidence], operator.add]
+    grades: List[Grade]
+    verdicts: Annotated[List[Verdict], operator.add]
+    rows: List[Dict[str, Any]]
     report_md: str
     summary: Dict[str, Any]
+    digest: Optional[str]
+    approval_status: str
+    gate: str
+    options: List[Dict[str, Any]]
+    selection: List[str]
+    message: str
+    saved_path: Optional[str]
+    run_dir: Optional[str]
+    manifest_digest: Optional[str]
     status: str
 
 
@@ -97,7 +155,7 @@ class FactCheckOutput(TypedDict):
 
 
 # ---------------------------------------------------------------------------
-# 2. LLM 구조화 출력 스키마 (설계안 §4.2)
+# 2. LLM 구조화 출력 스키마 (설계안 §4.2 · §5.3 · §6.2)
 # ---------------------------------------------------------------------------
 
 
@@ -115,6 +173,36 @@ class ClaimList(BaseModel):
     claims: List[AtomicClaim] = Field(default_factory=list)
 
 
+class QueryPlan(BaseModel):
+    queries: List[str] = Field(
+        default_factory=list, description="주장 하나를 확인할 검색 질의 1~2개"
+    )
+
+
+class VaultGrade(BaseModel):
+    grade: Literal["correct", "ambiguous", "incorrect"] = Field(
+        description="볼트 근거가 주장의 핵심 요소를 직접 다루는가"
+    )
+    reason: str = Field(description="등급 판단 1문장")
+    coverage: float = Field(
+        ge=0.0, le=1.0, description="주장 핵심 요소 대비 근거 충족도"
+    )
+
+
+class BlindVerdict(BaseModel):
+    label: Literal["SUPPORTED", "REFUTED", "AMBIGUOUS", "NOT_ENOUGH_EVIDENCE"] = Field(
+        description="근거만 보고 내린 판정"
+    )
+    confidence: Literal["low", "medium", "high"] = Field(description="신뢰도")
+    quote: str = Field(
+        default="", description="근거 스니펫에서 그대로 복사한 문장. 없으면 빈 문자열"
+    )
+    source_urls: List[str] = Field(
+        default_factory=list, description="판정에 쓴 근거 URL(제공된 것만)"
+    )
+    rationale: str = Field(default="", description="판정 이유 1~2문장")
+
+
 # ---------------------------------------------------------------------------
 # 3. 상수·작은 결정론 헬퍼
 # ---------------------------------------------------------------------------
@@ -124,8 +212,42 @@ MAX_DRAFT_PATH_BYTES = 200 * 1024
 DEFAULT_MAX_CLAIMS = 20
 MAX_MAX_CLAIMS = 40
 DEFAULT_MIN_CLAIM_CHARS = 12
+DEFAULT_VAULT_LIMIT = 5
+DEFAULT_MAX_EVIDENCE = 6
+DEFAULT_MAX_QUERIES = 2
+DEFAULT_SUPPORT_THRESHOLD = 0.6
+DEFAULT_REFUTE_THRESHOLD = 0.6
+DEFAULT_CORRECT_THRESHOLD = 0.6
+DEFAULT_AMBIGUOUS_THRESHOLD = 0.25
+NUMERIC_BOOST = 0.4
 ALLOWED_DRAFT_SUFFIXES = frozenset({".md", ".txt", ".markdown"})
 JACCARD_THRESHOLD = 0.85
+
+#: blind_verify 프롬프트에 들어가는 규칙. 초안과 무관한 상수다.
+VERDICT_RULES: Tuple[str, ...] = (
+    "근거에 없는 배경지식으로 판정하지 말 것. 상식은 근거가 아니다.",
+    "quote는 근거 스니펫에서 문자 그대로 복사한다. 요약·의역 금지.",
+    "수치 주장은 값·단위·기간이 모두 일치해야 SUPPORTED.",
+    "근거가 주제만 같고 내용이 다르면 AMBIGUOUS, 근거가 없으면 NOT_ENOUGH_EVIDENCE.",
+    "REFUTED는 근거가 주장과 명시적으로 충돌할 때만.",
+    "source_urls에는 제공된 근거 URL만 넣는다. 새 URL을 만들지 말 것.",
+)
+
+#: 결정론 판정에서 '반박'으로 보는 부정 표지.
+NEGATION_MARKERS = (
+    "아니다",
+    "아니라",
+    "없다",
+    "없음",
+    "폐지",
+    "단축",
+    "철회",
+    "not ",
+    "no longer",
+    "false",
+    "never",
+    "deprecated",
+)
 
 _FRONTMATTER = re.compile(r"\A---\r?\n.*?\r?\n---[ \t]*\r?\n", re.DOTALL)
 _FENCED_CODE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$")
@@ -140,6 +262,9 @@ _EMPHASIS = re.compile(r"[*_`~]{1,3}")
 _LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _WHITESPACE = re.compile(r"\s+")
 _TOKEN = re.compile(r"[0-9A-Za-z가-힣]+")
+_WORD = re.compile(r"[0-9A-Za-z가-힣]+")
+_NUMERIC = re.compile(r"\d[\d,.]*")
+_LATIN = re.compile(r"[a-z]")
 
 _NUMBER = re.compile(r"\d")
 _UNIT = re.compile(
@@ -169,6 +294,43 @@ _DEFINITION = re.compile(
     r"(은\s.+\s*이다|는\s.+\s*이다|\bis a\b|\bare\b|\brefers to\b)", re.IGNORECASE
 )
 
+#: coverage 계산에서 버리는 문법 토큰. 내용어(명사·숫자·고유명사)는 남긴다.
+_STOPWORDS = frozenset(
+    {
+        "은",
+        "는",
+        "이",
+        "가",
+        "을",
+        "를",
+        "의",
+        "에",
+        "에서",
+        "로",
+        "으로",
+        "와",
+        "과",
+        "도",
+        "만",
+        "이다",
+        "였다",
+        "한다",
+        "된다",
+        "있다",
+        "없다",
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "are",
+        "was",
+        "were",
+        "is",
+    }
+)
+
 
 def _as_int(value: Any, default: int, *, low: int, high: int) -> int:
     try:
@@ -176,6 +338,14 @@ def _as_int(value: Any, default: int, *, low: int, high: int) -> int:
     except (TypeError, ValueError):
         number = default
     return max(low, min(high, number))
+
+
+def _as_float(value: Any, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(0.0, min(1.0, number))
 
 
 def _append_reason(base: str, extra: str) -> str:
@@ -443,7 +613,292 @@ def filter_claims(
 
 
 # ---------------------------------------------------------------------------
-# 5. prepare — 입력 해석·정규화·예산 (설계안 §3.4, §3.6, §4.1)
+# 5. coverage·등급·판정 결정론 헬퍼 (설계안 §5.4 · §6.2)
+# ---------------------------------------------------------------------------
+
+
+def claim_tokens(text: str) -> List[str]:
+    """coverage 비교용 내용어. 문법 토큰은 버리고 첫 등장 순서를 지킨다."""
+    tokens: List[str] = []
+    for raw in _WORD.findall((text or "").lower()):
+        token = raw.strip()
+        if len(token) < 2 or token in _STOPWORDS:
+            continue
+        if token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def token_coverage(claim_text: str, snippets: List[str]) -> float:
+    """주장 내용어가 근거 스니펫에 얼마나 등장하는가(0.0~1.0).
+
+    수치 주장에서 숫자 문자열이 근거에 그대로 있으면 `NUMERIC_BOOST`를 더한다
+    (연도·값이 맞는 근거를 문자열 겹침만으로 놓치지 않게).
+    """
+    tokens = claim_tokens(claim_text)
+    haystack = " ".join(snippets or []).lower()
+    if not tokens:
+        return 0.0
+    present = sum(1 for token in tokens if token in haystack)
+    coverage = present / len(tokens)
+    numbers = {match for match in _NUMERIC.findall(claim_text or "")}
+    if numbers and any(number in haystack for number in numbers):
+        coverage = min(1.0, coverage + NUMERIC_BOOST)
+    return round(coverage, 4)
+
+
+def _thresholds_from(spec: Optional[Dict[str, Any]]) -> Dict[str, float]:
+    spec = spec or {}
+    labels = spec.get("label_thresholds") if isinstance(spec, dict) else None
+    labels = labels if isinstance(labels, dict) else {}
+    grades = spec.get("grade_thresholds") if isinstance(spec, dict) else None
+    grades = grades if isinstance(grades, dict) else {}
+    return {
+        "support": _as_float(
+            labels.get("support", DEFAULT_SUPPORT_THRESHOLD), DEFAULT_SUPPORT_THRESHOLD
+        ),
+        "refute": _as_float(
+            labels.get("refute", DEFAULT_REFUTE_THRESHOLD), DEFAULT_REFUTE_THRESHOLD
+        ),
+        "correct": _as_float(
+            grades.get("correct", DEFAULT_CORRECT_THRESHOLD), DEFAULT_CORRECT_THRESHOLD
+        ),
+        "ambiguous": _as_float(
+            grades.get("ambiguous", DEFAULT_AMBIGUOUS_THRESHOLD),
+            DEFAULT_AMBIGUOUS_THRESHOLD,
+        ),
+    }
+
+
+def _snippets(evidence: List[Evidence]) -> List[str]:
+    return [
+        str(item.get("snippet") or "")
+        for item in evidence or []
+        if str(item.get("snippet") or "").strip()
+    ]
+
+
+def _evidence_urls(evidence: List[Evidence]) -> List[str]:
+    urls: List[str] = []
+    for item in evidence or []:
+        url = str(item.get("url") or "").strip()
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def grade_claim(
+    claim: Claim,
+    evidence: List[Evidence],
+    *,
+    thresholds: Optional[Dict[str, float]] = None,
+) -> Grade:
+    """볼트 근거 등급을 결정론으로 매긴다(LLM 폴백·임계값 검사 공용)."""
+    limits = thresholds or _thresholds_from({})
+    snippets = _snippets(evidence)
+    claim_id = str(claim.get("id") or "")
+    if not snippets:
+        return {
+            "claim_id": claim_id,
+            "grade": "incorrect",
+            "reason": "볼트에서 근거를 찾지 못했다",
+            "score": 0.0,
+            "mode": "deterministic",
+        }
+    score = token_coverage(str(claim.get("text") or ""), snippets)
+    if score >= limits["correct"]:
+        grade = "correct"
+        reason = f"볼트 근거가 주장 핵심 요소를 직접 다룬다(coverage={score:.2f})"
+    elif score >= limits["ambiguous"]:
+        grade = "ambiguous"
+        reason = f"주제는 겹치지만 핵심 요소가 일부 빠졌다(coverage={score:.2f})"
+    else:
+        grade = "incorrect"
+        reason = f"볼트 근거가 주장과 무관하다(coverage={score:.2f})"
+    return {
+        "claim_id": claim_id,
+        "grade": grade,
+        "reason": reason,
+        "score": score,
+        "mode": "deterministic",
+    }
+
+
+def best_quote(claim_text: str, evidence: List[Evidence]) -> str:
+    """근거 스니펫에서 주장과 가장 많이 겹치는 문장을 **그대로** 고른다."""
+    best = ""
+    best_score = -1.0
+    for snippet in _snippets(evidence):
+        for sentence in _SENTENCE_BOUNDARY.split(snippet):
+            candidate = sentence.strip()
+            if not candidate:
+                continue
+            score = token_coverage(claim_text, [candidate])
+            if score > best_score:
+                best_score = score
+                best = candidate
+    return best if best_score > 0 else ""
+
+
+def deterministic_verdict(
+    claim: Claim,
+    evidence: List[Evidence],
+    *,
+    thresholds: Optional[Dict[str, float]] = None,
+) -> Verdict:
+    """`skip_llm=true`·LLM 실패·근거 0건의 1급 결정론 판정 경로."""
+    limits = thresholds or _thresholds_from({})
+    claim_id = str(claim.get("id") or "")
+    claim_text = str(claim.get("text") or "")
+    if not evidence:
+        return {
+            "claim_id": claim_id,
+            "label": "NOT_ENOUGH_EVIDENCE",
+            "confidence": "low",
+            "quote": "",
+            "source_urls": [],
+            "rationale": "수집된 근거가 없다",
+            "mode": "deterministic",
+        }
+
+    snippets = _snippets(evidence)
+    urls = _evidence_urls(evidence)
+    coverage = token_coverage(claim_text, snippets)
+    quote = best_quote(claim_text, evidence)
+    # 부정 표지는 근거 전체가 아니라 **주장과 가장 많이 겹치는 문장**에서만 본다.
+    # (무관한 문장의 "아니다"가 반박으로 오인되는 것을 막는다.)
+    has_negation = any(marker in quote.lower() for marker in NEGATION_MARKERS)
+
+    if coverage >= limits["refute"] and has_negation:
+        label = "REFUTED"
+        rationale = (
+            f"근거가 주장과 충돌하는 부정 표지를 담고 있다(coverage={coverage:.2f})"
+        )
+    elif coverage >= limits["support"]:
+        label = "SUPPORTED"
+        rationale = f"근거가 주장 핵심 요소를 지지한다(coverage={coverage:.2f})"
+    else:
+        label = "AMBIGUOUS"
+        rationale = f"근거가 주제만 겹친다(coverage={coverage:.2f})"
+
+    if coverage >= 0.8:
+        confidence = "high"
+    elif coverage >= 0.6:
+        confidence = "medium"
+    else:
+        confidence = "low"
+
+    if label not in ("SUPPORTED", "REFUTED"):
+        quote = ""
+    return {
+        "claim_id": claim_id,
+        "label": label,
+        "confidence": confidence,
+        "quote": quote,
+        "source_urls": urls,
+        "rationale": rationale,
+        "mode": "deterministic",
+    }
+
+
+def apply_verdict_guardrails(
+    verdict: Dict[str, Any], evidence: List[Evidence]
+) -> Verdict:
+    """LLM 판정의 환각 인용·지어낸 URL·근거 없는 단정을 결정론으로 걷어낸다."""
+    snippets = _snippets(evidence)
+    real_urls = _evidence_urls(evidence)
+    real_canonical = {retrieval.canonical_url(url) for url in real_urls}
+
+    label = str(verdict.get("label") or "NOT_ENOUGH_EVIDENCE").strip().upper()
+    if label not in VERDICT_LABELS:
+        label = "NOT_ENOUGH_EVIDENCE"
+    confidence = str(verdict.get("confidence") or "low").strip().lower()
+    if confidence not in CONFIDENCE_LEVELS:
+        confidence = "low"
+    quote = str(verdict.get("quote") or "").strip()
+    rationale = str(verdict.get("rationale") or "").strip()
+
+    # (1) 지어낸 URL 제거 — 실제 수집 URL과의 교집합만 남긴다.
+    kept: List[str] = []
+    for raw_url in verdict.get("source_urls") or []:
+        url = str(raw_url or "").strip()
+        if not url:
+            continue
+        canonical = retrieval.canonical_url(url)
+        if canonical in real_canonical and canonical not in {
+            retrieval.canonical_url(item) for item in kept
+        }:
+            kept.append(url)
+
+    # (2) 인용이 근거 스니펫에 문자 그대로 없으면 신뢰도를 낮춘다.
+    if quote and not any(quote in snippet for snippet in snippets):
+        confidence = "low"
+        rationale = _append_reason(rationale, "인용 검증 실패")
+
+    # (3) SUPPORTED/REFUTED는 근거 URL이 최소 1개 있어야 한다.
+    if label in ("SUPPORTED", "REFUTED") and not kept:
+        label = "NOT_ENOUGH_EVIDENCE"
+        rationale = _append_reason(
+            rationale, "근거 URL이 없어 NOT_ENOUGH_EVIDENCE로 강등"
+        )
+
+    # (4) 근거가 아예 없으면 단정할 수 없다.
+    if not evidence:
+        label = "NOT_ENOUGH_EVIDENCE"
+        confidence = "low"
+        kept = []
+
+    return {
+        "claim_id": str(verdict.get("claim_id") or ""),
+        "label": label,
+        "confidence": confidence,
+        "quote": quote,
+        "source_urls": kept,
+        "rationale": rationale,
+        "mode": "llm",
+    }
+
+
+def verdict_rules(spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """`blind_verify`가 볼 수 있는 규칙 묶음. 초안·다른 주장은 들어가지 않는다."""
+    limits = _thresholds_from(spec)
+    spec = spec or {}
+    return {
+        "text": list(VERDICT_RULES),
+        "support_threshold": limits["support"],
+        "refute_threshold": limits["refute"],
+        "correct_threshold": limits["correct"],
+        "ambiguous_threshold": limits["ambiguous"],
+        "skip_llm": bool(spec.get("skip_llm", False)),
+    }
+
+
+def blind_payload(
+    claim: Claim, evidence: List[Evidence], spec: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """`blind_verify` 노드가 볼 수 있는 **전부**.
+
+    반환 키는 정확히 `{"claim", "evidence", "rules"}`다. `draft` 키를 넣지
+    않으므로 `Send`로 이 dict만 받는 노드는 초안을 물리적으로 볼 수 없다.
+    임계값(`label_thresholds`)은 별도 `spec` 키 대신 `rules` 안에 실어, payload
+    키 집합을 이 셋으로 고정한다.
+    """
+    spec = spec or {}
+    max_evidence = _as_int(
+        spec.get("max_evidence", DEFAULT_MAX_EVIDENCE),
+        DEFAULT_MAX_EVIDENCE,
+        low=1,
+        high=20,
+    )
+    return {
+        "claim": dict(claim),
+        "evidence": [dict(item) for item in (evidence or [])[:max_evidence]],
+        "rules": verdict_rules(spec),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 6. prepare — 입력 해석·정규화·예산 (설계안 §3.4, §3.6, §4.1)
 # ---------------------------------------------------------------------------
 
 
@@ -543,11 +998,51 @@ def normalize_markdown(
     return cleaned, truncated
 
 
+def resolve_spec(spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """`spec` 기본값을 확정한다. 노드는 이 resolved dict만 읽는다."""
+    spec = dict(spec or {})
+    resolved: Dict[str, Any] = dict(spec)
+    resolved["skip_llm"] = bool(spec.get("skip_llm", False))
+    resolved["allow_web"] = bool(spec.get("allow_web", True))
+    resolved["write_vault"] = bool(spec.get("write_vault", False))
+    vault_root = spec.get("vault_root")
+    resolved["vault_root"] = str(vault_root) if vault_root else None
+    resolved["vault_limit"] = _as_int(
+        spec.get("vault_limit", DEFAULT_VAULT_LIMIT),
+        DEFAULT_VAULT_LIMIT,
+        low=1,
+        high=20,
+    )
+    resolved["max_evidence"] = _as_int(
+        spec.get("max_evidence", DEFAULT_MAX_EVIDENCE),
+        DEFAULT_MAX_EVIDENCE,
+        low=1,
+        high=20,
+    )
+    resolved["max_queries_per_claim"] = _as_int(
+        spec.get("max_queries_per_claim", DEFAULT_MAX_QUERIES),
+        DEFAULT_MAX_QUERIES,
+        low=1,
+        high=4,
+    )
+    limits = _thresholds_from(spec)
+    resolved["label_thresholds"] = {
+        "support": limits["support"],
+        "refute": limits["refute"],
+    }
+    resolved["grade_thresholds"] = {
+        "correct": limits["correct"],
+        "ambiguous": limits["ambiguous"],
+    }
+    return resolved
+
+
 def prepare_node(state: FactCheckState) -> Dict[str, Any]:
     """입력을 정규화하고 정적 예산을 확정한다. 네트워크·LLM 호출 0."""
     spec = state.get("spec") or {}
     if not isinstance(spec, dict):
         raise ValueError("spec은 dict여야 한다")
+    resolved = resolve_spec(spec)
 
     draft = (state.get("draft") or "").strip()
     draft_path = (state.get("draft_path") or "").strip()
@@ -558,25 +1053,38 @@ def prepare_node(state: FactCheckState) -> Dict[str, Any]:
 
     title = str(spec.get("title") or "").strip()
     if draft_path:
-        resolved = _safe_draft_path(draft_path, spec)
-        draft = resolved.read_text(encoding="utf-8", errors="replace")
-        title = title or resolved.stem
+        resolved_path = _safe_draft_path(draft_path, resolved)
+        draft = resolved_path.read_text(encoding="utf-8", errors="replace")
+        title = title or resolved_path.stem
     title = title or "draft"
 
     normalized, truncated_chars = normalize_markdown(draft)
     max_claims = _as_int(
-        spec.get("max_claims", DEFAULT_MAX_CLAIMS),
+        resolved.get("max_claims", DEFAULT_MAX_CLAIMS),
         DEFAULT_MAX_CLAIMS,
         low=1,
         high=MAX_MAX_CLAIMS,
     )
     min_claim_chars = _as_int(
-        spec.get("min_claim_chars", DEFAULT_MIN_CLAIM_CHARS),
+        resolved.get("min_claim_chars", DEFAULT_MIN_CLAIM_CHARS),
         DEFAULT_MIN_CLAIM_CHARS,
         low=1,
         high=500,
     )
-    budget = {"max_claims": max_claims, "min_claim_chars": min_claim_chars}
+
+    # 정적 예산 — 병렬 Send에서 공유 카운터를 감산하지 않는다(경합).
+    # 상한은 prepare에서 확정하고 각 노드는 자기 몫만 쓴다.
+    skip_llm = bool(resolved.get("skip_llm"))
+    llm_total = 0 if skip_llm else 1 + 3 * max_claims
+    budget = {
+        "max_claims": max_claims,
+        "min_claim_chars": min_claim_chars,
+        "vault_limit": int(resolved["vault_limit"]),
+        "max_evidence": int(resolved["max_evidence"]),
+        "max_queries_per_claim": int(resolved["max_queries_per_claim"]),
+        "llm_total": llm_total,
+        "vault_query_total": max_claims * int(resolved["max_queries_per_claim"]),
+    }
 
     summary = dict(state.get("summary") or {})
     summary.update(
@@ -586,11 +1094,16 @@ def prepare_node(state: FactCheckState) -> Dict[str, Any]:
             "max_claims": max_claims,
             "web_calls": 0,
             "llm_calls": 0,
+            "vault_queries": 0,
+            "skip_llm": skip_llm,
+            "allow_web": bool(resolved.get("allow_web")),
+            "write_vault": bool(resolved.get("write_vault")),
         }
     )
     return {
         "draft": normalized,
         "title": title,
+        "spec": resolved,
         "budget": budget,
         "summary": summary,
         "status": "prepared",
@@ -598,7 +1111,7 @@ def prepare_node(state: FactCheckState) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 6. decompose — F1 (FActScore · VeriScore)
+# 7. decompose — F1 (FActScore · VeriScore)
 # ---------------------------------------------------------------------------
 
 DECOMPOSE_PROMPT = (
@@ -696,6 +1209,7 @@ def decompose_node(state: FactCheckState) -> Dict[str, Any]:
         {
             "decompose_mode": "deterministic" if fallback else "llm",
             "decompose_fallback": bool(fallback),
+            "decompose_llm_calls": llm_calls,
             "llm_calls": llm_calls,
             "web_calls": 0,
             "claims_total": len(claims),
@@ -714,7 +1228,531 @@ def decompose_node(state: FactCheckState) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 7. compose_report — 결정론 한국어 리포트 (타임스탬프 없음)
+# 8. plan_questions — CoVe 1단계 (주장 텍스트만 본다)
+# ---------------------------------------------------------------------------
+
+PLAN_PROMPT = (
+    "당신은 팩트체크 검색 질의 설계자다. 주어진 **주장 하나**를 확인할 "
+    "검색 질의를 1~2개 만든다.\n"
+    "RULES:\n"
+    "1. 질의는 볼트·검색엔진에서 실제로 검색될 짧은 핵심어 조합이어야 한다.\n"
+    "2. 주장에 등장한 고유명사·수치·연도를 우선한다. 주장에 없는 말을 추가하지 말 것.\n"
+    "3. 질문 문장이 아니라 검색어로 쓴다.\n"
+    "4. 최대 2개."
+)
+
+
+def _llm_plan_queries(claim_text: str) -> List[str]:
+    """주장 하나 → 검색 질의. **주장 텍스트만** 프롬프트로 넘긴다."""
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from graphs.llm import chat_model
+
+    prompt = ChatPromptTemplate.from_messages(
+        [("system", PLAN_PROMPT), ("user", "주장: {claim}")]
+    )
+    llm = chat_model(
+        "FACTCHECK_EXTRACT_LLM_MODEL",
+        temperature=0,
+        timeout=30,
+        max_retries=0,
+    )
+    structured = prompt | llm.with_structured_output(QueryPlan)
+    result = structured.invoke({"claim": claim_text})
+    if hasattr(result, "model_dump"):
+        payload = result.model_dump()
+    elif isinstance(result, dict):
+        payload = result
+    else:  # pragma: no cover - 방어적 경로
+        raise TypeError(f"QueryPlan이 아닌 응답: {type(result)!r}")
+    return [str(query).strip() for query in payload.get("queries") or []]
+
+
+def _clean_queries(queries: List[str], limit: int) -> List[str]:
+    cleaned: List[str] = []
+    for query in queries or []:
+        text = _WHITESPACE.sub(" ", str(query or "")).strip().strip("\"'")
+        if not text or text in cleaned:
+            continue
+        cleaned.append(text[:120])
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def deterministic_queries(
+    claim_text: str, limit: int = DEFAULT_MAX_QUERIES
+) -> List[str]:
+    """LLM 없이 주장에서 핵심 토큰을 뽑아 검색 질의를 만든다.
+
+    수치·라틴 문자·긴 토큰을 우선한다(볼트 검색은 전체 문자열 부분일치라
+    긴 문장보다 짧은 핵심어가 잘 맞는다).
+    """
+    scored: List[Tuple[int, int, str]] = []
+    for index, token in enumerate(claim_tokens(claim_text)):
+        score = 0
+        if any(char.isdigit() for char in token):
+            score += 3
+        if _LATIN.search(token):
+            score += 2
+        if len(token) >= 4:
+            score += 1
+        scored.append((-score, index, token))
+    scored.sort()
+    queries: List[str] = []
+    for _score, _index, token in scored:
+        if token in queries:
+            continue
+        queries.append(token)
+        if len(queries) >= limit:
+            break
+    if not queries:
+        fallback = _WHITESPACE.sub(" ", str(claim_text or "")).strip()[:80]
+        if fallback:
+            queries.append(fallback)
+    return queries
+
+
+def plan_questions_node(state: FactCheckState) -> Dict[str, Any]:
+    """주장별 검색 질의를 만든다. 초안·다른 주장은 LLM 프롬프트에 넣지 않는다."""
+    claims = state.get("claims") or []
+    spec = state.get("spec") or {}
+    budget = state.get("budget") or {}
+    skip_llm = bool(spec.get("skip_llm", False))
+    limit = _as_int(
+        budget.get("max_queries_per_claim", DEFAULT_MAX_QUERIES),
+        DEFAULT_MAX_QUERIES,
+        low=1,
+        high=4,
+    )
+
+    questions: Dict[str, List[str]] = {}
+    llm_calls = 0
+    fallbacks = 0
+    note = ""
+
+    for claim in claims:
+        claim_id = str(claim.get("id") or "")
+        claim_text = str(claim.get("text") or "")
+        queries: List[str] = []
+        if not skip_llm:
+            llm_calls += 1
+            try:
+                queries = _clean_queries(_llm_plan_queries(claim_text), limit)
+            except Exception as exc:  # noqa: BLE001 — 질의 생성 실패는 결정론 폴백
+                note = f"{type(exc).__name__}: {str(exc)[:160]}"
+                queries = []
+        if not queries:
+            fallbacks += 1
+            queries = _clean_queries(deterministic_queries(claim_text, limit), limit)
+        questions[claim_id] = queries
+
+    summary = dict(state.get("summary") or {})
+    summary.update(
+        {
+            "plan_mode": "deterministic"
+            if skip_llm
+            else ("mixed" if fallbacks else "llm"),
+            "plan_fallback": bool(fallbacks),
+            "plan_llm_calls": llm_calls,
+            "plan_fallbacks": fallbacks,
+            "questions_total": sum(len(items) for items in questions.values()),
+        }
+    )
+    if note:
+        summary["plan_note"] = note
+    return {
+        "questions": questions,
+        "summary": summary,
+        "status": "questioned",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 9. retrieve_vault — 볼트 우선 검색 (Send 팬아웃)
+# ---------------------------------------------------------------------------
+
+
+def retrieve_vault_node(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """주장 하나의 질의들로 볼트를 검색한다(네트워크 없음).
+
+    `Send`가 넘긴 dict만 받는다 — 초안은 없다.
+    """
+    claim = payload.get("claim") or {}
+    queries = payload.get("queries") or []
+    spec = payload.get("spec") or {}
+    claim_id = str(claim.get("id") or "")
+
+    vault_root = spec.get("vault_root")
+    root: Optional[Path] = Path(vault_root) if vault_root else None
+    limit = _as_int(
+        spec.get("vault_limit", DEFAULT_VAULT_LIMIT),
+        DEFAULT_VAULT_LIMIT,
+        low=1,
+        high=20,
+    )
+    max_evidence = _as_int(
+        spec.get("max_evidence", DEFAULT_MAX_EVIDENCE),
+        DEFAULT_MAX_EVIDENCE,
+        low=1,
+        high=20,
+    )
+
+    collected: List[Dict[str, Any]] = []
+    for query in queries:
+        try:
+            items = retrieval.vault_search(query, vault_root=root, limit=limit)
+        except (OSError, ValueError):  # 볼트 접근 실패는 0건으로 흡수
+            items = []
+        for item in items:
+            row = dict(item)
+            row["claim_id"] = claim_id
+            collected.append(row)
+
+    deduped = retrieval.dedupe_evidence(collected)[:max_evidence]
+    return {"evidence": deduped}
+
+
+# ---------------------------------------------------------------------------
+# 10. grade_retrieval — CRAG식 볼트 등급 (LLM + 결정론 폴백)
+# ---------------------------------------------------------------------------
+
+GRADE_PROMPT = (
+    "당신은 검색 근거 평가자다(CRAG). 주장 하나와 볼트 근거 스니펫을 보고 "
+    "근거 품질을 등급화한다.\n"
+    "등급:\n"
+    "- correct: 근거가 주장의 핵심 요소(주체·수치·기간)를 직접 다룬다.\n"
+    "- ambiguous: 주제는 같지만 핵심 요소 일부가 빠졌거나 오래됐다.\n"
+    "- incorrect: 무관하거나 상충하는 내용만 있다.\n"
+    "coverage는 주장 핵심 요소 대비 근거 충족도(0.0~1.0)다. 볼트는 정본이 아니다."
+)
+
+
+def _llm_grade(claim: Claim, evidence: List[Evidence]) -> Dict[str, Any]:
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from graphs.llm import chat_model
+
+    evidence_text = _format_evidence(evidence)
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", GRADE_PROMPT),
+            ("user", "주장: {claim}\n\n볼트 근거:\n{evidence}"),
+        ]
+    )
+    llm = chat_model(
+        "FACTCHECK_EXTRACT_LLM_MODEL",
+        temperature=0,
+        timeout=30,
+        max_retries=0,
+    )
+    structured = prompt | llm.with_structured_output(VaultGrade)
+    result = structured.invoke(
+        {"claim": claim.get("text") or "", "evidence": evidence_text}
+    )
+    if hasattr(result, "model_dump"):
+        return result.model_dump()
+    if isinstance(result, dict):
+        return result
+    raise TypeError(f"VaultGrade가 아닌 응답: {type(result)!r}")  # pragma: no cover
+
+
+def _format_evidence(evidence: List[Evidence]) -> str:
+    lines: List[str] = []
+    for index, item in enumerate(evidence or [], start=1):
+        lines.append(
+            "\n".join(
+                [
+                    f"[근거 {index}]",
+                    f"URL: {item.get('url') or ''}",
+                    f"TITLE: {item.get('title') or ''}",
+                    f"SNIPPET: {item.get('snippet') or ''}",
+                ]
+            )
+        )
+    return "\n\n".join(lines)
+
+
+def _grade_from_payload(
+    payload: Dict[str, Any], claim_id: str, limits: Dict[str, float]
+) -> Grade:
+    grade = str(payload.get("grade") or "incorrect").strip().lower()
+    if grade not in GRADE_LABELS:
+        grade = "incorrect"
+    coverage = _as_float(payload.get("coverage"), 0.0)
+    reason = str(payload.get("reason") or "").strip()
+    # 과신 방지 — LLM 등급이 coverage 임계값과 어긋나면 한 단계 낮춘다.
+    if grade == "correct" and coverage < limits["correct"]:
+        grade = "ambiguous"
+        reason = _append_reason(reason, "coverage 임계값 미달로 ambiguous로 강등")
+    elif grade == "ambiguous" and coverage < limits["ambiguous"]:
+        grade = "incorrect"
+        reason = _append_reason(reason, "coverage 임계값 미달로 incorrect로 강등")
+    return {
+        "claim_id": claim_id,
+        "grade": grade,
+        "reason": reason,
+        "score": coverage,
+        "mode": "llm",
+    }
+
+
+def grade_retrieval_node(state: FactCheckState) -> Dict[str, Any]:
+    """주장별 볼트 근거 등급. `correct`여도 검증은 생략하지 않는다."""
+    claims = state.get("claims") or []
+    evidence = state.get("evidence") or []
+    spec = state.get("spec") or {}
+    skip_llm = bool(spec.get("skip_llm", False))
+    limits = _thresholds_from(spec)
+
+    by_claim: Dict[str, List[Evidence]] = {}
+    for item in evidence:
+        by_claim.setdefault(str(item.get("claim_id") or ""), []).append(item)
+
+    grades: List[Grade] = []
+    llm_calls = 0
+    fallbacks = 0
+    note = ""
+
+    for claim in claims:
+        claim_id = str(claim.get("id") or "")
+        items = by_claim.get(claim_id, [])
+        if skip_llm or not items:
+            grade = grade_claim(claim, items, thresholds=limits)
+            fallbacks += 1
+            grades.append(grade)
+            continue
+        llm_calls += 1
+        try:
+            payload = _llm_grade(claim, items)
+            grades.append(_grade_from_payload(payload, claim_id, limits))
+        except Exception as exc:  # noqa: BLE001 — 등급 실패는 결정론 폴백
+            note = f"{type(exc).__name__}: {str(exc)[:160]}"
+            fallbacks += 1
+            grades.append(grade_claim(claim, items, thresholds=limits))
+
+    summary = dict(state.get("summary") or {})
+    summary.update(
+        {
+            "grade_mode": "deterministic"
+            if skip_llm
+            else ("mixed" if fallbacks else "llm"),
+            "grade_fallbacks": fallbacks,
+            "grade_llm_calls": llm_calls,
+        }
+    )
+    if note:
+        summary["grade_note"] = note
+    return {
+        "grades": grades,
+        "summary": summary,
+        "status": "graded",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 11. blind_verify — CoVe 2단계 (구조적 초안 격리)
+# ---------------------------------------------------------------------------
+
+VERIFY_PROMPT = (
+    "당신은 초안을 보지 않는 독립 팩트체커다. 주장 하나와 수집된 근거만 보고 "
+    "판정한다.\n"
+    "RULES:\n"
+    + "\n".join(f"{index}. {rule}" for index, rule in enumerate(VERDICT_RULES, start=1))
+    + "\n판정 라벨: SUPPORTED | REFUTED | AMBIGUOUS | NOT_ENOUGH_EVIDENCE.\n"
+    "confidence: low | medium | high."
+)
+
+
+def _llm_verdict(
+    claim: Claim, evidence: List[Evidence], rules: Dict[str, Any]
+) -> Dict[str, Any]:
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from graphs.llm import chat_model
+
+    rules_text = "\n".join(f"- {line}" for line in rules.get("text") or [])
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", VERIFY_PROMPT),
+            (
+                "user",
+                "판정 규칙:\n{rules}\n\n주장: {claim}\n\n수집된 근거:\n{evidence}",
+            ),
+        ]
+    )
+    # 모델 라우팅(추출/판정 2티어)은 F3(#165) 범위다. F2는 기존 env 하나만 쓴다.
+    llm = chat_model(
+        "FACTCHECK_EXTRACT_LLM_MODEL",
+        temperature=0,
+        timeout=30,
+        max_retries=0,
+    )
+    structured = prompt | llm.with_structured_output(BlindVerdict)
+    result = structured.invoke(
+        {
+            "rules": rules_text,
+            "claim": claim.get("text") or "",
+            "evidence": _format_evidence(evidence),
+        }
+    )
+    if hasattr(result, "model_dump"):
+        return result.model_dump()
+    if isinstance(result, dict):
+        return result
+    raise TypeError(f"BlindVerdict가 아닌 응답: {type(result)!r}")  # pragma: no cover
+
+
+def _verdict_from_payload(payload: Dict[str, Any], claim_id: str) -> Dict[str, Any]:
+    label = str(payload.get("label") or "NOT_ENOUGH_EVIDENCE").strip().upper()
+    if label not in VERDICT_LABELS:
+        label = "NOT_ENOUGH_EVIDENCE"
+    confidence = str(payload.get("confidence") or "low").strip().lower()
+    if confidence not in CONFIDENCE_LEVELS:
+        confidence = "low"
+    return {
+        "claim_id": claim_id,
+        "label": label,
+        "confidence": confidence,
+        "quote": str(payload.get("quote") or ""),
+        "source_urls": [str(url) for url in payload.get("source_urls") or []],
+        "rationale": str(payload.get("rationale") or ""),
+        "mode": "llm",
+    }
+
+
+def blind_verify_node(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """주장 + 근거 + 규칙만 보고 판정한다. payload에 `draft`는 없다."""
+    claim = payload.get("claim") or {}
+    evidence = payload.get("evidence") or []
+    rules = payload.get("rules") or {}
+    claim_id = str(claim.get("id") or "")
+    thresholds = {
+        "support": _as_float(
+            rules.get("support_threshold", DEFAULT_SUPPORT_THRESHOLD),
+            DEFAULT_SUPPORT_THRESHOLD,
+        ),
+        "refute": _as_float(
+            rules.get("refute_threshold", DEFAULT_REFUTE_THRESHOLD),
+            DEFAULT_REFUTE_THRESHOLD,
+        ),
+        "correct": DEFAULT_CORRECT_THRESHOLD,
+        "ambiguous": DEFAULT_AMBIGUOUS_THRESHOLD,
+    }
+
+    if not evidence or bool(rules.get("skip_llm")):
+        verdict = deterministic_verdict(claim, evidence, thresholds=thresholds)
+        return {"verdicts": [verdict]}
+
+    try:
+        raw = _llm_verdict(claim, evidence, rules)
+        verdict = apply_verdict_guardrails(
+            _verdict_from_payload(raw, claim_id), evidence
+        )
+    except Exception:  # noqa: BLE001 — 판정 실패는 결정론 폴백
+        verdict = deterministic_verdict(claim, evidence, thresholds=thresholds)
+    return {"verdicts": [verdict]}
+
+
+# ---------------------------------------------------------------------------
+# 12. compare — 순수 파이썬 조인 (LLM 호출 0)
+# ---------------------------------------------------------------------------
+
+
+def compare_claims(
+    claims: List[Claim],
+    grades: List[Grade],
+    verdicts: List[Verdict],
+    evidence: List[Evidence],
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """claims × grades × verdicts × evidence를 결정론으로 조인한다."""
+    grade_by = {str(item.get("claim_id") or ""): item for item in grades or []}
+    verdict_by = {str(item.get("claim_id") or ""): item for item in verdicts or []}
+    evidence_by: Dict[str, List[Evidence]] = {}
+    for item in evidence or []:
+        evidence_by.setdefault(str(item.get("claim_id") or ""), []).append(item)
+
+    rows: List[Dict[str, Any]] = []
+    for index, claim in enumerate(claims or [], start=1):
+        claim_id = str(claim.get("id") or "")
+        grade = grade_by.get(claim_id) or {}
+        verdict = verdict_by.get(claim_id) or {}
+        items = evidence_by.get(claim_id, [])
+        rows.append(
+            {
+                "index": index,
+                "claim_id": claim_id,
+                "claim": str(claim.get("text") or ""),
+                "kind": str(claim.get("kind") or ""),
+                "span": str(claim.get("source_span") or claim.get("span") or ""),
+                "grade": str(grade.get("grade") or ""),
+                "grade_reason": str(grade.get("reason") or ""),
+                "grade_score": float(grade.get("score") or 0.0),
+                "label": str(verdict.get("label") or ""),
+                "confidence": str(verdict.get("confidence") or ""),
+                "quote": str(verdict.get("quote") or ""),
+                "rationale": str(verdict.get("rationale") or ""),
+                "source_urls": list(verdict.get("source_urls") or []),
+                "evidence_count": len(items),
+                "evidence_urls": _evidence_urls(items),
+            }
+        )
+
+    counts = Counter(row["label"] for row in rows)
+    claims_total = len(rows)
+    with_evidence = len([row for row in rows if row["evidence_count"] > 0])
+    metrics = {
+        "claims_total": claims_total,
+        "claims_verifiable": claims_total,
+        "supported": counts.get("SUPPORTED", 0),
+        "refuted": counts.get("REFUTED", 0),
+        "ambiguous": counts.get("AMBIGUOUS", 0),
+        "not_enough": counts.get("NOT_ENOUGH_EVIDENCE", 0),
+        "coverage": (round(with_evidence / claims_total, 4) if claims_total else 0.0),
+        "rows_digest": artifacts.sha256_json(rows),
+    }
+    return rows, metrics
+
+
+def compare_node(state: FactCheckState) -> Dict[str, Any]:
+    """조인 + 집계. LLM 호출 0. 호출 수·폴백 수를 summary에 확정한다."""
+    claims = state.get("claims") or []
+    grades = state.get("grades") or []
+    verdicts = state.get("verdicts") or []
+    evidence = state.get("evidence") or []
+    questions = state.get("questions") or {}
+    summary = dict(state.get("summary") or {})
+
+    rows, metrics = compare_claims(claims, grades, verdicts, evidence)
+
+    verify_llm_calls = len([item for item in verdicts if item.get("mode") == "llm"])
+    verify_fallbacks = len(verdicts) - verify_llm_calls
+    decompose_llm = int(summary.get("decompose_llm_calls") or 0)
+    plan_llm = int(summary.get("plan_llm_calls") or 0)
+    grade_llm = int(summary.get("grade_llm_calls") or 0)
+
+    summary.update(metrics)
+    summary.update(
+        {
+            "llm_calls": decompose_llm + plan_llm + grade_llm + verify_llm_calls,
+            "fallbacks": (
+                int(bool(summary.get("decompose_fallback")))
+                + int(summary.get("plan_fallbacks") or 0)
+                + int(summary.get("grade_fallbacks") or 0)
+                + verify_fallbacks
+            ),
+            "verify_llm_calls": verify_llm_calls,
+            "verify_fallbacks": verify_fallbacks,
+            "vault_queries": int(summary.get("questions_total") or 0),
+        }
+    )
+    if questions:
+        summary["vault_queries"] = sum(len(items) for items in questions.values())
+    return {"rows": rows, "summary": summary, "status": "compared"}
+
+
+# ---------------------------------------------------------------------------
+# 13. compose_report — 결정론 한국어 리포트 (타임스탬프 없음)
 # ---------------------------------------------------------------------------
 
 
@@ -722,12 +1760,25 @@ def _escape_cell(text: str) -> str:
     return (text or "").replace("|", "\\|").replace("\n", " ").strip()
 
 
+def _short_source(url: str) -> str:
+    raw = (url or "").strip()
+    if raw.startswith("file://"):
+        return Path(raw[len("file://") :]).name
+    return raw[:80]
+
+
+def _short_text(text: str, limit: int = 120) -> str:
+    collapsed = _WHITESPACE.sub(" ", (text or "")).strip()
+    return collapsed if len(collapsed) <= limit else collapsed[: limit - 1] + "…"
+
+
 def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
-    """검증 전 인벤토리 리포트를 결정론으로 만든다."""
+    """검증 리포트를 결정론으로 만든다. 지문(digest)은 rows에서 계산한다."""
     claims = state.get("claims") or []
     rejected = state.get("rejected_claims") or []
     summary = dict(state.get("summary") or {})
     budget = state.get("budget") or {}
+    rows = state.get("rows") or []
     title = state.get("title") or "draft"
 
     truncated_chars = int(summary.get("truncated_chars") or 0)
@@ -737,17 +1788,46 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
         summary.get("duplicates_near") or 0
     )
     llm_calls = int(summary.get("llm_calls") or 0)
-    web_calls = int(summary.get("web_calls") or 0)
-    decompose_fallback = bool(summary.get("decompose_fallback"))
+    fallbacks = int(summary.get("fallbacks") or 0)
     max_claims = int(budget.get("max_claims") or summary.get("max_claims") or 0)
-    status = "inventory" if claims else "no_claims"
+    write_vault = bool(summary.get("write_vault"))
+    skip_llm = bool(summary.get("skip_llm"))
+
+    counts = Counter(str(row.get("label") or "") for row in rows)
+    supported = counts.get("SUPPORTED", 0)
+    refuted = counts.get("REFUTED", 0)
+    ambiguous = counts.get("AMBIGUOUS", 0)
+    not_enough = counts.get("NOT_ENOUGH_EVIDENCE", 0)
+    status = "verified" if claims else "no_claims"
+
+    digest = artifacts.sha256_json(
+        {
+            "title": title,
+            "rows": rows,
+            "counts": {
+                "supported": supported,
+                "refuted": refuted,
+                "ambiguous": ambiguous,
+                "not_enough": not_enough,
+            },
+        }
+    )
 
     lines: List[str] = [
-        f"# 팩트체크 인벤토리 — {title}",
+        f"# 팩트체크 리포트 — {title}",
         "",
-        "> 이 리포트는 **검증 전 인벤토리**다. 아래 주장은 아직 참/거짓 판정을 받지 않았다.",
+        "> 초안을 보지 않은 독립 검증(CoVe) 결과다. 검증자는 주장과 수집된 근거만 보고 판정했다.",
+        f"> 리포트 지문: `{digest[:16]}`",
         "",
     ]
+    if skip_llm:
+        lines.extend(
+            [
+                "> ⚠️ LLM 없이 결정론으로 판정했다(토큰 겹침 임계값). "
+                "근거가 약하면 AMBIGUOUS/NOT_ENOUGH_EVIDENCE로 보수적으로 남긴다.",
+                "",
+            ]
+        )
     if truncated_chars:
         lines.extend(
             [
@@ -764,28 +1844,47 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
             ]
         )
 
-    lines.extend(["## 검증 가능한 주장", ""])
-    if claims:
+    lines.extend(["## 검증 결과", ""])
+    if rows:
         lines.extend(
             [
-                "| # | ID | 유형 | 주장 | 원문 근거 |",
-                "| --- | --- | --- | --- | --- |",
+                "| # | 주장 | 판정 | 신뢰도 | 근거 | 메모 |",
+                "| --- | --- | --- | --- | --- | --- |",
             ]
         )
-        for index, claim in enumerate(claims, start=1):
+        for row in rows:
+            urls = [_short_source(url) for url in row.get("source_urls") or []]
+            source = ", ".join(urls[:2]) if urls else "–"
+            memo = row.get("quote") or row.get("rationale") or ""
             lines.append(
-                "| {index} | {cid} | {kind} | {text} | {span} |".format(
-                    index=index,
-                    cid=_escape_cell(claim.get("id", "")),
-                    kind=_escape_cell(claim.get("kind", "")),
-                    text=_escape_cell(claim.get("text", "")),
-                    span=_escape_cell(claim.get("source_span", "")),
+                "| {index} | {claim} | {label} | {confidence} | {source} | {memo} |".format(
+                    index=row.get("index", ""),
+                    claim=_escape_cell(str(row.get("claim") or "")),
+                    label=_escape_cell(str(row.get("label") or "–")),
+                    confidence=_escape_cell(str(row.get("confidence") or "–")),
+                    source=_escape_cell(source),
+                    memo=_escape_cell(_short_text(str(memo))),
                 )
             )
     else:
         lines.append("검증 가능한 주장이 없다.")
 
-    lines.extend(["", f"## 제외된 비검증 문장 ({len(rejected)}건)", ""])
+    lines.extend(
+        [
+            "",
+            "## 집계",
+            "",
+            f"- 검증 가능 주장: {len(claims)}건",
+            f"- SUPPORTED: {supported} · REFUTED: {refuted} · "
+            f"AMBIGUOUS: {ambiguous} · NOT_ENOUGH_EVIDENCE: {not_enough}",
+            f"- 근거 확보율(coverage): {float(summary.get('coverage') or 0.0):.2f}",
+            f"- LLM 호출: {llm_calls}회 · 결정론 폴백: {fallbacks}회",
+            f"- 볼트 검색 질의: {int(summary.get('vault_queries') or 0)}회",
+            "",
+            f"## 제외된 비검증 문장 ({len(rejected)}건)",
+            "",
+        ]
+    )
     if rejected:
         for claim in rejected:
             text = _escape_cell(claim.get("text", ""))
@@ -799,14 +1898,12 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
             "",
             "## 요약",
             "",
-            f"- 검증 가능 주장: {len(claims)}건",
-            f"- 제외(비검증): {len(rejected)}건",
             f"- 짧아서 버린 조각: {dropped_short}건",
             f"- 중복 제거: {duplicates}건",
             f"- 상한 초과로 제외: {truncated}건",
-            f"- LLM 호출: {llm_calls}회",
-            f"- 웹 호출: {web_calls}회",
-            f"- 분해 방식: {'결정론 폴백' if decompose_fallback else 'LLM'}",
+            f"- 판정 방식: {'결정론' if skip_llm else 'LLM(폴백 포함)'}",
+            f"- 볼트 쓰기: {'승인 시 기록' if write_vault else '하지 않음'}",
+            "- 한계: 볼트 근거는 사용자 노트로 정본이 아니다. 웹 검증은 F3(#165) 범위다.",
             f"- 상태: {status}",
         ]
     )
@@ -817,24 +1914,163 @@ def compose_report_node(state: FactCheckState) -> Dict[str, Any]:
             "claims_verifiable": len(claims),
             "rejected_count": len(rejected),
             "truncated_count": truncated,
-            "dropped_short": dropped_short,
-            "duplicates": duplicates,
+            "supported": supported,
+            "refuted": refuted,
+            "ambiguous": ambiguous,
+            "not_enough": not_enough,
             "llm_calls": llm_calls,
-            "web_calls": web_calls,
-            "decompose_fallback": decompose_fallback,
+            "fallbacks": fallbacks,
             "status": status,
+            "report_digest": digest,
         }
     )
     return {
         "report_md": "\n".join(lines).rstrip() + "\n",
         "summary": summary,
+        "digest": digest,
         "status": status,
     }
 
 
 # ---------------------------------------------------------------------------
-# 8. 산출물 계약 (core/contract)
+# 14. hitl · write_report (승인 게이트 + 산출물 manifest)
 # ---------------------------------------------------------------------------
+
+
+def hitl_node(state: FactCheckState) -> Dict[str, Any]:
+    """쓰기 직전 승인 게이트. `interrupt_before=["write_report"]`로 멈춘다."""
+    digest = state.get("digest")
+    return hitl.pending(
+        gate="fact_verification.write_report",
+        digest=digest,
+        message=(
+            "검증 리포트 승인 대기 — approval_status=approved로 재개하면 "
+            "write_vault=true일 때만 볼트(OUT_ROOT)에 기록한다."
+        ),
+    )
+
+
+def write_report_node(state: FactCheckState) -> Dict[str, Any]:
+    """승인된 리포트만 기록한다. `write_vault=false`면 아무것도 쓰지 않는다."""
+    spec = state.get("spec") or {}
+    write_vault = bool(spec.get("write_vault", False))
+    digest = state.get("digest")
+    summary = dict(state.get("summary") or {})
+    result = hitl.check(state, digest=digest)
+
+    if not result.approved():
+        summary["write_status"] = "skipped"
+        return {
+            "status": "rejected"
+            if result.status == hitl.REJECTED
+            else state.get("status"),
+            "summary": summary,
+            "saved_path": None,
+        }
+
+    if not write_vault:
+        summary["write_status"] = "not_requested"
+        return {"status": "verified", "summary": summary, "saved_path": None}
+
+    out_root = core_env.out_root("fact_verification")
+    draft = state.get("draft") or ""
+    inputs = {
+        "draft_sha256": hashlib.sha256(draft.encode("utf-8")).hexdigest(),
+        "title": state.get("title") or "",
+    }
+    run = artifacts.create_run(out_root, kind="fact_verification", inputs=inputs)
+    report_path = run.dir / "report.md"
+    report_path.write_text(state.get("report_md") or "", encoding="utf-8")
+
+    manifest = artifacts.build_manifest(
+        run_id=run.dir.name,
+        kind="fact_verification",
+        inputs=inputs,
+        artifacts=[artifacts.artifact_entry(report_path, root=run.dir)],
+        gates=[hitl.gate_manifest_entry(result, gate="fact_verification.write_report")],
+        meta={
+            "digest": digest,
+            "claims_total": len(state.get("claims") or []),
+        },
+    )
+    run.write(manifest)
+    manifest_digest = artifacts.manifest_digest(manifest)
+
+    summary.update(
+        {
+            "write_status": "written",
+            "manifest_digest": manifest_digest,
+            "saved_path": str(report_path),
+        }
+    )
+    return {
+        "status": "written",
+        "saved_path": str(report_path),
+        "run_dir": str(run.dir),
+        "manifest_digest": manifest_digest,
+        "summary": summary,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 15. 라우터 (Send 팬아웃 포함)
+# ---------------------------------------------------------------------------
+
+
+def route_after_decompose(state: FactCheckState) -> str:
+    return "plan_questions" if state.get("claims") else "compose_report"
+
+
+def retrieval_payloads(state: FactCheckState) -> List[Any]:
+    """주장별 `retrieve_vault` Send. payload에 초안은 넣지 않는다."""
+    from langgraph.types import Send
+
+    claims = state.get("claims") or []
+    questions = state.get("questions") or {}
+    spec = state.get("spec") or {}
+    sends = []
+    for claim in claims:
+        claim_id = str(claim.get("id") or "")
+        sends.append(
+            Send(
+                "retrieve_vault",
+                {
+                    "claim": claim,
+                    "queries": questions.get(claim_id, []),
+                    "spec": spec,
+                },
+            )
+        )
+    return sends
+
+
+def to_verifiers(state: FactCheckState) -> List[Any]:
+    """주장별 `blind_verify` Send. payload 키는 claim/evidence/rules 뿐이다."""
+    from langgraph.types import Send
+
+    claims = state.get("claims") or []
+    evidence = state.get("evidence") or []
+    spec = state.get("spec") or {}
+    sends = []
+    for claim in claims:
+        claim_id = str(claim.get("id") or "")
+        items = [
+            item for item in evidence if str(item.get("claim_id") or "") == claim_id
+        ]
+        sends.append(Send("blind_verify", blind_payload(claim, items, spec)))
+    return sends
+
+
+def route_after_report(state: FactCheckState) -> str:
+    return "hitl" if state.get("claims") else hitl.END
+
+
+# ---------------------------------------------------------------------------
+# 16. 산출물 계약 (core/contract)
+# ---------------------------------------------------------------------------
+
+#: 판정이 끝난 상태. 이 상태들에서만 verdict/rows/예산 계약을 강제한다.
+VERIFIED_STATUSES = frozenset({"verified", "written", "rejected", "compared"})
 
 
 class FactCheckContract:
@@ -848,14 +2084,24 @@ class FactCheckContract:
         claims = state.get("claims") or []
         rejected = state.get("rejected_claims") or []
         budget = state.get("budget") or {}
+        summary = state.get("summary") or {}
+        status = str(state.get("status") or "")
         max_claims = _as_int(
             budget.get("max_claims", DEFAULT_MAX_CLAIMS),
             DEFAULT_MAX_CLAIMS,
             low=1,
             high=MAX_MAX_CLAIMS,
         )
-        issues: List[Any] = []
-        checks = ["claim_ids", "max_claims", "separation"]
+        issues: List[Issue] = []
+        checks = [
+            "claim_ids",
+            "max_claims",
+            "separation",
+            "verdicts",
+            "supported_sources",
+            "rows",
+            "budget",
+        ]
 
         seen_ids: set[str] = set()
         for claim in claims:
@@ -912,7 +2158,9 @@ class FactCheckContract:
                     )
                 )
 
-        if not claims and state.get("status") not in (
+        if status in VERIFIED_STATUSES:
+            issues.extend(self._verify_verdicts(state, claims))
+        elif not claims and status not in (
             "no_claims",
             "decomposed",
             "prepared",
@@ -925,7 +2173,139 @@ class FactCheckContract:
                 )
             )
 
+        issues.extend(self._verify_budget(state, claims, budget, summary))
         return VerifyResult(issues=tuple(issues), checks=tuple(checks), name=self.name)
+
+    def _verify_verdicts(
+        self, state: Dict[str, Any], claims: List[Claim]
+    ) -> List[Issue]:
+        issues: List[Issue] = []
+        verdicts = state.get("verdicts") or []
+        rows = state.get("rows") or []
+        evidence = state.get("evidence") or []
+
+        real_urls = {
+            retrieval.canonical_url(str(item.get("url") or ""))
+            for item in evidence
+            if item.get("url")
+        }
+        verdict_by = {str(item.get("claim_id") or ""): item for item in verdicts}
+        for claim in claims:
+            claim_id = str(claim.get("id") or "")
+            verdict = verdict_by.get(claim_id)
+            if verdict is None:
+                issues.append(
+                    error(
+                        "missing_verdict",
+                        f"{claim_id}: 판정(verdict)이 없다",
+                        "verdicts",
+                    )
+                )
+                continue
+            label = str(verdict.get("label") or "")
+            if label not in VERDICT_LABELS:
+                issues.append(
+                    error(
+                        "invalid_verdict_label",
+                        f"{claim_id}: 알 수 없는 판정 라벨 — {label}",
+                        "verdicts",
+                    )
+                )
+                continue
+            if label in ("SUPPORTED", "REFUTED"):
+                urls = [
+                    retrieval.canonical_url(str(url))
+                    for url in verdict.get("source_urls") or []
+                ]
+                valid = [url for url in urls if url in real_urls]
+                if not valid:
+                    issues.append(
+                        error(
+                            "missing_source_url",
+                            f"{claim_id}: {label}인데 유효한 근거 URL이 없다",
+                            "verdicts",
+                        )
+                    )
+            if verdict.get("mode") == "llm":
+                # 인용 환각 가드가 실제로 적용됐는지 확인한다(강등 흔적이 없으면 오류).
+                quote = str(verdict.get("quote") or "")
+                if quote:
+                    snippets = [
+                        str(item.get("snippet") or "")
+                        for item in evidence
+                        if str(item.get("claim_id") or "") == claim_id
+                    ]
+                    guarded = verdict.get(
+                        "confidence"
+                    ) == "low" and "인용 검증 실패" in str(
+                        verdict.get("rationale") or ""
+                    )
+                    if (
+                        not any(quote in snippet for snippet in snippets)
+                        and not guarded
+                    ):
+                        issues.append(
+                            error(
+                                "unguarded_quote",
+                                f"{claim_id}: 근거에 없는 인용이 신뢰도 강등 없이 남았다",
+                                "verdicts",
+                            )
+                        )
+
+        if len(rows) != len(claims):
+            issues.append(
+                error(
+                    "rows_mismatch",
+                    f"rows {len(rows)}건 ≠ 검증 대상 {len(claims)}건",
+                    "rows",
+                )
+            )
+        return issues
+
+    def _verify_budget(
+        self,
+        state: Dict[str, Any],
+        claims: List[Claim],
+        budget: Dict[str, Any],
+        summary: Dict[str, Any],
+    ) -> List[Issue]:
+        issues: List[Issue] = []
+        llm_total = int(budget.get("llm_total") or 0)
+        llm_calls = int(summary.get("llm_calls") or 0)
+        if llm_total and llm_calls > llm_total:
+            issues.append(
+                error(
+                    "llm_budget_exceeded",
+                    f"LLM 호출 {llm_calls}회 > 예산 {llm_total}회",
+                    "budget",
+                )
+            )
+        query_total = int(budget.get("vault_query_total") or 0)
+        queries = int(summary.get("vault_queries") or 0)
+        if query_total and queries > query_total:
+            issues.append(
+                error(
+                    "vault_query_budget_exceeded",
+                    f"볼트 검색 {queries}회 > 예산 {query_total}회",
+                    "budget",
+                )
+            )
+        max_evidence = _as_int(
+            budget.get("max_evidence", DEFAULT_MAX_EVIDENCE),
+            DEFAULT_MAX_EVIDENCE,
+            low=1,
+            high=20,
+        )
+        evidence_count = len(state.get("evidence") or [])
+        if claims and evidence_count > len(claims) * max_evidence:
+            issues.append(
+                error(
+                    "evidence_budget_exceeded",
+                    f"근거 {evidence_count}건 > 상한 {len(claims) * max_evidence}건",
+                    "budget",
+                )
+            )
+        return issues
 
 
 CONTRACT = FactCheckContract()
@@ -938,26 +2318,60 @@ def verify(state: Dict[str, Any], *, stage: str = "output") -> VerifyResult:
 
 
 # ---------------------------------------------------------------------------
-# 9. 그래프 컴파일
+# 17. 그래프 컴파일
 # ---------------------------------------------------------------------------
 
 
-def build_fact_verification_graph(checkpointer: Any = None):
-    """F1 뼈대: prepare → decompose → compose_report → END. HITL 없음."""
+def build_fact_verification_graph(
+    checkpointer: Any = None,
+    interrupt_before: Optional[List[str]] = None,
+):
+    """F2 그래프.
+
+    `interrupt_before=["write_report"]`가 기본이다 — 승인 전에는 볼트 쓰기 0건.
+    로컬에서 실제로 멈추려면 `checkpointer=MemorySaver()`를 넘겨야 한다
+    (플랫폼은 영속성을 직접 주입한다).
+    """
     from langgraph.graph import END, START, StateGraph
+
+    gates = ["write_report"] if interrupt_before is None else list(interrupt_before)
 
     builder = StateGraph(FactCheckState)
     builder.add_node("prepare", prepare_node)
     builder.add_node("decompose", decompose_node)
+    builder.add_node("plan_questions", plan_questions_node)
+    builder.add_node("retrieve_vault", retrieve_vault_node)
+    builder.add_node("grade_retrieval", grade_retrieval_node)
+    builder.add_node("blind_verify", blind_verify_node)
+    builder.add_node("compare", compare_node)
     builder.add_node("compose_report", compose_report_node)
+    builder.add_node("hitl", hitl_node)
+    builder.add_node("write_report", write_report_node)
 
     builder.add_edge(START, "prepare")
     builder.add_edge("prepare", "decompose")
-    builder.add_edge("decompose", "compose_report")
-    builder.add_edge("compose_report", END)
-    return builder.compile(checkpointer=checkpointer)
+    builder.add_conditional_edges(
+        "decompose",
+        route_after_decompose,
+        {"plan_questions": "plan_questions", "compose_report": "compose_report"},
+    )
+    builder.add_conditional_edges("plan_questions", retrieval_payloads)
+    builder.add_edge("retrieve_vault", "grade_retrieval")
+    builder.add_conditional_edges("grade_retrieval", to_verifiers)
+    builder.add_edge("blind_verify", "compare")
+    builder.add_edge("compare", "compose_report")
+    builder.add_conditional_edges(
+        "compose_report",
+        route_after_report,
+        {"hitl": "hitl", END: END},
+    )
+    builder.add_edge("hitl", "write_report")
+    builder.add_edge("write_report", END)
+    return builder.compile(checkpointer=checkpointer, interrupt_before=gates)
 
 
+# 서버/플랫폼에서는 체크포인터를 주입하지 않는다(플랫폼이 영속성을 담당).
+# 로컬 HITL 테스트에서는 build_fact_verification_graph(checkpointer=MemorySaver()).
 graph = build_fact_verification_graph()
 
 
@@ -972,15 +2386,37 @@ __all__ = [
     "FactCheckInput",
     "FactCheckOutput",
     "FactCheckState",
+    "GRADE_LABELS",
+    "Grade",
+    "QueryPlan",
+    "VERDICT_LABELS",
+    "VERDICT_RULES",
+    "Verdict",
+    "VaultGrade",
     "allowed_roots",
+    "apply_verdict_guardrails",
+    "best_quote",
+    "blind_payload",
     "build_fact_verification_graph",
+    "claim_tokens",
+    "compare_claims",
+    "compare_node",
     "compose_report_node",
     "decompose_node",
     "deterministic_claims",
+    "deterministic_queries",
+    "deterministic_verdict",
     "filter_claims",
+    "grade_claim",
+    "grade_retrieval_node",
     "graph",
+    "hitl_node",
     "normalize_markdown",
+    "plan_questions_node",
     "prepare_node",
+    "retrieve_vault_node",
     "split_sentences",
+    "token_coverage",
     "verify",
+    "write_report_node",
 ]

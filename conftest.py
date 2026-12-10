@@ -520,6 +520,60 @@ def fake_llm(monkeypatch):
     return install
 
 
+class FakeChatModel:
+    """스키마 이름 기반 결정론 LLM 대역 — 호출 프롬프트를 기록한다.
+
+    그래프 하나가 여러 구조화 스키마(`ClaimList`·`QueryPlan`·`VaultGrade`·
+    `BlindVerdict`…)를 쓰므로, 호출마다 `schema.__name__`으로 응답을 고른다.
+    기록한 프롬프트는 초안 격리 회귀 테스트(`prompts_for`)에 그대로 쓴다.
+    """
+
+    def __init__(self) -> None:
+        self.handlers: dict = {}
+        self.prompts: list = []
+
+    def set(self, schema_name: str, handler) -> None:
+        self.handlers[schema_name] = handler
+
+    def prompts_for(self, schema_name: str) -> list:
+        return [text for name, text in self.prompts if name == schema_name]
+
+    def __call__(self, *args, **kwargs):
+        outer = self
+
+        class _Wrapper:
+            def with_structured_output(self, schema):
+                from langchain_core.runnables import RunnableLambda
+
+                def invoke(payload):
+                    if hasattr(payload, "to_string"):
+                        text = payload.to_string()
+                    else:
+                        text = str(payload)
+                    outer.prompts.append((schema.__name__, text))
+                    handler = outer.handlers.get(schema.__name__)
+                    if handler is None:
+                        raise RuntimeError(
+                            f"fake_chat_model 응답이 없다: {schema.__name__}"
+                        )
+                    return handler(schema, text)
+
+                # `prompt | structured_llm` 파이프가 요구하는 Runnable 계약.
+                return RunnableLambda(invoke)
+
+        return _Wrapper()
+
+
+@pytest.fixture
+def fake_chat_model(monkeypatch):
+    """`graphs.llm.chat_model`을 스키마별 결정론 대역으로 바꾼다."""
+    import graphs.llm as llm
+
+    fake = FakeChatModel()
+    monkeypatch.setattr(llm, "chat_model", fake)
+    return fake
+
+
 @pytest.fixture
 def capture_vault_write(monkeypatch, tmp_path):
     """`loader_node`의 Vault 쓰기를 메모리로 돌린다(실제 파일 금지).

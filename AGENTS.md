@@ -26,7 +26,7 @@
 | `entry_pack` (brand explore) | 브리프 → 시드 결정론 후보 6개 → 게이트 → HITL → 킷(락업 포함) | `{"brief":"브랜드","spec":{"profile":"brand","brand":{"mode":"explore","brief":"민들레 — 차분한 스튜디오","candidates":6}}}` |
 | `taste_distill` | 취향 원장 → 선호 특징 결정론 요약 | `{"decisions_path":"/home/ubuntu/sonagi-taste/decisions.jsonl"}` |
 | `design_critique` | 디자인 A/B 4축 판정 (점수 없음, 교환 재검) | `{"brief":"...","asset_type":"logo","candidate_a":{"id":"A","image":"/path/a.png"},"candidate_b":{"id":"B","image":"/path/b.png"}}` |
-| `fact_verification` | 검증 가능한 원자 주장 인벤토리 (F1, LLM 없이 결정론 가능) | `{"draft":"2024년 국내 1위이며 배송은 12시간이다.","spec":{"skip_llm":true,"max_claims":20}}` |
+| `fact_verification` | 원자 주장 인벤토리(F1) → 초안 가린 독립 검증(F2). HITL은 `write_report` 직전 | `{"draft":"2024년 국내 1위이며 배송은 12시간이다.","spec":{"skip_llm":true,"max_claims":20,"write_vault":false}}` |
 
 폐기·흡수된 그래프(`asset_craft`, `logo_design`, `package_series`, `spike_test`)는
 등록되지 않는다. `asset_craft`는 `graphs/adapters/assets.py` 함수 API로,
