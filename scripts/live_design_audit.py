@@ -111,6 +111,32 @@ AUDIT_JS = r"""(cfg) => {
     return r.width > 0 && r.height > 0;
   };
 
+  // Document-space geometry (#159). `getBoundingClientRect()` is viewport relative,
+  // so the scroll offset is added here once. `scrollY` is also reported per entry so
+  // the crop layer can document/verify the CSS px -> device px mapping.
+  const scrollY = Math.round(window.scrollY || window.pageYOffset || 0);
+  const scrollX = Math.round(window.scrollX || window.pageXOffset || 0);
+  const rectOf = (el) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) return null;
+    return {
+      x: Math.round(r.left + scrollX),
+      y: Math.round(r.top + scrollY),
+      w: Math.round(r.width),
+      h: Math.round(r.height),
+    };
+  };
+  const unionRect = (ra, rb) => {
+    if (!ra) return rb || null;
+    if (!rb) return ra;
+    const x = Math.min(ra.x, rb.x);
+    const y = Math.min(ra.y, rb.y);
+    const right = Math.max(ra.x + ra.w, rb.x + rb.w);
+    const bottom = Math.max(ra.y + ra.h, rb.y + rb.h);
+    return { x, y, w: right - x, h: bottom - y };
+  };
+
   // Fonts
   const fontList = [...document.fonts];
   const fontsTotal = fontList.length;
@@ -129,6 +155,7 @@ AUDIT_JS = r"""(cfg) => {
     .map(img => ({
       src: (img.currentSrc || img.getAttribute('src') || '').slice(0, 120),
       alt: (img.getAttribute('alt') || '').slice(0, 40),
+      rect: rectOf(img),
     }));
 
   // Duplicate H1
@@ -161,6 +188,7 @@ AUDIT_JS = r"""(cfg) => {
           clientW: el.clientWidth,
           scrollH: el.scrollHeight,
           clientH: el.clientHeight,
+          rect: rectOf(el),
         });
       }
     }
@@ -177,6 +205,7 @@ AUDIT_JS = r"""(cfg) => {
             text: (el.innerText || '').trim().slice(0, 32),
             bottom: Math.round(r.bottom),
             right: Math.round(r.right),
+            rect: rectOf(el),
           });
         }
       }
@@ -263,6 +292,7 @@ AUDIT_JS = r"""(cfg) => {
           w: Math.round(r.width),
           h: Math.round(r.height),
           minTapPx,
+          rect: rectOf(el),
         });
       }
     }
@@ -283,6 +313,7 @@ AUDIT_JS = r"""(cfg) => {
           tag: el.tagName,
           text: txt.slice(0, 24),
           fontSize: Math.round(fs * 100) / 100,
+          rect: rectOf(el),
         });
       }
     }
@@ -311,11 +342,16 @@ AUDIT_JS = r"""(cfg) => {
       const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
       if (ix > 8 && iy > 4 && !leafCandidates[i].contains(leafCandidates[j]) && !leafCandidates[j].contains(leafCandidates[i])) {
         if (overlaps.length < 15) {
+          const aRect = rectOf(leafCandidates[i]);
+          const bRect = rectOf(leafCandidates[j]);
           overlaps.push({
             a: (leafCandidates[i].innerText || '').trim().slice(0, 32),
             b: (leafCandidates[j].innerText || '').trim().slice(0, 32),
             ix: Math.round(ix),
             iy: Math.round(iy),
+            rect: unionRect(aRect, bRect),
+            aRect,
+            bRect,
           });
         }
       }
@@ -464,6 +500,7 @@ AUDIT_JS = r"""(cfg) => {
           text: txt.slice(0, 32),
           ratio: Math.round(ratio * 100) / 100,
           required: minRatio,
+          rect: rectOf(tel),
         });
       }
     }
@@ -610,6 +647,51 @@ AUDIT_JS = r"""(cfg) => {
   const bodyFontFamily = bodyCs ? bodyCs.fontFamily : docCs.fontFamily;
   const bodyFontSize = bodyCs ? bodyCs.fontSize : docCs.fontSize;
 
+  // Normalized zoom regions (#159). Deterministic order: kind priority, then DOM order.
+  // Coordinates are document-space CSS px; multiply by dpr in Python for native crops.
+  // Max 30 regions so dom_audit.json stays reviewable.
+  const MAX_REGIONS = 30;
+  const regionCounters = {};
+  const regions = [];
+  const pushRegion = (kind, rect, text, ref) => {
+    if (!rect || regions.length >= MAX_REGIONS) return;
+    const w = Math.round(rect.w || 0);
+    const h = Math.round(rect.h || 0);
+    if (w <= 0 && h <= 0) return;
+    regionCounters[kind] = (regionCounters[kind] || 0) + 1;
+    regions.push({
+      id: kind + '-' + regionCounters[kind],
+      kind,
+      x: Math.round(rect.x || 0),
+      y: Math.round(rect.y || 0),
+      w,
+      h,
+      text: String(text || '').slice(0, 48),
+      ref,
+    });
+  };
+  for (const item of overlaps) {
+    pushRegion('text_overlap', item.rect, (item.a || '') + ' × ' + (item.b || ''), 'overlaps');
+  }
+  for (const item of scrimContrastFailures) {
+    pushRegion('scrim_contrast', item.rect, item.text, 'scrimContrastFailures');
+  }
+  for (const item of smallTargets) {
+    pushRegion('small_target', item.rect, item.text, 'smallTargets');
+  }
+  for (const item of smallTextSamples) {
+    pushRegion('micro_text', item.rect, item.text, 'smallTextSamples');
+  }
+  for (const item of brokenImages) {
+    pushRegion('broken_image', item.rect, item.alt || item.src, 'brokenImages');
+  }
+  for (const item of clippedContainers) {
+    pushRegion('clipping', item.rect, item.tag, 'clippedContainers');
+  }
+  for (const item of belowFoldClipped) {
+    pushRegion('clipping', item.rect, item.text, 'belowFoldClipped');
+  }
+
   return {
     title: document.title,
     scrollWidth: sw,
@@ -669,6 +751,8 @@ AUDIT_JS = r"""(cfg) => {
       bodyFontFamily,
       bodyFontSize,
     },
+    scrollY,
+    regions,
   };
 }"""
 
@@ -880,6 +964,8 @@ def run_audit(
     ko_chrome_allowlist: Sequence[str] = DEFAULT_KO_CHROME_ALLOWLIST,
     min_webgl_stddev: float = 8.0,
     shots_dir: Optional[Path] = None,
+    crops: bool = False,
+    patch_dir: Optional[Path] = None,
     wait_ms: Optional[int] = None,
     wait_until: str = "domcontentloaded",
     timeout_ms: int = 45000,
@@ -912,6 +998,12 @@ def run_audit(
 
     if shots_dir is not None:
         shots_dir.mkdir(parents=True, exist_ok=True)
+    crop_dir: Optional[Path] = None
+    if crops:
+        crop_dir = patch_dir if patch_dir is not None else shots_dir
+        if crop_dir is None:
+            raise ValueError("--crops requires --patch-dir or --shots-dir")
+        crop_dir.mkdir(parents=True, exist_ok=True)
 
     entries: List[Dict[str, Any]] = []
 
@@ -988,6 +1080,29 @@ def run_audit(
                                     min_tap_px = 44 if vw <= 480 else 40
                                     is_ko = (lang == "ko") or ("lang=ko" in target_url)
 
+                                    lang_part = f"-{lang}" if lang else ""
+                                    theme_part = (
+                                        f"-{theme}"
+                                        if len(theme_list) > 1 or theme != "light"
+                                        else ""
+                                    )
+
+                                    # #159: full-page PNG captured at scroll=0 per viewport.
+                                    # Region coordinates are document-space CSS px, so crops are
+                                    # exact: round(css_px * dpr) against this native PNG.
+                                    full_png_bytes: Optional[bytes] = None
+                                    full_png_path: Optional[Path] = None
+                                    if crops:
+                                        page.evaluate("() => window.scrollTo(0, 0)")
+                                        page.wait_for_timeout(60)
+                                        full_png_bytes = page.screenshot(full_page=True)
+                                        if crop_dir is not None:
+                                            full_png_path = crop_dir / (
+                                                f"{route_slug}{lang_part}{theme_part}"
+                                                f"-{vp_label}-full.png"
+                                            )
+                                            full_png_path.write_bytes(full_png_bytes)
+
                                     for frac in fractions:
                                         if frac > 0:
                                             doc_h = page.evaluate(
@@ -1022,12 +1137,6 @@ def run_audit(
                                         non_blank: Optional[bool] = None
                                         webgl_ok: Optional[bool] = None
 
-                                        lang_part = f"-{lang}" if lang else ""
-                                        theme_part = (
-                                            f"-{theme}"
-                                            if len(theme_list) > 1 or theme != "light"
-                                            else ""
-                                        )
                                         scroll_part = (
                                             f"-s{int(round(frac * 100))}"
                                             if len(fractions) > 1 or frac > 0
@@ -1069,11 +1178,18 @@ def run_audit(
                                             "dpr": dpr,
                                         }
                                         metrics["scrollFraction"] = frac
+                                        metrics["dpr"] = dpr
                                         metrics["consoleErrors"] = console_errors[:10]
                                         metrics["pageErrors"] = page_errors[:10]
                                         metrics["screenshotStddev"] = shot_stddev
                                         metrics["nonBlank"] = non_blank
                                         metrics["webglCanvasOk"] = webgl_ok
+                                        if crops:
+                                            metrics["crops"] = True
+                                        if full_png_path is not None:
+                                            metrics["fullPageScreenshot"] = str(
+                                                full_png_path
+                                            )
                                         entries.append(metrics)
                                 finally:
                                     ctx.close()
@@ -1154,6 +1270,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         default=None,
         help="Optional directory for screenshots",
     )
+    parser.add_argument(
+        "--crops",
+        action="store_true",
+        help=(
+            "Capture a full-page PNG at scroll=0 for every viewport and record "
+            "document-space zoom regions (#159). Opt-in; default behavior unchanged."
+        ),
+    )
+    parser.add_argument(
+        "--patch-dir",
+        type=Path,
+        default=None,
+        help="Directory for --crops full-page PNGs (defaults to --shots-dir)",
+    )
     parser.add_argument("--wait-ms", type=int, default=None)
     parser.add_argument("--wait-until", default="domcontentloaded")
     parser.add_argument("--timeout-ms", type=int, default=45000)
@@ -1183,6 +1313,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         radius_px=args.radius_px,
         min_webgl_stddev=args.min_webgl_stddev,
         shots_dir=args.shots_dir,
+        crops=bool(args.crops or args.patch_dir is not None),
+        patch_dir=args.patch_dir,
         wait_ms=args.wait_ms,
         wait_until=args.wait_until,
         timeout_ms=args.timeout_ms,

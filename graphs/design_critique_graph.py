@@ -20,9 +20,10 @@ import base64
 import json
 import operator
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Literal, Optional, TypedDict
+from typing import Annotated, Any, Dict, List, Literal, Mapping, Optional, TypedDict
 
 from langchain_core.messages import HumanMessage
 from langchain_core.prompt_values import ChatPromptValue
@@ -67,6 +68,11 @@ class DesignCritiqueSettings:
     image_base_dir: Path = Path(".")
     max_images_per_candidate: int = MAX_IMAGES_PER_CANDIDATE
     llm_timeout_sec: int = 45
+    # P2a(#159): 감사 좌표 → 확대 크롭 패치. 기본 False라 기존 동작은 그대로다.
+    zoom_patches: bool = False
+    max_zoom_patches: int = 3
+    zoom_patch_axes: tuple[str, ...] = ("form_craft", "distinctiveness")
+    swap_patch_check: bool = False
 
 
 def resolve_settings(config: Optional[Dict[str, Any]] = None) -> DesignCritiqueSettings:
@@ -108,6 +114,18 @@ def resolve_settings(config: Optional[Dict[str, Any]] = None) -> DesignCritiqueS
         or 45
     )
 
+    raw_zoom_axes = cfg.get("zoom_patch_axes")
+    if raw_zoom_axes is None:
+        raw_zoom_axes = os.environ.get("DESIGN_CRITIQUE_ZOOM_PATCH_AXES")
+    if isinstance(raw_zoom_axes, str):
+        zoom_patch_axes = tuple(
+            part.strip() for part in raw_zoom_axes.split(",") if part.strip()
+        )
+    elif isinstance(raw_zoom_axes, (list, tuple)):
+        zoom_patch_axes = tuple(str(part).strip() for part in raw_zoom_axes if part)
+    else:
+        zoom_patch_axes = ("form_craft", "distinctiveness")
+
     return DesignCritiqueSettings(
         axis_packs_dir=axis_packs_dir,
         rules_dir=rules_dir,
@@ -123,6 +141,10 @@ def resolve_settings(config: Optional[Dict[str, Any]] = None) -> DesignCritiqueS
             cfg.get("max_images_per_candidate", MAX_IMAGES_PER_CANDIDATE)
         ),
         llm_timeout_sec=timeout_sec,
+        zoom_patches=bool(cfg.get("zoom_patches", False)),
+        max_zoom_patches=int(cfg.get("max_zoom_patches", 3)),
+        zoom_patch_axes=zoom_patch_axes,
+        swap_patch_check=bool(cfg.get("swap_patch_check", False)),
     )
 
 
@@ -589,6 +611,124 @@ def resolve_surface_scope(state: DesignCritiqueState) -> str:
     return "internal"
 
 
+def attach_zoom_patches_for_candidate(
+    candidate: Dict[str, Any],
+    settings: DesignCritiqueSettings,
+    state: DesignCritiqueState,
+) -> Dict[str, Any]:
+    """후보에 감사 좌표 기반 확대 패치를 붙인다(#159, 옵트인).
+
+    `dom_audit`이 이미 있으면 그 좌표로만 자르고(Playwright 불필요), 없고
+    `config.audit.enabled` + `candidate.url`이면 라이브 감사를 한 번 돈다.
+    실패·경로 없음은 조용히 원본을 유지한다 — 크롭은 판정을 막지 않는다.
+    """
+    if not settings.zoom_patches or not candidate:
+        return candidate
+    try:
+        from graphs.adapters import zoom_patches
+    except Exception:  # noqa: BLE001 - PIL 등 선택 의존성 부재 시 원본 유지
+        return candidate
+
+    config = state.get("config") or {}
+    audit_cfg = config.get("audit") if isinstance(config.get("audit"), dict) else {}
+    out = dict(candidate)
+    dom_audit = out.get("dom_audit")
+
+    if not isinstance(dom_audit, dict):
+        if not (audit_cfg.get("enabled") and out.get("url")):
+            return out
+        try:
+            from graphs.adapters import live_audit
+
+            report = live_audit.run_live_audit(
+                [str(out["url"])],
+                crops=True,
+                out_dir=config.get("zoom_patch_dir"),
+                patch_dir=config.get("zoom_patch_dir"),
+                check=False,
+            )
+        except Exception:  # noqa: BLE001 - 감사 불가면 크롭 없이 진행
+            return out
+        out["dom_audit"] = report
+        dom_audit = report
+
+    if not isinstance(dom_audit, dict):
+        return out
+
+    try:
+        candidate_png = out.get("full_page_screenshot") or out.get("fullPageScreenshot")
+        dpr = out.get("dpr") if isinstance(out.get("dpr"), (int, float)) else 1
+        audit_copy = dict(dom_audit)
+        entries = [
+            dict(entry) if isinstance(entry, Mapping) else entry
+            for entry in (audit_copy.get("entries") or [])
+        ]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            entry.setdefault("dpr", dpr)
+            if (
+                candidate_png
+                and not entry.get("fullPageScreenshot")
+                and Path(str(candidate_png)).is_file()
+            ):
+                entry["fullPageScreenshot"] = str(candidate_png)
+        audit_copy["entries"] = entries
+
+        regions = zoom_patches.regions_from_audit(
+            audit_copy, max_patches=settings.max_zoom_patches
+        )
+        if not regions:
+            return out
+
+        out_dir = config.get("zoom_patch_dir") or state.get("run_dir")
+        if out_dir is None:
+            out_dir = tempfile.mkdtemp(prefix="zoom_patches_")
+
+        patches = zoom_patches.patches_from_audit(
+            audit_copy, out_dir, max_patches=settings.max_zoom_patches
+        )
+        if not patches:
+            return out
+
+        full_png: Optional[str] = None
+        if candidate_png and Path(str(candidate_png)).is_file():
+            full_png = str(candidate_png)
+        else:
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get("fullPageScreenshot"):
+                    full_png = str(entry["fullPageScreenshot"])
+                    break
+
+        return zoom_patches.attach_zoom_patches(out, patches, full_png=full_png)
+    except Exception:  # noqa: BLE001 - 크롭 실패는 판정을 막지 않는다
+        return out
+
+
+def axis_candidate_view(
+    candidate: Dict[str, Any],
+    axis_id: str,
+    settings: DesignCritiqueSettings,
+    *,
+    swapped: bool = False,
+) -> Dict[str, Any]:
+    """축별로 확대 패치 첨부 여부를 결정한 후보 뷰(#159).
+
+    `zoom_patch_axes`에 든 축에서만 패치를 붙이고, swap 재판정에는
+    `swap_patch_check=True`일 때만 붙인다(VLM 이미지 블록 비용 상한).
+    """
+    if not candidate.get("zoom_patches"):
+        return candidate
+    scoped = str(axis_id) in tuple(settings.zoom_patch_axes or ())
+    if swapped:
+        scoped = scoped and bool(settings.swap_patch_check)
+    if scoped:
+        return candidate
+    from graphs.adapters import zoom_patches
+
+    return zoom_patches.without_zoom_patches(candidate)
+
+
 def prepare_context(state: DesignCritiqueState) -> Dict[str, Any]:
     """설정, 재료 인덱스, 자산별 축 팩을 로드한다. 재료가 비어 있어도 통과한다."""
     settings = resolve_settings(state.get("config"))
@@ -600,6 +740,9 @@ def prepare_context(state: DesignCritiqueState) -> Dict[str, Any]:
     if str(asset_type).strip().lower() == "motion":
         cand_a = attach_motion_features(cand_a)
         cand_b = attach_motion_features(cand_b)
+    if settings.zoom_patches:
+        cand_a = attach_zoom_patches_for_candidate(cand_a, settings, state)
+        cand_b = attach_zoom_patches_for_candidate(cand_b, settings, state)
     return {
         "asset_type": asset_type,
         "materials": materials,
@@ -685,7 +828,14 @@ def strip_image_fields(candidate: Dict[str, Any]) -> Dict[str, Any]:
     `dom_audit`·`motion_features`는 수십 KB짜리 결정론 감사 원본이라 LLM 프롬프트에
     넣지 않는다. 규칙 층과 motion 축 판정이 직접 소비한다.
     """
-    excluded = set(IMAGE_FIELD_NAMES) | {"dom_audit", "motion_features", "motion_path"}
+    excluded = set(IMAGE_FIELD_NAMES) | {
+        "dom_audit",
+        "motion_features",
+        "motion_path",
+        "zoom_patches",
+        "image_labels",
+        "_base_images",
+    }
     return {k: v for k, v in candidate.items() if k not in excluded}
 
 
@@ -747,8 +897,15 @@ def image_content_blocks(
             f"후보 {label} 이미지가 {max_images}장을 넘습니다: {len(refs)}"
         )
     blocks: List[Dict[str, Any]] = []
+    labels = candidate.get("image_labels")
     for idx, ref in enumerate(refs, 1):
-        blocks.append({"type": "text", "text": f"[{label}] 첨부 이미지 {idx}"})
+        custom: Optional[str] = None
+        if isinstance(labels, (list, tuple)) and idx - 1 < len(labels):
+            value = labels[idx - 1]
+            if isinstance(value, str) and value.strip():
+                custom = value.strip()
+        text = f"[{label}] {custom}" if custom else f"[{label}] 첨부 이미지 {idx}"
+        blocks.append({"type": "text", "text": text})
         blocks.append(
             {
                 "type": "image_url",
@@ -871,6 +1028,12 @@ def judge_axis(state: AxisTaskState) -> Dict[str, Any]:
     brief = state.get("brief") or ""
     materials = state.get("materials") or []
 
+    axis_id = str(axis.get("id") or "")
+    forward_a = axis_candidate_view(cand_a, axis_id, settings, swapped=False)
+    forward_b = axis_candidate_view(cand_b, axis_id, settings, swapped=False)
+    swap_a = axis_candidate_view(cand_b, axis_id, settings, swapped=True)
+    swap_b = axis_candidate_view(cand_a, axis_id, settings, swapped=True)
+
     try:
         forward_res = _invoke_axis_pair(
             evaluator,
@@ -880,9 +1043,9 @@ def judge_axis(state: AxisTaskState) -> Dict[str, Any]:
             brief,
             materials,
             "A",
-            cand_a,
+            forward_a,
             "B",
-            cand_b,
+            forward_b,
         )
         forward_winner: Verdict = forward_res.winner
         rationale = forward_res.rationale
@@ -920,9 +1083,9 @@ def judge_axis(state: AxisTaskState) -> Dict[str, Any]:
                 brief,
                 materials,
                 "A",
-                cand_b,
+                swap_a,
                 "B",
-                cand_a,
+                swap_b,
             )
             swapped_raw: Verdict = swapped_res.winner
             swapped_mapped = map_swapped_choice(swapped_raw)

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from graphs.adapters import live_audit
+from graphs.adapters import live_audit, zoom_patches
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +182,52 @@ def test_run_live_audit_rejects_empty_urls():
 def test_script_path_points_to_repo_script():
     assert live_audit.SCRIPT_PATH.is_file()
     assert live_audit.SCRIPT_PATH.name == "live_design_audit.py"
+
+
+def _fake_run_python(captured, payload):
+    class _Result:
+        ok = True
+        failures: list = []
+
+    def _run(script, args, **kwargs):
+        captured["args"] = [str(a) for a in args]
+        out_index = captured["args"].index("--out")
+        Path(captured["args"][out_index + 1]).write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+        )
+        return _Result()
+
+    return _run
+
+
+def test_run_live_audit_passes_crops_flags(tmp_path, monkeypatch):
+    payload = {"entries": [], "summary": {"passed": True}}
+    captured = {}
+    monkeypatch.setattr(
+        live_audit.core_exec, "run_python", _fake_run_python(captured, payload)
+    )
+    report = live_audit.run_live_audit(
+        ["https://x.test"],
+        out_dir=tmp_path,
+        crops=True,
+        viewports=["390x844@2"],
+    )
+    assert "--crops" in captured["args"]
+    assert "--patch-dir" in captured["args"]
+    patch_index = captured["args"].index("--patch-dir")
+    assert captured["args"][patch_index + 1] == str(tmp_path)
+    assert report["summary"]["passed"] is True
+
+
+def test_run_live_audit_default_omits_crops_flags(tmp_path, monkeypatch):
+    payload = {"entries": [], "summary": {"passed": True}}
+    captured = {}
+    monkeypatch.setattr(
+        live_audit.core_exec, "run_python", _fake_run_python(captured, payload)
+    )
+    live_audit.run_live_audit(["https://x.test"], out_dir=tmp_path)
+    assert "--crops" not in captured["args"]
+    assert "--patch-dir" not in captured["args"]
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +452,36 @@ def test_audit_js_exposes_measured_flags(audit_mod):
         assert key in js, key
 
 
+def test_audit_js_exposes_zoom_regions(audit_mod):
+    """#159: 좌표(rect)·scrollY·정규화 regions를 실제로 방출하는지 확인한다."""
+    js = audit_mod.AUDIT_JS
+    for key in (
+        "rectOf",
+        "unionRect",
+        "scrollY",
+        "regions",
+        "text_overlap",
+        "scrim_contrast",
+        "small_target",
+        "micro_text",
+        "broken_image",
+        "clipping",
+    ):
+        assert key in js, key
+
+
+def test_parse_args_crops_opt_in(audit_mod, tmp_path):
+    args = audit_mod.parse_args(
+        ["--url", "https://x.test", "--crops", "--patch-dir", str(tmp_path / "p")]
+    )
+    assert args.crops is True
+    assert args.patch_dir == tmp_path / "p"
+
+    defaults = audit_mod.parse_args(["--url", "https://x.test"])
+    assert defaults.crops is False
+    assert defaults.patch_dir is None
+
+
 # ---------------------------------------------------------------------------
 # 실제 headless Chromium 스모크 (Playwright)
 # ---------------------------------------------------------------------------
@@ -415,10 +492,13 @@ def _playwright_available() -> bool:
         from playwright.sync_api import sync_playwright  # noqa: F401
     except Exception:  # pragma: no cover - 환경 의존
         return False
+    executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or None
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(
-                headless=True, args=["--no-sandbox", "--disable-gpu"]
+                headless=True,
+                args=["--no-sandbox", "--disable-gpu"],
+                executable_path=executable,
             )
             browser.close()
         return True
@@ -457,6 +537,10 @@ def bad_page(tmp_path):
 <style>body{margin:0}</style></head><body>
 <div style="width:2000px;height:40px">넘치는 블록</div>
 <h1>첫 제목</h1><h1>둘째 제목</h1>
+<div style="position:relative;height:60px">
+  <span style="position:absolute;left:20px;top:10px;font-size:20px">겹치는 텍스트 하나</span>
+  <span style="position:absolute;left:24px;top:12px;font-size:20px">겹치는 텍스트 둘</span>
+</div>
 <img src="missing.png" alt="깨진 이미지">
 <p style="font-size:9px">GRAPH-140 MDS-42 /home/ubuntu/secret</p>
 <a href="/">x</a>
@@ -515,6 +599,87 @@ def test_real_chromium_bad_page_fails_core_checks(audit_mod, bad_page):
         "internal_leak",
         "micro_text",
     } <= checks
+
+
+@pytest.mark.skipif(not PLAYWRIGHT_AVAILABLE, reason="Playwright Chromium 미설치")
+def test_real_chromium_bad_page_records_overlap_rect_and_crops(
+    audit_mod, tmp_path, bad_page
+):
+    """#159: text_overlap rect가 실제 픽셀과 일치하고 네이티브 크롭이 만들어져야 한다."""
+    from PIL import Image
+
+    shots = tmp_path / "shots"
+    report = audit_mod.run_audit(
+        [bad_page.as_uri()],
+        profile="dom_static",
+        viewports=[("1440", 1440, 900, 1)],
+        wait_ms=150,
+        crops=True,
+        patch_dir=shots,
+    )
+    entry = report["entries"][0]
+    assert entry["dpr"] == 1
+    assert entry["scrollY"] == 0
+    assert entry.get("fullPageScreenshot")
+    assert entry["crops"] is True
+
+    overlaps = entry["overlaps"]
+    assert overlaps, "겹치는 텍스트가 감지되어야 한다"
+    assert isinstance(overlaps[0].get("rect"), dict)
+
+    regions = [r for r in entry["regions"] if r["kind"] == "text_overlap"]
+    assert regions, "text_overlap region이 있어야 한다"
+    region = regions[0]
+    assert region["w"] > 0 and region["h"] > 0
+    assert region["ref"] == "overlaps"
+
+    # rect가 실제 픽셀과 일치하는지: 그 영역 안에 글자(비-흰색) 픽셀이 있어야 한다.
+    full = Path(entry["fullPageScreenshot"])
+    assert full.is_file()
+    with Image.open(full) as image:
+        crop = image.crop(
+            (
+                region["x"],
+                region["y"],
+                region["x"] + region["w"],
+                region["y"] + region["h"],
+            )
+        )
+        assert crop.convert("L").getextrema()[0] < 200
+
+    patches = zoom_patches.crop_patches(
+        full, [region], tmp_path / "patches", dpr=entry["viewport"]["dpr"]
+    )
+    assert len(patches) == 1
+    with Image.open(patches[0]["path"]) as patch:
+        assert patch.size == (
+            patches[0]["box"]["w"],
+            patches[0]["box"]["h"],
+        )
+
+    offline = zoom_patches.patches_from_audit(report, tmp_path / "offline")
+    assert offline, "감사 리포트만으로도 크롭이 재현되어야 한다"
+    assert offline[0]["kind"] == "text_overlap"
+
+
+@pytest.mark.skipif(not PLAYWRIGHT_AVAILABLE, reason="Playwright Chromium 미설치")
+def test_real_chromium_good_page_produces_zero_zoom_regions(
+    audit_mod, tmp_path, good_page
+):
+    shots = tmp_path / "shots"
+    report = audit_mod.run_audit(
+        [good_page.as_uri()],
+        profile="dom_static",
+        viewports=[("390", 390, 844, 2)],
+        wait_ms=150,
+        crops=True,
+        patch_dir=shots,
+    )
+    entry = report["entries"][0]
+    assert entry["dpr"] == 2
+    assert entry["regions"] == []
+    assert zoom_patches.regions_from_audit(report) == []
+    assert zoom_patches.patches_from_audit(report, tmp_path / "patches") == []
 
 
 @pytest.mark.skipif(not PLAYWRIGHT_AVAILABLE, reason="Playwright Chromium 미설치")

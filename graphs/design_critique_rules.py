@@ -995,6 +995,34 @@ _RENDER_RULE_CHECK_ALIASES: Dict[str, str] = {
     "render.parity.cross_route": "cross_route_parity",
 }
 
+#: render 검사 이름 → `dom_audit.entries[].regions[].kind`. 발견에 `region_id`를
+#: 남겨 확대 패치와 결정론 발견을 같은 좌표로 묶는다(#159).
+_CHECK_REGION_KINDS: Dict[str, str] = {
+    "text_overlap": "text_overlap",
+    "scrim_contrast": "scrim_contrast",
+    "tap_target_size": "small_target",
+    "micro_text": "micro_text",
+    "broken_images": "broken_image",
+    "viewport_clipping": "clipping",
+    "zoom_clipping": "clipping",
+}
+
+
+def _match_region_id(entry: Mapping[str, Any], check_name: str) -> Optional[str]:
+    """entry의 `regions`에서 이 검사에 해당하는 첫 region id를 찾는다."""
+    kind = _CHECK_REGION_KINDS.get(check_name)
+    if not kind:
+        return None
+    for region in entry.get("regions") or []:
+        if not isinstance(region, Mapping):
+            continue
+        if region.get("kind") != kind:
+            continue
+        region_id = region.get("id")
+        if region_id:
+            return str(region_id)
+    return None
+
 
 def _extract_dom_audit(
     candidate: Dict[str, Any],
@@ -1284,14 +1312,16 @@ def _evaluate_render_rule(
         route_path = str(entry.get("route") or tag).lstrip("/")
         if find_exception_match(route_path, rule, global_excludes) is not None:
             continue
-        findings.append(
-            {
-                "rule_id": rule_id,
-                "severity": severity,
-                "location": f"{candidate_label}:{tag}:{rule_id}",
-                "fix": f"{fix_msg}{detail}",
-            }
-        )
+        finding: Dict[str, str] = {
+            "rule_id": rule_id,
+            "severity": severity,
+            "location": f"{candidate_label}:{tag}:{rule_id}",
+            "fix": f"{fix_msg}{detail}",
+        }
+        region_id = _match_region_id(entry, check_name)
+        if region_id:
+            finding["region_id"] = region_id
+        findings.append(finding)
 
     if not measured_any:
         return [], _unverified("not_measured_in_dom_audit")
