@@ -3,10 +3,10 @@
 ## 그래프 실행
 
 이 저장소의 그래프는 LangGraph 서버(:8123)에서 실행된다. 등록 정본은
-`langgraph.json`이고, 등록된 그래프는 15개다. 호스트·Orca 어디서든
+`langgraph.json`이고, 등록된 그래프는 16개다. 호스트·Orca 어디서든
 `scripts/graph_cli.py`(HTTP 전용)로 실행·승인한다.
 
-### 사용 가능한 그래프 (15개)
+### 사용 가능한 그래프 (16개)
 
 | 그래프 | 용도 | 입력 예시 |
 |---|---|---|
@@ -27,6 +27,7 @@
 | `taste_distill` | 취향 원장 → 선호 특징 결정론 요약 | `{"decisions_path":"/home/ubuntu/sonagi-taste/decisions.jsonl"}` |
 | `design_critique` | 디자인 A/B 4축 판정 (점수 없음, 교환 재검) | `{"brief":"...","asset_type":"logo","candidate_a":{"id":"A","image":"/path/a.png"},"candidate_b":{"id":"B","image":"/path/b.png"}}` |
 | `fact_verification` | 원자 주장 인벤토리(F1) → 초안 가린 독립 검증(F2) → CRAG 웹 라우팅·SAFE 후속 검색(F3). HITL은 `write_report` 직전 | `{"draft":"2024년 국내 1위이며 배송은 12시간이다.","spec":{"skip_llm":true,"max_claims":20,"allow_web":false,"write_vault":false}}` |
+| `scene3d_craft` | Thinking in Blender 4단계 HITL (clay 형태 잠금 → 카메라 → 재질 → 조명+GLB) + 4뷰 VLM 비평. `hitl` normal/strict/auto | `{"brief":"기하 전시 오브제","spec":{"domain":"geometric_exhibition","profile":"prop","skip_llm":true,"hitl":"auto"}}` |
 
 폐기·흡수된 그래프(`asset_craft`, `logo_design`, `package_series`, `spike_test`)는
 등록되지 않는다. `asset_craft`는 `graphs/adapters/assets.py` 함수 API로,

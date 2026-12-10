@@ -62,6 +62,7 @@ OUT_ROOT_ALIASES: Dict[str, Tuple[str, str]] = {
     "asset_craft": ("SONAGI_CRAFT_OUT", "/tmp/asset_craft"),
     "logo_design": ("SONAGI_PACKAGE_OUT", "/tmp/package_delivery"),
     "package_series": ("SONAGI_PACKAGE_OUT", "/tmp/package_delivery"),
+    "scene3d_craft": ("SONAGI_SCENE3D_OUT", "/tmp/scene3d_craft"),
 }
 
 
