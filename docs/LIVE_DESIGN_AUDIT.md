@@ -85,6 +85,99 @@ routes:    --route 반복 또는 --crawl(루트에서 내부 링크 발견)
 > 끝까지 스크롤하지 않은 상태의 `endStateHeadingOpacityOk`). `null`은 통과도 실패도 아니다.
 > 규칙 층은 `null` 지표를 `not_verified`로 보낸다.
 
+## 확대 크롭 좌표(`--crops`, #159)
+
+`--crops`를 주면 감사 스크립트가 **모든 감사 뷰포트**(1440·768·390 전부)에서
+**스크롤 0의 full-page PNG**를 캡처하고, 결함 위치를 문서 좌표로 기록한다.
+기본값(`--crops` 없음)에서는 스크린샷·좌표 동작이 기존과 완전히 같다.
+
+```bash
+python3 scripts/live_design_audit.py \
+  --url https://design.sonagi.space --profile dom_static \
+  --viewport 1440x900 --viewport 390x844 \
+  --crops --patch-dir out/live-audit --out dom_audit.json
+```
+
+- `--patch-dir`를 생략하면 `--shots-dir`를 쓰고, 둘 다 없으면 `--crops`는 `ValueError`다.
+- full-page PNG 파일명: `{route}{-lang}{-theme}-{vp}-full.png`.
+
+### `regions` 스키마
+
+각 entry는 `scrollY`·`dpr`와 정규화된 `regions` 배열을 함께 남긴다(최대 30개,
+종류 우선순위 → DOM 순서로 결정론 정렬).
+
+```json
+{
+  "id": "text_overlap-1",
+  "kind": "text_overlap",
+  "x": 240, "y": 1180, "w": 320, "h": 44,
+  "text": "겹치는 텍스트 A × 겹치는 텍스트 B",
+  "ref": "overlaps"
+}
+```
+
+| kind | 의미 | 원본 키 |
+| --- | --- | --- |
+| `text_overlap` | leaf 텍스트 bounding-box 겹침(합집합 rect) | `overlaps` |
+| `scrim_contrast` | 스크림/오버레이 위 대비 미달 텍스트 | `scrimContrastFailures` |
+| `small_target` | 탭 타깃 최소 크기 미달 | `smallTargets` |
+| `micro_text` | 12px 미만 텍스트 | `smallTextSamples` |
+| `broken_image` | 깨진 이미지(`naturalWidth === 0`) | `brokenImages` |
+| `clipping` | clipped container / 뷰포트 밖 잘림 | `clippedContainers`·`belowFoldClipped` |
+
+`overlaps`·`smallTargets`·`smallTextSamples`·`scrimContrastFailures`·`brokenImages`·
+`clippedContainers`·`belowFoldClipped` 항목에도 `rect: {x, y, w, h}`가 추가된다.
+기존 소비처는 truthy 여부만 보므로 하위 호환이다.
+
+### 좌표계와 DPR 매핑
+
+- `region.x`/`region.y`는 **문서 좌표계 CSS px**다(`getBoundingClientRect().top + scrollY`).
+  그래서 스크롤 위치와 무관하게 full-page PNG에서 그대로 찾을 수 있다.
+- 네이티브 크롭: `device_px = round(css_px × dpr)`. 뷰포트마다 `dpr`이 다르므로
+  뷰포트별 full-page PNG에 각자의 `dpr`로 자른다(`zoom_patches.patches_from_audit`).
+- `space: "viewport"`인 수동 region은 `y + scrollY`로 보정한다.
+- 크롭은 PIL 순수 함수(`graphs/adapters/zoom_patches.py`)다. `graphs/**`는 여전히
+  subprocess 0이며 Playwright는 이 스크립트에만 있다.
+
+## 확대 패치 어댑터(`zoom_patches`)
+
+```python
+from graphs.adapters import zoom_patches
+
+regions = zoom_patches.regions_from_audit(dom_audit, max_patches=3)
+patches = zoom_patches.patches_from_audit(
+    dom_audit, "out/zoom", max_patches=3
+)
+candidate = zoom_patches.attach_zoom_patches(candidate, patches, full_png=png)
+zoom_patches.patch_digest(patches)  # 결정론 SHA-256
+```
+
+- 선택 규칙: `text_overlap > scrim_contrast > small_target > micro_text >
+  broken_image > clipping`, IoU ≥ 0.6 중복은 큰 rect만, 정렬 `(priority, y, x, id)`.
+- 크롭: `margin=24`(네이티브 px), 최소 `48×48`, 후보당 최대 3장,
+  파일명 `{tag}-{kind}-{n}.png`.
+- 하드 상한: full-page PNG > 8MB(`MAX_IMAGE_BYTES`)면 풀페이지 첨부를 생략하고
+  크롭만 넣는다. `MAX_IMAGES_PER_CANDIDATE = 4` — `[full, *patches][:4]`.
+- 라벨은 "확정 결함"이 아니라 **측정된 결함 후보**다
+  (`측정된 결함 후보 — 확대 패치 1 (text_overlap)`). 장식적 겹침·의도된 스크림은
+  정상일 수 있으므로 VLM에도 후보로 전달한다.
+
+### `design_critique` 설정(모두 옵트인)
+
+| 설정 | 기본값 | 의미 |
+| --- | --- | --- |
+| `zoom_patches` | `False` | 감사 좌표로 확대 패치 생성·첨부 |
+| `max_zoom_patches` | `3` | 후보당 크롭 상한 |
+| `zoom_patch_axes` | `("form_craft", "distinctiveness")` | 패치를 붙일 축(비용 상한) |
+| `swap_patch_check` | `False` | A/B 자리 바꿈 재판정에도 패치 첨부 |
+
+`config.zoom_patches=True`이고 `candidate.dom_audit` + full-page PNG가 있으면
+Playwright 없이 크롭만 한다. `dom_audit`이 없고 `config.audit.enabled` +
+`candidate.url`이면 라이브 감사를 한 번 돌린다. `image_content_blocks`는
+`candidate["image_labels"]`가 있으면 그 라벨을 쓰고, 없으면 기존
+`"[A] 첨부 이미지 N"`으로 폴백한다. 패치는 `zoom_patch_axes` 밖의 축과
+(`swap_patch_check=False`일 때) swap 재판정에 붙지 않는다.
+
 ## CLI
 
 ```bash
@@ -124,6 +217,10 @@ live_audit.summarize_dom_audit(audit)  # {'passed': ..., 'failure_count': ..., .
 
 - `test_live_audit.py` — 어댑터 요약·부착, 스크립트 순수 함수(`compute_cross_route_parity`,
   `summarize_audit`, `parse_viewports`, `_png_stddev`), 실제 headless Chromium 스모크.
+  `--crops` 스모크는 `bad_page`에서 `text_overlap` rect가 실제 픽셀과 일치하는지,
+  `good_page`가 크롭 0장인지 확인한다.
+- `test_zoom_patches.py` — Playwright 없이 합성 PNG + 손수 만든 `dom_audit`으로
+  우선순위·IoU 중복 제거·네이티브 픽셀 정확도·DPR 그룹·8MB/4장 상한·축 스코프를 검증한다.
 - `test_design_critique.py` — `dom_audit`가 있을 때 render 규칙이 결정론으로 발견을
   만들고, 없거나 미측정이면 `not_verified`로 남는지.
 - Playwright는 CI 러너에 없으면 skip한다(스모크는 `pytest.mark.skipif`).

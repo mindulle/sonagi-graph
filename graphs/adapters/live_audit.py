@@ -104,16 +104,27 @@ def run_live_audit(
     min_webgl_stddev: float = 8.0,
     out_dir: Optional[str | Path] = None,
     shots_dir: Optional[str | Path] = None,
+    crops: bool = False,
+    patch_dir: Optional[str | Path] = None,
     wait_ms: Optional[int] = None,
     wait_until: str = "domcontentloaded",
     timeout: float = 180.0,
     check: bool = True,
 ) -> Dict[str, Any]:
-    """`graphs.core.exec`를 통해 `scripts/live_design_audit.py`를 실행하고 `dom_audit`을 반환한다."""
+    """`graphs.core.exec`를 통해 `scripts/live_design_audit.py`를 실행하고 `dom_audit`을 반환한다.
+
+    `crops=True`면 감사 스크립트가 뷰포트마다 스크롤 0의 full-page PNG를 남기고
+    `regions`(문서 좌표)를 기록한다(#159). `patch_dir`를 주지 않으면 `out_dir`을 쓴다.
+    기본값(`crops=False`)은 기존 동작과 완전히 같다.
+    """
     if profile not in VALID_PROFILES:
         raise LiveAuditError(f"지원하지 않는 audit profile입니다: {profile!r}")
     if not urls:
         raise LiveAuditError("감사할 URL이 최소 1개 필요합니다.")
+
+    resolved_patch_dir = patch_dir
+    if crops and resolved_patch_dir is None and out_dir is not None:
+        resolved_patch_dir = out_dir
 
     def _run_with_out(audit_file: Path) -> Dict[str, Any]:
         args: List[str] = []
@@ -142,6 +153,10 @@ def run_live_audit(
         args.extend(["--out", str(audit_file)])
         if shots_dir is not None:
             args.extend(["--shots-dir", str(shots_dir)])
+        if crops:
+            args.append("--crops")
+        if resolved_patch_dir is not None:
+            args.extend(["--patch-dir", str(resolved_patch_dir)])
         if wait_ms is not None:
             args.extend(["--wait-ms", str(wait_ms)])
         args.extend(["--wait-until", wait_until])
@@ -152,7 +167,9 @@ def run_live_audit(
         report = load_dom_audit(audit_file)
         if check and not report.get("summary", {}).get("passed", False):
             failures = report.get("summary", {}).get("failures", [])
-            raise LiveAuditError(f"라이브 디자인 감사 게이트 실패 ({len(failures)}건): {failures[:5]}")
+            raise LiveAuditError(
+                f"라이브 디자인 감사 게이트 실패 ({len(failures)}건): {failures[:5]}"
+            )
         return report
 
     if out_dir is not None:
