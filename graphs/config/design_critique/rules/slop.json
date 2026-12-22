@@ -1,7 +1,7 @@
 {
   "asset_type": "landing",
-  "version": "1.0.0",
-  "source_note": "AI 슬롭 결정론 규칙 P3-lite(#160). 장르 JSON anti_patterns의 '지표에 조건 없는 %', '섹션마다 카드 채우기', '모바일 한글 줄 길이' 의도를 기계 판정으로 승격한다. landing이 이 룰셋을 extends 하므로 landing·portfolio·motion·client_bespoke가 모두 상속한다. 블로커 승격은 하지 않는다(초기 오탐 비용 방지).",
+  "version": "1.1.0",
+  "source_note": "AI 슬롭 결정론 규칙 P3-lite(#160) + Anthropic 시각 안티슬롭 경고 4종(#176). 장르 JSON anti_patterns의 '지표에 조건 없는 %', '섹션마다 카드 채우기', '모바일 한글 줄 길이'와 Anthropic frontend-design 시각 클리셰(크림+테라코타 기본 톤, ALL-CAPS 아이브로우 남용, CTA 화살표 남발, 비순차 01/02/03 번호)를 기계 판정으로 승격한다. landing이 이 룰셋을 extends 하므로 landing·portfolio·motion·client_bespoke가 모두 상속한다. 블로커 승격은 하지 않는다(초기 오탐 비용 방지).",
   "rules": [
     {
       "id": "writing.claim.unmeasured_stat",
@@ -52,6 +52,107 @@
       "source": "better-typography / Korean line measure and heading line count",
       "fix": "390px 모바일에서 한글 본문 줄 길이를 34자 이하로, h1~h3 제목을 3줄 이하로 줄이세요. 고아 단어는 사람이 최종 확인하세요.",
       "exceptions": []
+    },
+    {
+      "id": "palette.cliche.ai_default_terracotta",
+      "kind": "source",
+      "checkable_by": "token",
+      "token_check": "ai_default_terracotta",
+      "when_scope": "client-bespoke",
+      "severity": "warning",
+      "jakub_severity": "LOW",
+      "path_globs": [
+        "**/*.css",
+        "**/*.scss",
+        "**/*.html",
+        "**/*.tsx",
+        "**/*.jsx",
+        "**/tokens/**/*.json",
+        "**/*.json"
+      ],
+      "source": "Anthropic frontend-design anti-slop (#176) / Claude default warm cream + terracotta palette",
+      "fix": "고객 맞춤(client-bespoke) 표면에서 AI 기본 톤(따뜻한 크림 #F4F1EA/#FAF7F2 + 테라코타 #D97757/#C96442)이 감지됐습니다. 의뢰 업종 물성에 맞는 고유 팔레트(graphs/config/genres/domain_seeds_kr.json)로 교체하세요.",
+      "exceptions": [
+        {
+          "glob": "**/*.test.*",
+          "reason": "단위 테스트 픽스처는 표면 검사 대상이 아니다",
+          "basis": "GRAPH-176 anti-slop-advisory"
+        },
+        {
+          "glob": "**/domain_seeds_kr.json",
+          "reason": "시드 카탈로그 설명 텍스트 면제",
+          "basis": "GRAPH-176 anti-slop-advisory"
+        }
+      ]
+    },
+    {
+      "id": "chrome.eyebrow.overuse",
+      "kind": "source",
+      "checkable_by": "ast",
+      "ast_check": "eyebrow_overuse",
+      "min_count": 3,
+      "severity": "warning",
+      "jakub_severity": "LOW",
+      "path_globs": [
+        "**/*.html",
+        "**/*.tsx",
+        "**/*.jsx"
+      ],
+      "source": "Anthropic frontend-design anti-slop (#176) / uppercase wide-tracked eyebrow overuse above headings",
+      "fix": "섹션 제목(H2/H3) 위 소형 대문자·넓은 자간 아이브로우(Eyebrow) 라벨이 3회 이상 반복됩니다. 진짜 분류 구분이 필요한 1~2곳만 남기고 제거하세요.",
+      "exceptions": [
+        {
+          "glob": "**/*.test.*",
+          "reason": "단위 테스트 픽스처 면제",
+          "basis": "GRAPH-176 anti-slop-advisory"
+        }
+      ]
+    },
+    {
+      "id": "chrome.cta_arrow.overuse",
+      "kind": "source",
+      "checkable_by": "ast",
+      "ast_check": "cta_arrow_overuse",
+      "min_count": 3,
+      "severity": "warning",
+      "jakub_severity": "LOW",
+      "path_globs": [
+        "**/*.html",
+        "**/*.tsx",
+        "**/*.jsx"
+      ],
+      "source": "Anthropic frontend-design anti-slop (#176) / decorative CTA arrow overuse",
+      "fix": "링크·버튼 끝에 장식용 화살표(→ / ->)가 3회 이상 반복됩니다. 구체적 능동 동사 카피로 의도를 전달하고 화살표 장식을 줄이세요.",
+      "exceptions": [
+        {
+          "glob": "**/*.test.*",
+          "reason": "단위 테스트 픽스처 면제",
+          "basis": "GRAPH-176 anti-slop-advisory"
+        }
+      ]
+    },
+    {
+      "id": "chrome.unmotivated_numbering",
+      "kind": "source",
+      "checkable_by": "ast",
+      "ast_check": "unmotivated_numbering",
+      "min_count": 3,
+      "severity": "warning",
+      "jakub_severity": "LOW",
+      "path_globs": [
+        "**/*.html",
+        "**/*.tsx",
+        "**/*.jsx"
+      ],
+      "source": "Anthropic frontend-design anti-slop (#176) / unmotivated 01/02/03 numbering on non-step card grids",
+      "fix": "순서가 없는 카드/기능 섹션에 장식용 01/02/03 번호가 반복됩니다. 진짜 순차 절차(Step/Process)가 아니라면 번호를 빼거나 <ol> 기반 절차로 재구성하세요.",
+      "exceptions": [
+        {
+          "glob": "**/*.test.*",
+          "reason": "단위 테스트 픽스처 면제",
+          "basis": "GRAPH-176 anti-slop-advisory"
+        }
+      ]
     }
   ]
 }

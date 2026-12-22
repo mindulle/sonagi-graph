@@ -1100,6 +1100,10 @@ SLOP_RULE_IDS = {
     "writing.claim.unmeasured_stat",
     "layout.cards.repeated_three_column",
     "type.korean.measure",
+    "palette.cliche.ai_default_terracotta",
+    "chrome.eyebrow.overuse",
+    "chrome.cta_arrow.overuse",
+    "chrome.unmotivated_numbering",
 }
 
 

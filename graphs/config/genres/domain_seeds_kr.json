@@ -1,0 +1,1822 @@
+{
+  "version": "1.0.0",
+  "updated": "2026-12-22",
+  "issue": "mindulle/sonagi-graph#176",
+  "description": "국내 상업 콘테스트(라우드소싱·99designs) 최빈 15개 업종 디자인 토큰·상업 무료 한글 서체 페어링·설득 섹션 시드 카탈로그. 모든 전경/배경 조합은 WCAG 2.1 AA(>= 4.5:1)를 충족하며 Anthropic AI 기본 클리셰(크림+테라코타·다크 보라/인디고 네온)를 배제한다.",
+  "style_catalog": {
+    "1": "에디토리얼 · Quiet Depth",
+    "2": "클린 SaaS · B2B 개념 설명형",
+    "3": "포토 커머셜 · 라이프스타일형",
+    "4": "보태니컬 · 판화 · 리소그래프 패키지형",
+    "5": "다크 테크 · 오브제 스튜디오형",
+    "6": "모던 타이포 · 지오메트릭 / 브루탈리즘",
+    "7": "2D 모션 인터랙티브 웹형"
+  },
+  "domains": [
+    {
+      "id": "b2b_saas_ai",
+      "name_ko": "B2B SaaS · 엔터프라이즈 · AI/운영 플랫폼",
+      "parent_genre": "b2b-saas",
+      "keywords": [
+        "b2b", "saas", "ai", "인공지능", "엔터프라이즈", "운영 플랫폼", "대시보드",
+        "워크플로", "자동화", "erp", "crm", "클라우드", "업무 툴", "협업 툴",
+        "analytics", "platform", "dashboard", "workflow", "developer", "api"
+      ],
+      "recommended_style_id": 2,
+      "dials": {
+        "variance": 4,
+        "motion": 3,
+        "density": 7,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "고밀도 업무/운영 표면(density >= 7)이므로 glassmorphism·backdrop-blur를 금지하고 명확한 1px 경계선과 표면 계층을 사용한다."
+      },
+      "tokens": {
+        "background": "#F7F9FC",
+        "surface": "#FDFEFF",
+        "surface_subtle": "#EDF2F8",
+        "foreground": "#111C2D",
+        "muted_foreground": "#4B5B73",
+        "primary": "#1B4D89",
+        "on_primary": "#F8FBFF",
+        "secondary": "#E3ECF7",
+        "on_secondary": "#16355E",
+        "accent": "#0E6668",
+        "on_accent": "#F5FDFD",
+        "border": "#D1DCE8",
+        "ring": "#1B4D89",
+        "success": "#176B45",
+        "warning": "#8F5408",
+        "destructive": "#B42318"
+      },
+      "typography": {
+        "heading_ko": "Pretendard Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Plus Jakarta Sans",
+        "mono": "JetBrains Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Plus Jakarta Sans', 'Pretendard Variable', -apple-system, BlinkMacSystemFont, sans-serif",
+        "font_family_body": "'Pretendard Variable', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+        "font_family_mono": "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.2,
+        "heading_tracking": "-0.025em",
+        "body_line_height": 1.65
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "가치 제안 1문장 + 실제품 UI 증거",
+            "content_recipe": "좌측 1문장 핵심 과업·단일 능동 동사 CTA, 우측 실제 제품 대시보드/상태 화면(더미 일러스트 금지)."
+          },
+          {
+            "slot": "workflow-diagram",
+            "role": "4→1 수렴 개념 도식",
+            "content_recipe": "3열 아이콘 카드 대신 흩어진 기존 도구(엑셀·메신저·ERP)가 단일 파이프라인으로 수렴하는 4~6노드 SVG 도식."
+          },
+          {
+            "slot": "product-states",
+            "role": "핵심 과업 UI 쇼케이스",
+            "content_recipe": "실제 데이터 표·필터·승인/알림 상태 2~3프레임을 탭 또는 분할 레이아웃으로 비교."
+          },
+          {
+            "slot": "before-after",
+            "role": "도입 전후 과업 시간·단계 비교표",
+            "content_recipe": "동일 업무 시나리오의 Before/After 단계 수와 측정 조건(기간·대상 팀 규모)을 나란히 배치."
+          },
+          {
+            "slot": "security-metrics",
+            "role": "근거 있는 도입 지표 + 보안/권한 구조",
+            "content_recipe": "측정 기준·출처가 붙은 지표 3~4개와 SSO·RBAC·감사 로그 체크리스트 표."
+          },
+          {
+            "slot": "proof-cta",
+            "role": "검증된 도입 사례 + 데모 신청 밴드",
+            "content_recipe": "실명·직함·도입 부서가 확인된 인용 1건과 즉시 행동 가능한 단일 CTA."
+          }
+        ],
+        "detail_page_kr": []
+      },
+      "visual_asset_recipe": {
+        "primary_source": "실제 제품 UI 캡처 또는 실데이터 기반 HTML UI 프레임 + 개념 설명용 2색 모노라인 SVG 도식",
+        "hybrid_preset": "b2b-tech-object",
+        "craft_cli": "designcraft-cli 노트북/브라우저 목업 보드(web_thumb_1200x900) 및 vectorcraft-cli 개념 도식 정리",
+        "photography_tone": "차갑고 정돈된 쿨 슬레이트 조명, 무광 알루미늄·유리 질감(보라/네온 발광 금지)"
+      },
+      "anti_patterns": [
+        "제품 실제 화면 없이 추상적 3D 구체·보라색 AI 빛줄기로 히어로 채우기",
+        "기능 소개를 3열 아이콘 카드로 2~3개 섹션 연속 반복하기",
+        "측정 조건·기간 없이 '업무 효율 300% 향상' 같은 무근거 수치 나열하기"
+      ]
+    },
+    {
+      "id": "fintech_legal_tax",
+      "name_ko": "핀테크 · 법률 · 세무 · 회계 · 자산관리",
+      "parent_genre": "b2b-saas",
+      "keywords": [
+        "핀테크", "법률", "로펌", "변호사", "세무", "세무사", "회계", "회계법인",
+        "자산관리", "금융", "결제", "보험", "투자", "기장", "법인", "계약",
+        "fintech", "legal", "tax", "accounting", "wealth", "finance", "law"
+      ],
+      "recommended_style_id": 2,
+      "dials": {
+        "variance": 3,
+        "motion": 2,
+        "density": 7,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "숫자·약관·수수료 정밀도가 핵심인 고밀도 신뢰 표면이므로 반투명 블러·과장 모션을 비활성화한다."
+      },
+      "tokens": {
+        "background": "#F8F9FA",
+        "surface": "#FEFEFF",
+        "surface_subtle": "#ECEFF3",
+        "foreground": "#121E2E",
+        "muted_foreground": "#4A586B",
+        "primary": "#13294B",
+        "on_primary": "#F7F9FC",
+        "secondary": "#E4EAF1",
+        "on_secondary": "#13294B",
+        "accent": "#1B5E4B",
+        "on_accent": "#F6FBF9",
+        "border": "#CED6E0",
+        "ring": "#13294B",
+        "success": "#1B5E4B",
+        "warning": "#8C510A",
+        "destructive": "#A61B29"
+      },
+      "typography": {
+        "heading_ko": "SUIT Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "IBM Plex Sans",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'SUIT Variable', 'IBM Plex Sans', sans-serif",
+        "font_family_body": "'Pretendard Variable', 'IBM Plex Sans', sans-serif",
+        "font_family_mono": "'IBM Plex Mono', ui-monospace, monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.24,
+        "heading_tracking": "-0.02em",
+        "body_line_height": 1.68
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "전문 영역 명시 + 상담·진단 진입",
+            "content_recipe": "구체적 해결 대상(예: 법인 세무조사·스타트업 투자계약) 한 문장과 자격·경력 요약, 예약 CTA."
+          },
+          {
+            "slot": "fee-scope-matrix",
+            "role": "업무 범위·수수료 투명 비교표",
+            "content_recipe": "모호한 3열 카드 대신 항목별 포함 범위·소요 기간·비용 구조를 tabular-nums 표로 제시."
+          },
+          {
+            "slot": "process-timeline",
+            "role": "수임·처리 단계별 절차 도식",
+            "content_recipe": "의뢰 접수 → 서류 검토 → 신고/소송 → 사후 리포트까지 실제 산출물이 명시된 수평 절차표."
+          },
+          {
+            "slot": "case-precedents",
+            "role": "실제 수행 사례(비식별화) 아카이브",
+            "content_recipe": "쟁점·적용 법령/세목·처리 결과를 구조화된 행(row) 리스트로 정리(과장 승소율 금지)."
+          },
+          {
+            "slot": "credential-team",
+            "role": "대표 전문가 자격·이력 + 준법 고지",
+            "content_recipe": "실명 전문가 프로필(등록번호·전문 분야)과 면책·비밀유지 고지 블록."
+          },
+          {
+            "slot": "consultation-cta",
+            "role": "사전 체크리스트 포함 상담 신청",
+            "content_recipe": "상담 전 준비 서류 3가지 안내와 보안이 보장되는 문의 폼 진입."
+          }
+        ],
+        "detail_page_kr": []
+      },
+      "visual_asset_recipe": {
+        "primary_source": "정밀한 재무/계약 UI 프레임, 구조화된 데이터 표, 절제된 인물·오피스 자연광 사진",
+        "hybrid_preset": "b2b-tech-object",
+        "craft_cli": "designcraft-cli 데스크톱/모바일 신뢰 보드 + vectorcraft-cli 절차 다이어그램",
+        "photography_tone": "차분한 중성 회색·네이비 톤, 높은 선명도, 연출된 스톡 악수 사진 금지"
+      },
+      "anti_patterns": [
+        "저울·망치·동전 아이콘 클립아트와 '100% 승소/최저 수수료' 과장 문구 사용",
+        "숫자 표에서 비고정폭 폰트 사용해 자릿수 정렬 깨뜨리기(tabular-nums 필수)",
+        "법적 면책·등록번호·자격 정보를 바닥글 극소 글씨(<12px)로 숨기기"
+      ]
+    },
+    {
+      "id": "medical_clinic_wellness",
+      "name_ko": "병의원 · 심리상담 · 한의원 · 클리닉",
+      "parent_genre": "studio-creative",
+      "keywords": [
+        "병원", "의원", "클리닉", "치과", "피부과", "한의원", "심리상담", "상담센터",
+        "정신건강", "재활", "도수치료", "웰니스", "검진", "진료", "의료",
+        "clinic", "medical", "wellness", "therapy", "counseling", "hospital", "dental"
+      ],
+      "recommended_style_id": 1,
+      "dials": {
+        "variance": 5,
+        "motion": 2,
+        "density": 4,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "고령층·불안한 환자의 가독성이 최우선이므로 낮은 모션과 넉넉한 여백, 블러 없는 고대비 카드를 유지한다."
+      },
+      "tokens": {
+        "background": "#F6F8F5",
+        "surface": "#FDFEFD",
+        "surface_subtle": "#EAEFE8",
+        "foreground": "#1A2621",
+        "muted_foreground": "#4B5E55",
+        "primary": "#244D41",
+        "on_primary": "#F7FAF8",
+        "secondary": "#E3EDE7",
+        "on_secondary": "#1B3B31",
+        "accent": "#6E4A35",
+        "on_accent": "#FCF9F7",
+        "border": "#CFDAD2",
+        "ring": "#244D41",
+        "success": "#216146",
+        "warning": "#8A5311",
+        "destructive": "#A92B2B"
+      },
+      "typography": {
+        "heading_ko": "MaruBuri",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Newsreader",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'MaruBuri', 'Newsreader', Georgia, serif",
+        "font_family_body": "'Pretendard Variable', -apple-system, sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.3,
+        "heading_tracking": "-0.02em",
+        "body_line_height": 1.74
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "진료 철학 1문장 + 실제 공간 자연광 사진",
+            "content_recipe": "불안을 낮추는 차분한 공간 사진과 핵심 진료과목·진료시간·예약 버튼 1개."
+          },
+          {
+            "slot": "symptom-guide",
+            "role": "증상·고민별 진료 안내 매트릭스",
+            "content_recipe": "환자 언어로 쓴 증상 질문과 해당 진료 프로세스 연결(3열 아이콘 카드 반복 대신 아코디언/분할 목록)."
+          },
+          {
+            "slot": "care-journey",
+            "role": "초진 예약~사후 관리 여정 도식",
+            "content_recipe": "검사·상담 소요 시간과 준비 사항을 단계별 SVG 여정선으로 시각화."
+          },
+          {
+            "slot": "medical-staff",
+            "role": "의료진·상담사 실명 약력 + 진료 철학",
+            "content_recipe": "과도한 보정 없는 자연스러운 인물 사진, 학회·자격·전문 영역을 명확히 표기."
+          },
+          {
+            "slot": "space-hygiene",
+            "role": "공간·장비·위생 기준 실사 갤러리",
+            "content_recipe": "비대칭 에디토리얼 2~3컷으로 실제 대기실·진료실·멸균 기준을 정직하게 공개."
+          },
+          {
+            "slot": "location-hours",
+            "role": "오시는 길·주차·진료시간·예약 CTA",
+            "content_recipe": "요일별 진료시간 표, 대중교통 출구 기준 도보 시간, 전화/온라인 예약 진입."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-empathy-hook",
+            "role": "내원 전 고민 공감 오프닝",
+            "content_recipe": "환자가 자주 겪는 불편을 차분한 질문형 헤드라인과 공간 컷으로 제시."
+          },
+          {
+            "slot": "02-philosophy",
+            "role": "과잉진료 없는 진료 원칙 3가지",
+            "content_recipe": "구체적 검사·설명 원칙을 근거 절차와 함께 서술."
+          },
+          {
+            "slot": "03-program-table",
+            "role": "프로그램/진료 항목 상세 비교표",
+            "content_recipe": "대상·소요시간·회기/주기를 표로 정리."
+          },
+          {
+            "slot": "04-step-diagram",
+            "role": "1:1 진단 및 케어 프로세스 도식",
+            "content_recipe": "초진 문진 → 정밀 평가 → 맞춤 계획 → 경과 추적 도해."
+          },
+          {
+            "slot": "05-director-profile",
+            "role": "원장/수석 상담사 자격 및 저서·학회",
+            "content_recipe": "검증 가능한 약력과 실제 진료 태도 인용 1문단."
+          },
+          {
+            "slot": "06-space-tour",
+            "role": "프라이빗 상담실·진료 공간 컷",
+            "content_recipe": "동선과 방음·채광이 느껴지는 실사 3컷."
+          },
+          {
+            "slot": "07-faq-notice",
+            "role": "자주 묻는 질문 + 의료법 준수 고지",
+            "content_recipe": "보험/예약/취소 규정 안내 및 개인차·부작용 법정 고지."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "자연광이 드는 차분한 실내 공간 사진 + 의료진 실제 프로필 + 1.5px 모노라인 여정 도식",
+        "hybrid_preset": "care-interior",
+        "craft_cli": "designcraft-cli 데스크톱/모바일 보드 + photocraft-cli 부드러운 자연광 톤 보정",
+        "photography_tone": "부드러운 오전 자연광, 세이지·린넨·우드 질감, 차가운 형광등 병원 스톡 금지"
+      },
+      "anti_patterns": [
+        "의료법 위반 소지가 있는 '100% 완치·최고·유일·즉각 효과' 및 과장 전후 사진 사용",
+        "14px 미만의 얇은 회색 본문으로 중장년층 환자 가독성 저해",
+        "공포 마케팅(빨간 경고 배너·자극적 증상 이미지)으로 신뢰 훼손"
+      ]
+    },
+    {
+      "id": "beauty_derma_cosmetics",
+      "name_ko": "더마 코스메틱 · 스킨케어 · 클린 뷰티",
+      "parent_genre": "d2c-commerce",
+      "keywords": [
+        "화장품", "뷰티", "더마", "코스메틱", "스킨케어", "세럼", "크림", "선크림",
+        "클린뷰티", "비건뷰티", "향수", "바디케어", "앰플", "토너", "마스크팩",
+        "beauty", "skincare", "cosmetics", "derma", "serum", "clean beauty", "fragrance"
+      ],
+      "recommended_style_id": 3,
+      "dials": {
+        "variance": 7,
+        "motion": 4,
+        "density": 4,
+        "glass_blur_allowed": true,
+        "conflict_guard_note": "화보 여백 중심(density=4)이므로 미세한 반투명 캡션 바 1곳까지는 허용하되 텍스트 대비 4.5:1 이상을 반드시 유지한다."
+      },
+      "tokens": {
+        "background": "#F9FAFA",
+        "surface": "#FEFFFF",
+        "surface_subtle": "#EFF3F3",
+        "foreground": "#1C2426",
+        "muted_foreground": "#505D60",
+        "primary": "#2A4B49",
+        "on_primary": "#F7FAFA",
+        "secondary": "#E6EFEF",
+        "on_secondary": "#1E3937",
+        "accent": "#7C354D",
+        "on_accent": "#FDF7F9",
+        "border": "#D5DFDF",
+        "ring": "#2A4B49",
+        "success": "#1E6648",
+        "warning": "#8E5212",
+        "destructive": "#AD2638"
+      },
+      "typography": {
+        "heading_ko": "Gowun Batang",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Instrument Serif",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Instrument Serif', 'Gowun Batang', serif",
+        "font_family_body": "'Pretendard Variable', -apple-system, sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.24,
+        "heading_tracking": "-0.02em",
+        "body_line_height": 1.72
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "제품 매크로 텍스처 + 핵심 제형 선언",
+            "content_recipe": "8:10 제품 용기·제형 클로즈업과 피부 고민 1줄 정의, 구매/상세 CTA."
+          },
+          {
+            "slot": "texture-lookbook",
+            "role": "비대칭 제형·사용감 룩북 리듬",
+            "content_recipe": "대형 컷 → 짧은 에디토리얼 문장 → 제형 스와치 소형 컷으로 호흡 변화(동일 카드 격자 금지)."
+          },
+          {
+            "slot": "ingredient-proof",
+            "role": "핵심 원료 함량·무첨가 성분표",
+            "content_recipe": "원료명·함량·pH·피부 자극 테스트 조건(기관·인원·기간)을 구조화 표로 제시."
+          },
+          {
+            "slot": "routine-diagram",
+            "role": "아침/저녁 스킨케어 루틴 도해",
+            "content_recipe": "단계별 적정 사용량과 레이어링 순서를 4단계 SVG 도식으로 설명."
+          },
+          {
+            "slot": "clinical-reviews",
+            "role": "피부타입별 실사용 후기 + 인체적용시험 요약",
+            "content_recipe": "지성/건성/민감성 피부타입 태그가 달린 실제 후기 원문과 시험 조건 각주."
+          },
+          {
+            "slot": "buy-box",
+            "role": "용량·옵션·전성분·배송 구매 블록",
+            "content_recipe": "가격·용량·전성분 펼침·교환/반품 정책과 모바일 하단 고정 구매 바."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-hero-macro",
+            "role": "첫 화면 제형·패키지 임팩트",
+            "content_recipe": "860px 풀블리드 제품 매크로 컷 + 핵심 차별점 1문장."
+          },
+          {
+            "slot": "02-skin-pain",
+            "role": "기존 제품 불만·피부 고민 짚기",
+            "content_recipe": "끈적임·속건조·자극 등 구체적 사용 상황 체크리스트."
+          },
+          {
+            "slot": "03-formula-mechanism",
+            "role": "제형 구조·흡수 메커니즘 도식",
+            "content_recipe": "수분막·장벽 구조를 4~6개 도형 SVG 단면 도식으로 명료하게 설명."
+          },
+          {
+            "slot": "04-key-ingredients",
+            "role": "핵심 유효성분 함량 + 배제 성분 리스트",
+            "content_recipe": "원료 원산지·배합비와 20가지 주의성분 무첨가 표."
+          },
+          {
+            "slot": "05-clinical-data",
+            "role": "인체적용시험 수치(시험기관·기간·대상수 명시)",
+            "content_recipe": "근거 없는 % 금지 — 반드시 시험기관·n수·기간을 동일 블록에 표기."
+          },
+          {
+            "slot": "06-texture-swatch",
+            "role": "실제 발림성·마무리감 근접 촬영",
+            "content_recipe": "도포 직후/3분 후 윤기·흡수 비교 컷."
+          },
+          {
+            "slot": "07-how-to-use",
+            "role": "피부타입별 권장 사용법 & 페어링",
+            "content_recipe": "아침/저녁 용량 가이드와 함께 쓰면 좋은 라인업 안내."
+          },
+          {
+            "slot": "08-spec-legal",
+            "role": "전성분·화장품법 필수 고시·배송 안내",
+            "content_recipe": "용량·제조국·책임판매업자·사용기한·주의사항 표."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "제품 용기 매크로·제형 스와치 실사(또는 d2c-product-studio 2K 리파인) + 미니멀 성분 도해 SVG",
+        "hybrid_preset": "d2c-product-studio",
+        "craft_cli": "photocraft-cli 포슬린 톤 매칭 + designcraft-cli 모바일 보드(mobile_board)",
+        "photography_tone": "깨끗한 확산 자연광, 유리·물방울·도자기 물성, 과도한 AI 플라스틱 피부 광택 금지"
+      },
+      "anti_patterns": [
+        "화장품법 위반 표현('피부 재생·아토피 치료·여드름 완치' 등 의약품 오인 문구)",
+        "제품보다 배경 모델·장식 꽃이 시선을 빼앗는 컷 구성",
+        "인체적용시험 출처·대상 인원 없이 '수분력 210% 증가'만 크게 박기"
+      ]
+    },
+    {
+      "id": "specialty_fnb_coffee",
+      "name_ko": "스페셜티 커피 · 티 · 베이커리 · 프리미엄 디저트",
+      "parent_genre": "d2c-commerce",
+      "keywords": [
+        "커피", "스페셜티", "로스터리", "원두", "카페", "티", "차", "말차", "홍차",
+        "베이커리", "디저트", "빵", "케이크", "초콜릿", "와인바", "f&b", "식음료",
+        "coffee", "roastery", "tea", "bakery", "dessert", "cafe", "patisserie"
+      ],
+      "recommended_style_id": 4,
+      "dials": {
+        "variance": 7,
+        "motion": 3,
+        "density": 4,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "종이·원두·도자기 같은 촉각적 물성이 핵심이므로 디지털 글래스/블러를 배제하고 인쇄물 같은 선명한 면 분할을 쓴다."
+      },
+      "tokens": {
+        "background": "#F4F3EC",
+        "surface": "#FCFBF7",
+        "surface_subtle": "#EAE7DC",
+        "foreground": "#211914",
+        "muted_foreground": "#57493E",
+        "primary": "#382318",
+        "on_primary": "#F8F6F0",
+        "secondary": "#E8E2D5",
+        "on_secondary": "#2B1B12",
+        "accent": "#2B563E",
+        "on_accent": "#F6FAF7",
+        "border": "#D4CCB9",
+        "ring": "#382318",
+        "success": "#245C3E",
+        "warning": "#8B4E0C",
+        "destructive": "#A32620"
+      },
+      "typography": {
+        "heading_ko": "MaruBuri",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Fraunces",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Fraunces', 'MaruBuri', Georgia, serif",
+        "font_family_body": "'Pretendard Variable', -apple-system, sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.26,
+        "heading_tracking": "-0.02em",
+        "body_line_height": 1.72
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "원재료·추출 순간 화보 + 산지/배전 선언",
+            "content_recipe": "추출·단면 매크로 사진 1장과 브랜드 로스팅/제조 철학 한 문장, 시그니처 메뉴 탐색 CTA."
+          },
+          {
+            "slot": "tasting-note-chart",
+            "role": "향미 프로파일 & 산지 스펙 시트",
+            "content_recipe": "산미·바디·단맛·배전도 스케일 바(SVG)와 농장·품종·가공방식 표(3열 카드 대신 테이스팅 카드)."
+          },
+          {
+            "slot": "craft-story",
+            "role": "산지 소싱·로스팅/발효 공정 에디토리얼",
+            "content_recipe": "큰 사진과 짧은 단락을 교차하는 비대칭 2단 스토리 + 2색 판화/보태니컬 삽화 1점."
+          },
+          {
+            "slot": "brew-guide",
+            "role": "권장 추출·보관 레시피 표",
+            "content_recipe": "분쇄도·물 온도·비율(g:ml)·추출 시간을 mono 숫자로 정갈하게 제시."
+          },
+          {
+            "slot": "lineup-subscription",
+            "role": "시그니처 라인업 / 정기구독 선택",
+            "content_recipe": "취향별 추천(산미형·밸런스형·디카페인) 비교와 포장 패키지 실사."
+          },
+          {
+            "slot": "store-order",
+            "role": "매장 위치·로스팅 요일·발송 안내",
+            "content_recipe": "당일 로스팅 출고 기준, 오프라인 바 운영시간, 구매/납품 문의."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-aroma-hero",
+            "role": "원두/디저트 단면 매크로 + 테이스팅 3키워드",
+            "content_recipe": "시각적으로 맛이 상상되는 근접 컷과 컵노트 3어절."
+          },
+          {
+            "slot": "02-origin-spec",
+            "role": "원산지·고도·품종·가공법 스펙 카드",
+            "content_recipe": "로스터리 노트 형식의 투명한 원재료 스펙 표."
+          },
+          {
+            "slot": "03-flavor-wheel",
+            "role": "산미·단맛·바디감·로스팅 포인트 도표",
+            "content_recipe": "초보자도 맛을 예측할 수 있는 5단계 SVG 스케일."
+          },
+          {
+            "slot": "04-craft-process",
+            "role": "로스팅·숙성·수제 공정 실사",
+            "content_recipe": "생산 현장·배치 기록·품질 선별 과정 사진."
+          },
+          {
+            "slot": "05-recipe-pairing",
+            "role": "집에서 맛있게 즐기는 추출/보관법",
+            "content_recipe": "핸드드립·에스프레소·콜드브루별 계량 가이드."
+          },
+          {
+            "slot": "06-package-freshness",
+            "role": "아로마 밸브·선물 패키지 디테일",
+            "content_recipe": "실제 봉투/박스·라벨·선물포장 구성 사진."
+          },
+          {
+            "slot": "07-shipping-legal",
+            "role": "로스팅 출고 일정·식품위생법 표기·교환 안내",
+            "content_recipe": "원재료명·알레르기 유발 물질·유통기한·배송일정."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "원두/음료/단면 자연광 사진 + 2색 보태니컬/판화 선화(vtracer SVG) + 벡터 라벨 조판",
+        "hybrid_preset": "d2c-product-studio",
+        "craft_cli": "vectorcraft-cli 라벨·테이스팅 차트 + photocraft-cli 필름 그레인·색온도 통일",
+        "photography_tone": "따뜻한 측면 자연광, 짙은 에스프레소·도자기·무광 크라프트 질감(테라코타 클리셰 배제)"
+      },
+      "anti_patterns": [
+        "Claude 기본 크림(#F4F1EA) + 테라코타(#D97757) 조합을 그대로 복붙해 AI 시안 티 내기",
+        "원산지·로스팅일·알레르기 정보 없이 감성 형용사('힐링·프리미엄')만 나열하기",
+        "AI가 생성한 뭉개진 영문 라벨 글자를 패키지/사진 속에 그대로 남겨두기"
+      ]
+    },
+    {
+      "id": "health_food_supplement",
+      "name_ko": "건강기능식품 · 프로틴 · 이너뷰티 상세페이지/패키지",
+      "parent_genre": "d2c-commerce",
+      "keywords": [
+        "건강기능식품", "건기식", "영양제", "비타민", "유산균", "프로틴", "단백질",
+        "이너뷰티", "콜라겐", "오메가3", "홍삼", "다이어트", "효소", "건강식품",
+        "supplement", "protein", "vitamin", "probiotics", "nutrition", "inner beauty"
+      ],
+      "recommended_style_id": 3,
+      "dials": {
+        "variance": 5,
+        "motion": 3,
+        "density": 6,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "영양성분표·함량·섭취법 등 정보 밀도가 높고 모바일 가독성이 중요하므로 선명한 대비와 무블러 표 레이아웃을 고정한다."
+      },
+      "tokens": {
+        "background": "#F7FAF6",
+        "surface": "#FDFEFD",
+        "surface_subtle": "#E9F2E7",
+        "foreground": "#16261C",
+        "muted_foreground": "#465C4E",
+        "primary": "#1A5A3A",
+        "on_primary": "#F7FCF9",
+        "secondary": "#E1F0E7",
+        "on_secondary": "#13432B",
+        "accent": "#8D4C0D",
+        "on_accent": "#FDF9F3",
+        "border": "#C9DDD0",
+        "ring": "#1A5A3A",
+        "success": "#1A5A3A",
+        "warning": "#8D4C0D",
+        "destructive": "#AE2323"
+      },
+      "typography": {
+        "heading_ko": "Wanted Sans Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Plus Jakarta Sans",
+        "mono": "JetBrains Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Wanted Sans Variable', 'Plus Jakarta Sans', sans-serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'JetBrains Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.2,
+        "heading_tracking": "-0.03em",
+        "body_line_height": 1.66
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "핵심 기능성 원료 함량 + 제형 실물 컷",
+            "content_recipe": "1일 섭취량 기준 핵심 함량(mg/CFU)과 정제/스틱 실물 크기 컷, 구매 CTA."
+          },
+          {
+            "slot": "formula-breakdown",
+            "role": "주원료·부원료 배합 설계표",
+            "content_recipe": "1일 영양성분 기준치 대비 비율(%)과 원료사·원산지를 표로 명쾌하게 정리."
+          },
+          {
+            "slot": "comparison-matrix",
+            "role": "기존 제품 대비 설계 기준 비교표",
+            "content_recipe": "원료 형태·부형제 유무·당류·개별 포장을 체크 매트릭스로 비교."
+          },
+          {
+            "slot": "safety-cert",
+            "role": "식약처 기능성 인정·GMP·품질 검사 근거",
+            "content_recipe": "인정 번호·제조시설 인증·중금속/미생물 검사 기준을 사실대로 배치."
+          },
+          {
+            "slot": "intake-routine",
+            "role": "목넘김 크기·섭취 타이밍 가이드",
+            "content_recipe": "동전/자 기준 실측 제형 크기 도식과 추천 섭취 시간대."
+          },
+          {
+            "slot": "bundle-buy",
+            "role": "1·3·6개월 구성 비교 + 영양정보 고시",
+            "content_recipe": "1일당 단가(tabular-nums) 비교와 법정 영양·기능 정보 표."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-hook-spec",
+            "role": "상단 핵심 함량·차별점 3초 요약",
+            "content_recipe": "핵심 성분·함량·무첨가 기준을 명확한 숫자 계층으로 제시."
+          },
+          {
+            "slot": "02-target-checklist",
+            "role": "이런 생활 패턴에 권합니다 체크리스트",
+            "content_recipe": "구체적 일상 상황 4~5개(질병 치료 암시 금지)."
+          },
+          {
+            "slot": "03-ingredient-origin",
+            "role": "주원료 스펙·원료사·추출 공법 도식",
+            "content_recipe": "원료 선별부터 배합까지 4단계 공정 SVG 도식."
+          },
+          {
+            "slot": "04-synergy-table",
+            "role": "주원료 + 시너지 부원료 함량표",
+            "content_recipe": "1포/1정 기준 함량과 1일 기준치 표."
+          },
+          {
+            "slot": "05-zero-additives",
+            "role": "불필요한 부형제·합성향료 배제 기준",
+            "content_recipe": "실제 미사용 항목만 근거 있게 나열."
+          },
+          {
+            "slot": "06-form-size",
+            "role": "실제 제형 크기(mm)·맛/향·개별 포장 디테일",
+            "content_recipe": "실측 치수 도식과 PTP/스틱 위생 포장 클로즈업."
+          },
+          {
+            "slot": "07-quality-gmp",
+            "role": "GMP 제조·시험성적·보관 방법",
+            "content_recipe": "제조소 인증과 유통/보관 주의사항."
+          },
+          {
+            "slot": "08-qna-legal",
+            "role": "섭취 Q&A + 건강기능식품 표시·광고 법정 고지",
+            "content_recipe": "'질병의 예방 및 치료를 위한 의약품이 아닙니다' 필수 고지 포함."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "제품·캡슐/스틱 실측 스튜디오 촬영 + 영양성분 비교표·단면 도식 SVG",
+        "hybrid_preset": "d2c-product-studio",
+        "craft_cli": "designcraft-cli 모바일 상세 보드 + vectorcraft-cli 성분표·실측 치수 도해",
+        "photography_tone": "청결한 햇살·유리·식물 원물 질감, 선명한 제품 라벨 가독성"
+      },
+      "anti_patterns": [
+        "건강기능식품법 위반 표현('암 예방·혈당 완치·약 대신 복용') 사용",
+        "모바일 390px에서 성분표 글씨를 10px 이하 이미지 텍스트로 뭉개기",
+        "과도한 빨간 폭발 배지·별점 5.0 도배로 저가 홈쇼핑 느낌 만들기"
+      ]
+    },
+    {
+      "id": "local_brand_craft_goods",
+      "name_ko": "로컬 브랜드 · 전통주 · 공예 · 라이프스타일 리빙",
+      "parent_genre": "studio-creative",
+      "keywords": [
+        "로컬", "전통주", "막걸리", "증류주", "공예", "도자기", "향", "인센스",
+        "리빙", "굿즈", "기념품", "수공예", "한국적", "지역 브랜드", "농산물",
+        "local", "craft", "artisan", "ceramic", "living", "goods", "traditional", "liquor"
+      ],
+      "recommended_style_id": 4,
+      "dials": {
+        "variance": 8,
+        "motion": 3,
+        "density": 4,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "한지·청자·쪽빛·목재 물성의 여백을 살려야 하므로 글래스·네온·과밀 대시보드 요소를 금지한다."
+      },
+      "tokens": {
+        "background": "#F3F4F0",
+        "surface": "#FBFBFA",
+        "surface_subtle": "#E6E8E1",
+        "foreground": "#1C2224",
+        "muted_foreground": "#4E575A",
+        "primary": "#1D3C54",
+        "on_primary": "#F6F9FB",
+        "secondary": "#DFE6EA",
+        "on_secondary": "#162E41",
+        "accent": "#754126",
+        "on_accent": "#FCF8F5",
+        "border": "#CBD0C8",
+        "ring": "#1D3C54",
+        "success": "#245A40",
+        "warning": "#864F14",
+        "destructive": "#9E2A2B"
+      },
+      "typography": {
+        "heading_ko": "Gowun Batang",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Newsreader",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Gowun Batang', 'Newsreader', Georgia, serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.32,
+        "heading_tracking": "-0.015em",
+        "body_line_height": 1.76
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "statement",
+            "role": "지역·재료 서사 1문장 + 오브제 화보",
+            "content_recipe": "산지 풍경 또는 손작업 디테일 1컷과 브랜드 이름의 기원·재료 철학 한 문장."
+          },
+          {
+            "slot": "material-provenance",
+            "role": "원재료·생산자·제작지 지도/도식",
+            "content_recipe": "지역·계절·장인 정보를 2색 선화 지도/공정 도식과 짤막한 캡션으로 기록."
+          },
+          {
+            "slot": "craft-sequence",
+            "role": "제작 과정 에디토리얼 3~4컷",
+            "content_recipe": "크기가 다른 비대칭 사진 리듬으로 숙성·성형·마감의 시간을 전달."
+          },
+          {
+            "slot": "edition-spec",
+            "role": "에디션 스펙·페어링·관리법",
+            "content_recipe": "도수/크기/무게/재질/관리 주의사항을 정갈한 명세표로 제시."
+          },
+          {
+            "slot": "gift-packaging",
+            "role": "패키지·지함·보자기 구성 실사",
+            "content_recipe": "선물 수요를 고려한 실제 언박싱 구성과 라벨 디테일."
+          },
+          {
+            "slot": "stockist-order",
+            "role": "구매처·팝업·납품 문의",
+            "content_recipe": "온라인 구매·오프라인 취급점 목록·기업 선물/입점 안내."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-origin-hero",
+            "role": "제품 오브제 컷 + 지역·재료 한 줄 선언",
+            "content_recipe": "자연광 실물 컷과 여백 중심의 세리프 헤드라인."
+          },
+          {
+            "slot": "02-maker-note",
+            "role": "제작자/양조장 이야기",
+            "content_recipe": "과장 없는 실제 제작 계기와 재료 선별 기준."
+          },
+          {
+            "slot": "03-craft-steps",
+            "role": "수작업·발효·건조 공정 도식 및 사진",
+            "content_recipe": "시간과 손길이 드러나는 4단계 공정."
+          },
+          {
+            "slot": "04-material-detail",
+            "role": "질감·라벨·마감 클로즈업",
+            "content_recipe": "유약·종이결·병목 등 만져질 듯한 매크로 2~3컷."
+          },
+          {
+            "slot": "05-usage-pairing",
+            "role": "추천 음용/사용법 및 어울리는 상황",
+            "content_recipe": "음식 페어링·온도 또는 생활 공간 배치 예시."
+          },
+          {
+            "slot": "06-gift-box",
+            "role": "전용 상자·안내 카드 구성",
+            "content_recipe": "선물 포장 실사 및 구성품 치수."
+          },
+          {
+            "slot": "07-care-legal",
+            "role": "보관·취급 주의사항 및 법정 필수 표기",
+            "content_recipe": "주류/식품/공예품 필수 고시 정보 및 배송 파손 보상 기준."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "자연광 공예/산지 실사 + 2색 판화/목판풍 일러스트(vtracer SVG) + 종이결 질감(paper_grain)",
+        "hybrid_preset": "editorial-brand",
+        "craft_cli": "vectorcraft-cli 인장/라벨 조판 + photocraft-cli 한지·청자 톤 매칭",
+        "photography_tone": "부드러운 북향 창문광, 무광 한지·석재·나무·쪽빛 직물 물성"
+      },
+      "anti_patterns": [
+        "관광 기념품처럼 기와지붕·태극·붓글씨 클립아트를 과잉 장식하기",
+        "진부한 베이지+테라코타 AI 기본 팔레트로 한국 로컬 고유 물성 지우기",
+        "공예품 실측 크기·무게·관리 주의사항을 누락해 구매 불안 유발하기"
+      ]
+    },
+    {
+      "id": "education_edtech_academy",
+      "name_ko": "에듀테크 · 직무 부트캠프 · 어학 · 교육 서비스",
+      "parent_genre": "b2b-saas",
+      "keywords": [
+        "교육", "에듀테크", "강의", "부트캠프", "학원", "클래스", "어학", "영어",
+        "코딩", "자격증", "커리큘럼", "학습", "튜터링", "멘토링", "온라인 강의",
+        "education", "edtech", "bootcamp", "academy", "course", "curriculum", "learning"
+      ],
+      "recommended_style_id": 2,
+      "dials": {
+        "variance": 4,
+        "motion": 4,
+        "density": 7,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "커리큘럼·주차별 표·수강료 비교 등 정보 밀도가 높아(density=7) 블러 장식을 끄고 명확한 구조 계층을 유지한다."
+      },
+      "tokens": {
+        "background": "#F7F9FB",
+        "surface": "#FDFEFF",
+        "surface_subtle": "#EAF0F7",
+        "foreground": "#141D2B",
+        "muted_foreground": "#4C5A6E",
+        "primary": "#194396",
+        "on_primary": "#F7FAFF",
+        "secondary": "#E2EBFA",
+        "on_secondary": "#133270",
+        "accent": "#0F645B",
+        "on_accent": "#F4FCFB",
+        "border": "#CED9E8",
+        "ring": "#194396",
+        "success": "#186443",
+        "warning": "#8A510A",
+        "destructive": "#B32424"
+      },
+      "typography": {
+        "heading_ko": "SUIT Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Space Grotesk",
+        "mono": "JetBrains Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'SUIT Variable', 'Space Grotesk', sans-serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'JetBrains Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.22,
+        "heading_tracking": "-0.025em",
+        "body_line_height": 1.66
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "도달 역량 1문장 + 최종 결과물 미리보기",
+            "content_recipe": "수료 후 만들 수 있는 구체적 산출물(포트폴리오·앱·점수)과 모집 기수·일정 요약, 지원 CTA."
+          },
+          {
+            "slot": "learning-system",
+            "role": "학습·피드백 루프 도식",
+            "content_recipe": "이론 → 실습 과제 → 현업 멘토 코드/과제 리뷰 → 리팩터링 순환을 4노드 SVG 도식으로 제시."
+          },
+          {
+            "slot": "curriculum-syllabus",
+            "role": "주차별 커리큘럼 & 산출물 아코디언/표",
+            "content_recipe": "단순 제목 나열 대신 주차별 학습 목표·사용 도구·제출 과제를 구조화."
+          },
+          {
+            "slot": "student-outcomes",
+            "role": "실제 수강생 프로젝트 결과물 + 수료 후기",
+            "content_recipe": "수강생 실제 작업물 캡처 2~3개와 기수·배경이 명시된 후기 원문."
+          },
+          {
+            "slot": "mentors",
+            "role": "강사·멘토 현업 경력 및 피드백 방식",
+            "content_recipe": "현업 이력과 실제 첨삭/피드백 화면 예시 1컷."
+          },
+          {
+            "slot": "tuition-faq",
+            "role": "수강료·국비/할인 조건·환불 규정 + 지원 CTA",
+            "content_recipe": "정가·할인 조건·선발 일정 표와 투명한 환불 규정 FAQ."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-outcome-hero",
+            "role": "수강 전후 변화·최종 산출물 선언",
+            "content_recipe": "모집 일정·대상 레벨·핵심 결과물 1화면 요약."
+          },
+          {
+            "slot": "02-learner-gap",
+            "role": "독학/기존 강의에서 막히는 지점 진단",
+            "content_recipe": "구체적 학습 정체 원인 3가지를 비교 표로 정리."
+          },
+          {
+            "slot": "03-syllabus-roadmap",
+            "role": "단계별 커리큘럼 로드맵",
+            "content_recipe": "주차별 강의·실습·과제 비중과 매주 남는 결과물."
+          },
+          {
+            "slot": "04-feedback-proof",
+            "role": "실제 과제 첨삭·LMS 학습 화면 캡처",
+            "content_recipe": "강의실 UI·피드백 코멘트 실제 화면으로 밀도 증명."
+          },
+          {
+            "slot": "05-instructor",
+            "role": "강사진 실무 경력 및 저서/프로젝트",
+            "content_recipe": "검증 가능한 경력·담당 파트 명시."
+          },
+          {
+            "slot": "06-alumni-works",
+            "role": "이전 기수 수료생 프로젝트 및 후기",
+            "content_recipe": "실제 결과물 썸네일 + 집계 기수가 붙은 후기."
+          },
+          {
+            "slot": "07-schedule-refund",
+            "role": "모집 일정·수강료 옵션·환불 규정 FAQ",
+            "content_recipe": "학원법/전자상거래법 기준 환불표와 지원 마감 안내."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "실제 LMS·실습 화면·수강생 포트폴리오 캡처 + 학습 순환 SVG 도식",
+        "hybrid_preset": "b2b-tech-object",
+        "craft_cli": "designcraft-cli 데스크톱/모바일 보드 + vectorcraft-cli 커리큘럼 로드맵 도해",
+        "photography_tone": "명쾌한 스튜디오 조명, 교실/워크숍 자연 스냅, 과장된 스톡 졸업모자 금지"
+      },
+      "anti_patterns": [
+        "'취업률 99%·연봉 2배' 같은 산정 기준 없는 과장 성과 문구",
+        "커리큘럼 실제 과제 없이 화려한 강사 미사여구만 길게 나열",
+        "가짜 마감 카운트다운 타이머와 자극적 형광 빨강 배지 남발"
+      ]
+    },
+    {
+      "id": "architecture_interior_space",
+      "name_ko": "건축 · 인테리어 · 스테이/숙박 · 공간 브랜딩",
+      "parent_genre": "studio-creative",
+      "keywords": [
+        "건축", "인테리어", "공간", "스테이", "숙박", "호텔", "펜션", "리모델링",
+        "건축사무소", "쇼룸", "전시공간", "공간 브랜딩", "가구", "조명",
+        "architecture", "interior", "space", "stay", "hotel", "spatial", "furniture"
+      ],
+      "recommended_style_id": 1,
+      "dials": {
+        "variance": 8,
+        "motion": 3,
+        "density": 3,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "건축적 비례·여백·석재/목재 사진이 주인공이므로 글래스모피즘을 끄고 정밀한 그리드 라인과 여백을 쓴다."
+      },
+      "tokens": {
+        "background": "#F3F3F0",
+        "surface": "#FAFAF8",
+        "surface_subtle": "#E6E6E0",
+        "foreground": "#1E2021",
+        "muted_foreground": "#525557",
+        "primary": "#2B2E30",
+        "on_primary": "#F7F7F5",
+        "secondary": "#E3E3DD",
+        "on_secondary": "#1E2021",
+        "accent": "#6B4E31",
+        "on_accent": "#FBF9F6",
+        "border": "#CBCBC3",
+        "ring": "#2B2E30",
+        "success": "#245840",
+        "warning": "#854F12",
+        "destructive": "#9C2B2B"
+      },
+      "typography": {
+        "heading_ko": "Pretendard Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Instrument Serif",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Instrument Serif', 'Pretendard Variable', serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.24,
+        "heading_tracking": "-0.02em",
+        "body_line_height": 1.72
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "statement",
+            "role": "건축/공간 대표 시그니처 컷 + 한 문장 태도",
+            "content_recipe": "수평/수직 구도가 정갈한 풀프레임 공간 사진과 면적·위치·연도 메타 1줄."
+          },
+          {
+            "slot": "selected-spaces",
+            "role": "비대칭 포트폴리오 인덱스(7:5 / 8:4)",
+            "content_recipe": "프로젝트별 용도·면적(㎡)·완공연도·역할이 함께 보이는 엇갈린 갤러리."
+          },
+          {
+            "slot": "plan-material-study",
+            "role": "평면도/단면 SVG 도식 + 마감재 스와치",
+            "content_recipe": "공간 동선을 설명하는 정밀 1px 선화 평면도와 주요 자재(콘크리트·오크·황동) 기록."
+          },
+          {
+            "slot": "featured-case",
+            "role": "대표 프로젝트 1건 심층 케이스",
+            "content_recipe": "대지 조건/제약 → 설계 해법 → 준공 실사 3단 서사."
+          },
+          {
+            "slot": "process-scope",
+            "role": "설계·시공 범위 및 표준 일정 표",
+            "content_recipe": "기획설계·실시설계·감리/시공 단계별 산출물과 소요 주수."
+          },
+          {
+            "slot": "inquiry",
+            "role": "프로젝트 상담/숙박 예약 진입",
+            "content_recipe": "사전 확인 항목(대지/면적/예산 범위/입주 목표) 안내와 문의 진입."
+          }
+        ],
+        "detail_page_kr": []
+      },
+      "visual_asset_recipe": {
+        "primary_source": "수직선 왜곡이 보정된 건축 사진 + 1px CAD풍 평면/동선 SVG 도식",
+        "hybrid_preset": "care-interior",
+        "craft_cli": "photocraft-cli 중성 건축 톤 보정 + designcraft-cli 와이드 쇼케이스 보드",
+        "photography_tone": "정직한 건축 자연광, 수직선 보정, 콘크리트·목재·브론즈의 무광 질감"
+      },
+      "anti_patterns": [
+        "수직 벽면이 기울어진 광각 사진이나 과포화 HDR 부동산 사진 사용",
+        "면적·위치·준공연도·설계/시공 범위 없이 썸네일만 3열 격자로 나열",
+        "사진 위에 저대비 얇은 흰 글씨를 스크림 없이 얹어 가독성 파괴"
+      ]
+    },
+    {
+      "id": "fashion_apparel_editorial",
+      "name_ko": "컨템포러리 패션 · 주얼리 · 아이웨어 룩북",
+      "parent_genre": "d2c-commerce",
+      "keywords": [
+        "패션", "의류", "어패럴", "룩북", "주얼리", "액세서리", "아이웨어", "안경",
+        "선글라스", "가방", "신발", "스트릿", "컨템포러리", "디자이너 브랜드", "컬렉션",
+        "fashion", "apparel", "lookbook", "jewelry", "eyewear", "editorial", "collection"
+      ],
+      "recommended_style_id": 6,
+      "dials": {
+        "variance": 9,
+        "motion": 5,
+        "density": 3,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "강렬한 타이포 스케일 대비와 룩북 사진의 날카로운 프레이밍이 핵심이므로 흐릿한 블러 카드를 배제한다."
+      },
+      "tokens": {
+        "background": "#F8F7F6",
+        "surface": "#FDFDFC",
+        "surface_subtle": "#ECEAE7",
+        "foreground": "#161514",
+        "muted_foreground": "#53504D",
+        "primary": "#1C1B1A",
+        "on_primary": "#F9F8F6",
+        "secondary": "#E9E6E2",
+        "on_secondary": "#1A1918",
+        "accent": "#871C2B",
+        "on_accent": "#FDF6F7",
+        "border": "#D4D0CA",
+        "ring": "#1C1B1A",
+        "success": "#1F5D42",
+        "warning": "#8A5010",
+        "destructive": "#871C2B"
+      },
+      "typography": {
+        "heading_ko": "Wanted Sans Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Syne",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Syne', 'Wanted Sans Variable', sans-serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.16,
+        "heading_tracking": "-0.03em",
+        "body_line_height": 1.66
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "시즌 캠페인 키비주얼 + 대형 타이포 선언",
+            "content_recipe": "시즌 코드(예: 26AW)·대형 디스플레이 타이틀과 8:10 풀블리드 룩 1컷."
+          },
+          {
+            "slot": "lookbook-rhythm",
+            "role": "비대칭 에디토리얼 룩북 시퀀스",
+            "content_recipe": "전신 컷 → 원단/금속 디테일 클로즈업 → 2단 스플릿으로 시선 속도 조절."
+          },
+          {
+            "slot": "collection-index",
+            "role": "핵심 피스 라인업 & 컬러웨이 스와치",
+            "content_recipe": "아이템별 실루엣 컷·소재 혼용률·가격·사이즈 범위를 간결하게 표기."
+          },
+          {
+            "slot": "material-fit-guide",
+            "role": "원단·실측 치수 도식(SVG)",
+            "content_recipe": "의류/안경/주얼리 실측 부위(어깨·가슴·브릿지·호수)를 도식과 cm/mm 표로 제공."
+          },
+          {
+            "slot": "stockist-campaign",
+            "role": "플래그십·편집숍·캠페인 필름/스틸",
+            "content_recipe": "오프라인 피팅 가능 매장 정보와 브랜드 뉴스레터/드롭 알림."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-editorial-cover",
+            "role": "착용 컷 + 시즌/아이템명 타이포",
+            "content_recipe": "실루엣이 가장 잘 드러나는 대표 착용 컷."
+          },
+          {
+            "slot": "02-silhouette-angles",
+            "role": "정면·측면·후면 착용 실루엣 3컷",
+            "content_recipe": "핏과 기장감을 정직하게 보여주는 각도별 컷."
+          },
+          {
+            "slot": "03-fabric-craft",
+            "role": "원단 조직·봉제·부자재 매크로",
+            "content_recipe": "혼용률·중량(gsm)·단추/지퍼/금속 각인 클로즈업."
+          },
+          {
+            "slot": "04-size-diagram",
+            "role": "실측 부위 SVG 도식 + 사이즈 스펙표",
+            "content_recipe": "단면 cm 실측표와 모델 신장/착용 사이즈 명시."
+          },
+          {
+            "slot": "05-fit-matrix",
+            "role": "두께감·비침·신축성·안감 4축 매트릭스",
+            "content_recipe": "구매 반품률을 줄이는 객관적 착용감 지표."
+          },
+          {
+            "slot": "06-styling-cuts",
+            "role": "컬러별/레이어링 스타일링 제안",
+            "content_recipe": "실제 활용도 높은 2~3가지 코디 컷."
+          },
+          {
+            "slot": "07-care-exchange",
+            "role": "세탁/관리법·배송·교환/반품 규정",
+            "content_recipe": "드라이클리닝·금속 변색 관리 안내와 치수 오차 고지."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "고대비 에디토리얼 룩북 촬영 + 원단/제품 매크로 + 1px 기하 실측 도식 SVG",
+        "hybrid_preset": "editorial-brand",
+        "craft_cli": "photocraft-cli 갤러리 무채색+옥스블러드 톤 정돈 + designcraft-cli 룩북 보드",
+        "photography_tone": "선명한 디렉셔널 스튜디오 라이트, 갤러리 앨러배스터·차콜·깊은 옥스블러드 포인트"
+      },
+      "anti_patterns": [
+        "감성 화보만 나열하고 원단 혼용률·실측 치수표·모델 스펙 누락",
+        "과도한 둥근 모서리(rounded-3xl)와 파스텔 그라데이션으로 하이엔드 무드 훼손",
+        "한글 어절이 중간에 끊기는 줄바꿈(word-break: keep-all 미적용)"
+      ]
+    },
+    {
+      "id": "pet_care_lifestyle",
+      "name_ko": "반려동물 케어 · 프리미엄 펫푸드 · 동물의료",
+      "parent_genre": "d2c-commerce",
+      "keywords": [
+        "반려동물", "반려견", "반려묘", "강아지", "고양이", "펫", "펫푸드", "사료",
+        "간식", "동물병원", "펫케어", "펫호텔", "펫용품", "산책", "영양제",
+        "pet", "dog", "cat", "petfood", "veterinary", "petcare"
+      ],
+      "recommended_style_id": 3,
+      "dials": {
+        "variance": 6,
+        "motion": 4,
+        "density": 5,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "성분 안전성·체중별 급여량 표의 명료한 판독이 핵심이므로 블러 없는 따뜻한 오트/스프루스 대비를 유지한다."
+      },
+      "tokens": {
+        "background": "#F6F8F4",
+        "surface": "#FDFEFB",
+        "surface_subtle": "#E9EFE5",
+        "foreground": "#1C241E",
+        "muted_foreground": "#4C5B50",
+        "primary": "#215750",
+        "on_primary": "#F6FBFA",
+        "secondary": "#E2EEEB",
+        "on_secondary": "#18413C",
+        "accent": "#82491B",
+        "on_accent": "#FCF8F4",
+        "border": "#CEDAD1",
+        "ring": "#215750",
+        "success": "#216345",
+        "warning": "#8B510E",
+        "destructive": "#AC2929"
+      },
+      "typography": {
+        "heading_ko": "SUIT Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Bricolage Grotesque",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Bricolage Grotesque', 'SUIT Variable', sans-serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.24,
+        "heading_tracking": "-0.02em",
+        "body_line_height": 1.7
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "반려동물 친화 실사 + 핵심 영양/케어 약속",
+            "content_recipe": "자연스러운 반려견/반려묘·제품 동반 컷과 원재료 기준 한 문장, 맞춤 탐색 CTA."
+          },
+          {
+            "slot": "ingredient-transparency",
+            "role": "휴먼그레이드 원재료·등록성분량 공개",
+            "content_recipe": "원육 함량·조단백/조지방/칼로리·무첨가 기준을 명확한 표로 제시."
+          },
+          {
+            "slot": "feeding-guide",
+            "role": "체중·연령별 급여량 & 알갱이 크기 도식",
+            "content_recipe": "체중 구간별 1일 급여량 표와 실제 키블 크기(mm) 실측 SVG."
+          },
+          {
+            "slot": "vet-formulation",
+            "role": "수의영양학 설계 근거 및 안전 검사",
+            "content_recipe": "AAFCO/FEDIAF 기준 충족 여부와 제조시설 위생 검증 항목."
+          },
+          {
+            "slot": "guardian-reviews",
+            "role": "견종/묘종·나이·기호성 태그가 붙은 보호자 후기",
+            "content_recipe": "실제 급여 기간과 아이 특징이 적힌 신뢰 후기."
+          },
+          {
+            "slot": "trial-buy",
+            "role": "소포장 체험팩·정기배송 구매 블록",
+            "content_recipe": "기호성 테스트용 소포장 옵션과 유통기한/교환 정책."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-pet-hero",
+            "role": "대표 제품·반려동물 컷 + 핵심 기준 1문장",
+            "content_recipe": "보호자가 즉시 안심하는 원재료 기준과 실물 컷."
+          },
+          {
+            "slot": "02-guardian-worry",
+            "role": "알레르기·눈물·소화 등 보호자 고민 진단",
+            "content_recipe": "구체적 급여 고민과 원료 설계 대응 연결."
+          },
+          {
+            "slot": "03-nutrition-table",
+            "role": "전성분·등록성분량·원산지 완전 공개표",
+            "content_recipe": "단일 단백질 여부와 영양 성분 수치(tabular-nums)."
+          },
+          {
+            "slot": "04-kibble-texture",
+            "role": "알갱이 크기(mm)·경도·수분감 근접 컷",
+            "content_recipe": "소형견/노령견 치아에 맞는지 판단할 수 있는 실측 사진."
+          },
+          {
+            "slot": "05-feeding-chart",
+            "role": "체중별 급여량표 & 사료 교체 7일 가이드",
+            "content_recipe": "기존 사료 혼합 비율을 4단계 도식으로 시각화."
+          },
+          {
+            "slot": "06-facility-safety",
+            "role": "제조 환경·품질 검사·신선 포장 디테일",
+            "content_recipe": "지퍼백/질소충전 등 산패 방지 포장 설명."
+          },
+          {
+            "slot": "07-legal-delivery",
+            "role": "사료관리법 표시사항·보관법·배송 안내",
+            "content_recipe": "성분등록번호·제조원·유통기한·섭취 주의사항."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "자연광 반려동물 라이프스타일 + 원물/키블 매크로 촬영 + 급여량/크기 실측 SVG",
+        "hybrid_preset": "d2c-product-studio",
+        "craft_cli": "designcraft-cli 모바일 보드 + vectorcraft-cli 키블 실측·급여 도표",
+        "photography_tone": "따뜻하고 청결한 오트·스프루스 톤, 과도한 만화 발바닥 패턴 금지"
+      },
+      "anti_patterns": [
+        "유치한 발바닥·뼈다귀 클립아트 도배로 프리미엄 신뢰도 저하",
+        "전성분·칼로리·알갱이 실측 크기 누락",
+        "수의학적 근거 없이 '알레르기 완치·관절 치료' 같은 의약품 표현 사용"
+      ]
+    },
+    {
+      "id": "industrial_manufacturing_esg",
+      "name_ko": "제조 · 모빌리티 · B2B 장비 · 친환경/ESG 기업 웹",
+      "parent_genre": "b2b-saas",
+      "keywords": [
+        "제조", "모빌리티", "로봇", "로보틱스", "반도체", "배터리", "에너지", "esg",
+        "친환경", "스마트팩토리", "하드웨어", "장비", "산업", "자동차", "드론", "기업 웹",
+        "industrial", "manufacturing", "mobility", "robotics", "hardware", "esg", "energy"
+      ],
+      "recommended_style_id": 5,
+      "dials": {
+        "variance": 5,
+        "motion": 4,
+        "density": 7,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "기술 사양표와 다크 그래파이트 표면(density=7)의 대비 안정성을 위해 블러/네온 글로우를 금지하고 1px 정밀 라인을 쓴다."
+      },
+      "tokens": {
+        "background": "#14191D",
+        "surface": "#1C2329",
+        "surface_subtle": "#242D35",
+        "foreground": "#ECF1F4",
+        "muted_foreground": "#A4B2BD",
+        "primary": "#4CC38A",
+        "on_primary": "#0B1E15",
+        "secondary": "#28343E",
+        "on_secondary": "#E5EDF2",
+        "accent": "#E0A43B",
+        "on_accent": "#1B1406",
+        "border": "#34414D",
+        "ring": "#4CC38A",
+        "success": "#4CC38A",
+        "warning": "#E0A43B",
+        "destructive": "#F06464"
+      },
+      "typography": {
+        "heading_ko": "Wanted Sans Variable",
+        "body_ko": "IBM Plex Sans KR",
+        "display_en": "Space Grotesk",
+        "mono": "JetBrains Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Space Grotesk', 'Wanted Sans Variable', sans-serif",
+        "font_family_body": "'IBM Plex Sans KR', 'Pretendard Variable', sans-serif",
+        "font_family_mono": "'JetBrains Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.18,
+        "heading_tracking": "-0.025em",
+        "body_line_height": 1.65
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "정지 하드웨어/장비 키비주얼 + 핵심 공학 지표 1줄",
+            "content_recipe": "무광 메탈/장비 스튜디오 컷과 정격 성능·효율 1문장, 사양서/문의 CTA."
+          },
+          {
+            "slot": "system-architecture",
+            "role": "시스템 아키텍처·에너지 흐름 SVG 도식",
+            "content_recipe": "입력-제어-출력-회수 구조를 5~6노드 엔지니어링 블록 다이어그램으로 시각화."
+          },
+          {
+            "slot": "spec-sheet",
+            "role": "정밀 기술 사양(Spec Sheet) 비교 표",
+            "content_recipe": "모델별 출력·치수·무게·작동 온도·인증 규격을 JetBrains Mono tabular-nums로 정렬."
+          },
+          {
+            "slot": "esg-impact",
+            "role": "측정 기준이 명시된 탄소 저감·ESG 데이터",
+            "content_recipe": "LCA 산정 기준·인증 연도가 함께 적힌 정량 감축 지표와 검증 리포트 링크."
+          },
+          {
+            "slot": "field-deployment",
+            "role": "현장 적용 산업군 & 납품 레퍼런스",
+            "content_recipe": "실제 설치 환경 사진과 산업별 해결 과제(3열 아이콘 카드 대신 케이스 행 구성)."
+          },
+          {
+            "slot": "rfq-cta",
+            "role": "기술 자료 다운로드 & B2B 견적/도입 문의",
+            "content_recipe": "데이터시트·인증서 요청 및 프로젝트 사양 입력 문의 진입."
+          }
+        ],
+        "detail_page_kr": []
+      },
+      "visual_asset_recipe": {
+        "primary_source": "무광 메탈·정밀 하드웨어 스튜디오 오브제(b2b-tech-object) + 공학 블록 다이어그램 SVG",
+        "hybrid_preset": "b2b-tech-object",
+        "craft_cli": "photocraft-cli 다크 암부 계조 보정 + designcraft-cli 다크 테크 보드(web_thumb_1200x900)",
+        "photography_tone": "무광 티타늄·그래파이트 암부 스튜디오 림라이트, 보라/파랑 네온 AI 발광 전면 금지"
+      },
+      "anti_patterns": [
+        "거의 검은 배경(#0B0B0B) + 보라/인디고(#6366F1/#8B5CF6) 또는 형광 네온 글로우 AI 클리셰 사용",
+        "구체적 기술 사양(스펙·인증·측정 조건) 없이 '미래를 혁신하는 친환경' 추상 슬로건만 채우기",
+        "다크 배경 위 저대비 회색 본문으로 스펙표 판독 불가하게 만들기"
+      ]
+    },
+    {
+      "id": "cultural_exhibition_publishing",
+      "name_ko": "전시 · 문화예술 · 출판 · 브랜드 캠페인",
+      "parent_genre": "studio-creative",
+      "keywords": [
+        "전시", "전시회", "미술관", "갤러리", "박물관", "문화예술", "출판", "도서",
+        "매거진", "포스터", "페스티벌", "공연", "캠페인", "아카이브", "비엔날레",
+        "exhibition", "museum", "gallery", "publishing", "editorial", "festival", "culture"
+      ],
+      "recommended_style_id": 6,
+      "dials": {
+        "variance": 9,
+        "motion": 6,
+        "density": 4,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "인쇄 포스터의 조형 긴장감과 아카이브 가독성을 유지하기 위해 글래스 효과를 끄고 대담한 타이포 그리드와 절제된 2D 모션을 쓴다."
+      },
+      "tokens": {
+        "background": "#F5F5F2",
+        "surface": "#FCFCFA",
+        "surface_subtle": "#E8E8E2",
+        "foreground": "#141926",
+        "muted_foreground": "#4B5263",
+        "primary": "#18284D",
+        "on_primary": "#F7F8FC",
+        "secondary": "#E4E7F0",
+        "on_secondary": "#18284D",
+        "accent": "#A3221B",
+        "on_accent": "#FDF7F6",
+        "border": "#CECFD8",
+        "ring": "#18284D",
+        "success": "#1E5E43",
+        "warning": "#8A510E",
+        "destructive": "#A3221B"
+      },
+      "typography": {
+        "heading_ko": "Noto Serif KR",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Fraunces",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Fraunces', 'Noto Serif KR', Georgia, serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.2,
+        "heading_tracking": "-0.025em",
+        "body_line_height": 1.74
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "poster-hero",
+            "role": "전시/출판 포스터 타이포 + 일정·장소 고정",
+            "content_recipe": "타이포 자체가 시각 중심이 되는 비대칭 포스터 구도와 전시 기간·장소·예매 CTA."
+          },
+          {
+            "slot": "curatorial-note",
+            "role": "기획 의도(Curatorial Statement) 에디토리얼",
+            "content_recipe": "넓은 여백의 2단 편집문으로 전시/도서의 핵심 질문을 제시."
+          },
+          {
+            "slot": "program-timetable",
+            "role": "섹션 구성·연계 프로그램 일정표",
+            "content_recipe": "날짜·시간·연사/작가·장소를 신문/목록형 정갈한 행 리스트로 구성."
+          },
+          {
+            "slot": "works-archive",
+            "role": "참여 작가·주요 출품작 비대칭 갤러리",
+            "content_recipe": "작품 캡션(작가·제목·연도·매체·크기)을 정확히 동반한 비대칭 그리드."
+          },
+          {
+            "slot": "visitor-info",
+            "role": "관람 안내·티켓·접근성·도슨트 정보",
+            "content_recipe": "휴관일·관람료·오시는 길·휠체어/음성가이드 안내 및 예매 버튼."
+          }
+        ],
+        "detail_page_kr": []
+      },
+      "visual_asset_recipe": {
+        "primary_source": "대담한 타이포그래피·기하학 벡터 그래픽 + 실제 작품/전시장 도록 사진 + 절제된 2D 키네틱 모션(#7 옵션)",
+        "hybrid_preset": "editorial-brand",
+        "craft_cli": "vectorcraft-cli 기하 포스터/도면 + designcraft-cli 아카이브 보드",
+        "photography_tone": "아카이브 종이·프러시안 블루·인주 레드 대비, 작품 원색 왜곡 금지"
+      },
+      "anti_patterns": [
+        "전시 기간·휴관일·장소·예매 링크를 예술적 연출 뒤에 숨겨 탐색 실패 유발",
+        "모든 섹션에 불필요한 01/02/03 번호·ALL-CAPS 아이브로우·→ 화살표를 템플릿처럼 반복",
+        "작품 이미지 위에 텍스트를 덮어 원작을 훼손하거나 저작권 크레딧 누락"
+      ]
+    },
+    {
+      "id": "ecommerce_longform_detail",
+      "name_ko": "D2C 커머스 · 와디즈형 초장문 설득 상세페이지 (860~1920px)",
+      "parent_genre": "d2c-commerce",
+      "keywords": [
+        "상세페이지", "와디즈", "크라우드펀딩", "펀딩", "스마트스토어", "쿠팡", "자사몰",
+        "이커머스", "커머스", "장문", "설득", "전환", "d2c", "생활가전", "리빙용품",
+        "ecommerce", "longform", "wadiz", "crowdfunding", "detail page", "product page"
+      ],
+      "recommended_style_id": 3,
+      "dials": {
+        "variance": 6,
+        "motion": 2,
+        "density": 6,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "860~1920px 세로 이미지/HTML 장문 상세페이지에서는 정적 판독성과 스크롤 리듬이 최우선이므로 블러와 과장 애니메이션을 끈다."
+      },
+      "tokens": {
+        "background": "#F9FAFB",
+        "surface": "#FEFFFF",
+        "surface_subtle": "#EDF1F5",
+        "foreground": "#131D29",
+        "muted_foreground": "#4C5868",
+        "primary": "#163A5F",
+        "on_primary": "#F7FAFD",
+        "secondary": "#E4EDF6",
+        "on_secondary": "#112D4A",
+        "accent": "#B3242A",
+        "on_accent": "#FDF7F7",
+        "border": "#D1DAE3",
+        "ring": "#163A5F",
+        "success": "#176342",
+        "warning": "#8D500C",
+        "destructive": "#B3242A"
+      },
+      "typography": {
+        "heading_ko": "Wanted Sans Variable",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Plus Jakarta Sans",
+        "mono": "JetBrains Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Wanted Sans Variable', 'Plus Jakarta Sans', sans-serif",
+        "font_family_body": "'Pretendard Variable', sans-serif",
+        "font_family_mono": "'JetBrains Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.22,
+        "heading_tracking": "-0.03em",
+        "body_line_height": 1.68
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "hero",
+            "role": "3초 가치 선언 + 제품 핵심 컷 + 옵션/구매 진입",
+            "content_recipe": "기존 불편을 해결하는 1문장 훅, 고해상도 실물 컷, 단일 행동 CTA."
+          },
+          {
+            "slot": "problem-agitation",
+            "role": "기존 제품 불편 Before/After 실증 비교",
+            "content_recipe": "동일 조건 비교 사진과 체크 비교표(3열 아이콘 카드 금지)."
+          },
+          {
+            "slot": "mechanism-proof",
+            "role": "핵심 구조·소재 단면 도식 + 시험 근거",
+            "content_recipe": "왜 다른지 설명하는 4~6요소 SVG 구조도와 시험성적·인증 조건."
+          },
+          {
+            "slot": "usage-scenarios",
+            "role": "실제 사용 환경 3장면 에디토리얼",
+            "content_recipe": "크기 변화가 있는 세로 리듬으로 일상 속 사용 장면을 보여줌."
+          },
+          {
+            "slot": "spec-reward-table",
+            "role": "옵션·구성품·치수 스펙 & 가격 비교표",
+            "content_recipe": "구성별 정가/혜택가, 실측 치수·무게, 보증/교환 조건을 표로 정리."
+          },
+          {
+            "slot": "reviews-faq",
+            "role": "사전 체험단/실구매 후기 + 구매 전 필수 FAQ",
+            "content_recipe": "집계 기준이 명시된 후기와 배송·A/S·주의사항 Q&A."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-scroll-stopper",
+            "role": "첫 화면 훅(문제 제기 + 해결 1컷)",
+            "content_recipe": "모바일 첫 화면에서 제품 정체와 핵심 이득이 3초 내 읽히는 구성."
+          },
+          {
+            "slot": "02-pain-point",
+            "role": "기존 제품의 3가지 불편 실사 비교",
+            "content_recipe": "과장 없는 실제 불편 상황 대비 표."
+          },
+          {
+            "slot": "03-core-usp-1",
+            "role": "핵심 기술/소재 1 — 구조 도식 + 실측 증거",
+            "content_recipe": "내부 구조 SVG 분해도와 측정 조건이 적힌 실측 수치."
+          },
+          {
+            "slot": "04-core-usp-2",
+            "role": "핵심 기술/사용성 2 — Before/After 동일 구도",
+            "content_recipe": "동일 조명·동일 각도 비교 컷으로 조작 의심 차단."
+          },
+          {
+            "slot": "05-comparison-matrix",
+            "role": "자사 vs 일반 제품 항목별 비교표",
+            "content_recipe": "객관적 스펙(무게·소재·인증·A/S) 5~6행 비교."
+          },
+          {
+            "slot": "06-lifestyle-proof",
+            "role": "실사용 장면 & 디테일 마감 클로즈업",
+            "content_recipe": "손에 쥔 크기감·마감 품질·휴대성 근접 사진."
+          },
+          {
+            "slot": "07-reviews-certs",
+            "role": "인증·시험성적서 + 체험단/구매자 후기",
+            "content_recipe": "KC/시험기관 인증번호와 출처가 명확한 후기."
+          },
+          {
+            "slot": "08-spec-components",
+            "role": "패키지 구성품·실측 치수 도식·옵션 가이드",
+            "content_recipe": "mm/g 단위 치수 도식과 색상/사이즈별 선택표."
+          },
+          {
+            "slot": "09-faq-policy",
+            "role": "자주 묻는 질문·배송 일정·A/S 및 법정 고시",
+            "content_recipe": "반품/교환/보증 기준과 전자상거래 상품정보제공고시."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "제품 실사·동일 구도 Before/After + 고가독성 구조 분해도 SVG + 스펙/비교 HTML 표",
+        "hybrid_preset": "d2c-product-studio",
+        "craft_cli": "designcraft-cli 세로 스토리보드(storyboard_1920) + photocraft-cli 컷 간 색온도 통일",
+        "photography_tone": "명쾌한 상업 스튜디오 라이트, 고대비 트러스트 네이비+액션 크림슨 포인트"
+      },
+      "anti_patterns": [
+        "10,000px 이상을 통이미지 1장으로 구워 모바일에서 글자가 깨지고 느려지게 만들기",
+        "근거 없는 '누적 1위·만족도 99.8%·★★★★★' 배지를 상단에 도배하기",
+        "제품 피사체 위에 긴 본문 텍스트를 그대로 겹쳐 가독성과 제품 디테일을 둘 다 망치기"
+      ]
+    },
+    {
+      "id": "package_label_flat_print",
+      "name_ko": "평면 패키지 · 파우치 · 보틀 라벨 · 단상자 전개도",
+      "parent_genre": "package-print",
+      "keywords": [
+        "패키지", "라벨", "파우치", "단상자", "박스", "전개도", "칼선", "인쇄",
+        "스티커", "보틀", "병 라벨", "슬리브", "화장품 패키지", "식품 패키지", "cmyk",
+        "package", "packaging", "label", "pouch", "dieline", "print", "box", "bottle"
+      ],
+      "recommended_style_id": 4,
+      "dials": {
+        "variance": 6,
+        "motion": 1,
+        "density": 6,
+        "glass_blur_allowed": false,
+        "conflict_guard_note": "인쇄 프리프레스(PDF/X-4·CMYK·TAC<=300%·6pt 이상) 규격이므로 화면용 모션·블러·투명도 남용을 전면 금지한다."
+      },
+      "tokens": {
+        "background": "#F2F1EC",
+        "surface": "#FAF9F5",
+        "surface_subtle": "#E5E3DA",
+        "foreground": "#1A201D",
+        "muted_foreground": "#4E5752",
+        "primary": "#1E2622",
+        "on_primary": "#F8F7F2",
+        "secondary": "#E3E2D9",
+        "on_secondary": "#1A201D",
+        "accent": "#1F5444",
+        "on_accent": "#F6FAF8",
+        "border": "#C9C8BD",
+        "ring": "#1F5444",
+        "success": "#1F5444",
+        "warning": "#874F0F",
+        "destructive": "#A32724"
+      },
+      "typography": {
+        "heading_ko": "IBM Plex Sans KR",
+        "body_ko": "Pretendard Variable",
+        "display_en": "Instrument Serif",
+        "mono": "IBM Plex Mono",
+        "license": "SIL OFL 1.1",
+        "font_family_heading": "'Instrument Serif', 'IBM Plex Sans KR', serif",
+        "font_family_body": "'Pretendard Variable', 'IBM Plex Sans KR', sans-serif",
+        "font_family_mono": "'IBM Plex Mono', monospace",
+        "word_break": "keep-all",
+        "heading_line_height": 1.25,
+        "heading_tracking": "-0.015em",
+        "body_line_height": 1.58
+      },
+      "section_sequence": {
+        "web_landing": [
+          {
+            "slot": "dieline-structure",
+            "role": "1:1 칼선·접힘·도련(3mm)·안전여백(4mm) 레이어 고정",
+            "content_recipe": "`dieline`·`fold`·`art`·`barcode` 4레이어 분리 및 별색 오버프린트 지정."
+          },
+          {
+            "slot": "front-face",
+            "role": "전면(Front) 브랜드·제품명·핵심 스펙 위계",
+            "content_recipe": "매대 1.5m 거리에서도 읽히는 브랜드 → 제품명 → 용량/핵심 원료 3단 위계."
+          },
+          {
+            "slot": "side-panels",
+            "role": "측면(Side) 스토리·사용법·아이콘 도해",
+            "content_recipe": "사용 순서 3~4단계 벡터 도식과 간결한 브랜드 소개."
+          },
+          {
+            "slot": "back-legal",
+            "role": "후면(Back) 성분표·법정 고시·바코드 조용영역",
+            "content_recipe": "K100 본문 6~8pt 이상, 분리배출 마크, 바코드 조용영역 침범 0."
+          },
+          {
+            "slot": "prepress-board",
+            "role": "제출용 패키지 목업 보드 + 프리프레스 게이트 리포트",
+            "content_recipe": "전개도 평면 + 적용 목업 + 용지 평량(g/m²)·후가공(박/형압) 스펙 시트."
+          }
+        ],
+        "detail_page_kr": [
+          {
+            "slot": "01-hero-mockup",
+            "role": "패키지 적용 대표 목업 1:1 / 1920 커버",
+            "content_recipe": "실물 용지 질감과 전면 타이포가 선명한 대표 컷."
+          },
+          {
+            "slot": "02-brand-concept",
+            "role": "패키지 콘셉트·컬러(CMYK/별색)·용지 스펙",
+            "content_recipe": "종이 평량·무광 코팅·별색/후가공 의도 요약."
+          },
+          {
+            "slot": "03-front-closeup",
+            "role": "전면 타이포 위계 및 2색 삽화 디테일",
+            "content_recipe": "브랜드 로고·제품명·핵심 아이콘의 여백 비율 강조."
+          },
+          {
+            "slot": "04-back-info-architecture",
+            "role": "후면 정보 설계(성분표·사용법·바코드)",
+            "content_recipe": "읽기 편하게 정돈된 법정 고시 및 바코드 안전 구역."
+          },
+          {
+            "slot": "05-flat-dieline",
+            "role": "전개도 평면 + 칼선/도련(3mm)/안전여백(4mm) 표시",
+            "content_recipe": "실제 인쇄 제작 가능성을 증명하는 mm 치수 전개도."
+          },
+          {
+            "slot": "06-lineup-variation",
+            "role": "시리즈 확장(맛/향/용량별 컬러 코드) 2~3종",
+            "content_recipe": "시리즈 확장성과 매대 진열 시 통일감 증명."
+          },
+          {
+            "slot": "07-print-readiness",
+            "role": "인쇄 사양 요약(CMYK · 아웃라인 · PDF/X-4)",
+            "content_recipe": "우승 시 즉시 발주 가능한 네이티브 CMYK·아웃라인 납품 규격 안내."
+          }
+        ]
+      },
+      "visual_asset_recipe": {
+        "primary_source": "vectorcraft-cli 네이티브 CMYK 벡터 조판 + 텍스트 없는 2~3도 보태니컬/기하 삽화(vtracer SVG) + designcraft-cli 패키지 보드",
+        "hybrid_preset": "package-material",
+        "craft_cli": "vectorcraft-cli(CMYK·별색 칼선·K100 오버프린트·텍스트 아웃라인) + designcraft-cli(PDF/X-4·package_board)",
+        "photography_tone": "비코팅 코튼지·무광 라벨·자연 그림자 목업(화면용 RGB 네온 금지)"
+      },
+      "anti_patterns": [
+        "도련(3mm) 없이 칼선 딱 맞게 배경을 끝내 재단 시 흰 테두리 사고 유발",
+        "6~10pt 검정 성분표 텍스트를 4도 리치블랙으로 출력해 핀 어긋남(번짐) 발생(반드시 K100)",
+        "AI가 생성한 깨진 글자·가짜 바코드를 라벨 이미지에 그대로 납품하기"
+      ]
+    }
+  ]
+}

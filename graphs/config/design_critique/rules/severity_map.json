@@ -7,6 +7,7 @@
     "LOW": "minor",
     "fail": "blocker",
     "warn": "major",
+    "warning": "minor",
     "info": "minor",
     "blocker": "blocker",
     "major": "major",

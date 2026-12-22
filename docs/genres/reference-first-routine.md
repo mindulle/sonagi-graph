@@ -11,6 +11,8 @@ description: >
 상업 장르 4종(`b2b-saas`, `d2c-commerce`, `package-print`, `studio-creative`)은
 모두 이 루틴으로 들어간다. 장르별 차이는 `docs/genres/<장르>.md`와
 `graphs/config/genres/<장르>.json`에 있고, **순서는 같다.**
+콘테스트 실전 1페이지 7단계 직선 SOP·플랫폼별 AI 고지/비AI Opt-Out 템플릿은
+[`docs/CONTEST_PLAYBOOK.md`](../CONTEST_PLAYBOOK.md) §0·§2.1을 함께 본다.
 
 ```
 ① 레퍼런스 수집 ─▶ ② 디자인 컨트랙트 고정 ─▶ ③ 직접 구현(HTML/CSS/SVG)
@@ -63,7 +65,11 @@ report["shortfall"]    # 못 채운 역할과 이유 — 억지로 메우지 않
 
 ### opendevbrowser
 
-`opendevbrowser` 스킬을 로드해 실서비스 화면을 수집한다. 수집 시 반드시 남긴다:
+`opendevbrowser` 스킬을 로드해 실서비스 화면을 수집한다. 헤드리스 서버에서
+`inspiredesign harvest`를 돌릴 때는 `DISPLAY=:99` + `--browser-mode managed`로
+**명시 `--url` 4~5개**와 **구체적 제품·섹션 키워드 브리프**를 넣고, JSON 요약만
+믿지 말고 `visual-evidence/<id>/viewport.png`를 직접 확인한다
+(세부 주의사항은 [`docs/CONTEST_PLAYBOOK.md`](../CONTEST_PLAYBOOK.md) §0). 수집 시 반드시 남긴다:
 
 - **출처 URL과 캡처 시각**
 - **무엇을 참고했는지**(레이아웃·타이포·색·상호작용 중 어느 축인지)
@@ -92,8 +98,18 @@ report["shortfall"]    # 못 채운 역할과 이유 — 억지로 메우지 않
 }
 ```
 
-색은 브랜드 토큰(`brand.design_palette` / `sonagi-assets` SSOT)에서 가져온다.
+색은 브랜드 토큰(`brand.design_palette` / `sonagi-assets` SSOT) 또는 한국형 15개 업종
+도메인 시드(`graphs/config/genres/domain_seeds_kr.json`)에서 가져온다.
 임의 hex를 발명하지 않는다. 컨트랙트에 적은 역할 이름만 구현에서 쓴다.
+
+```bash
+# 업종별 16 HEX(WCAG AA) + 상업 무료 한글 서체 + 2-패스 자가 반박 블록 생성
+python3 -m graphs.adapters.domain_seeds --query "프리미엄 스페셜티 커피 로스터리 상세페이지"
+```
+
+구현에 들어가기 전에 `CONTRACT.md`에 **2-패스 자가 반박(2-Pass Self-Rebuttal) 5줄**을
+반드시 채워 AI 기본 톤(`#F4F1EA`+`#D97757` 테라코타, 다크 보라/인디고 네온)과
+템플릿 크롬 남발을 차단한다([`docs/CONTEST_PLAYBOOK.md`](../CONTEST_PLAYBOOK.md) §0).
 
 ### 표면·SVG 계약을 컨트랙트에 함께 적는다 (#151)
 
