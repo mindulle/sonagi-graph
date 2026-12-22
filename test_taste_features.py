@@ -337,10 +337,17 @@ def test_dark_ground_with_thin_ink_boundary_stays_line_art():
     assert features.classify_artwork_metrics(inverse_etching) == "line_art"
 
 
+def _safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 @pytest.mark.skipif(
-    not Path(
-        "/home/ubuntu/sonagi-assets/test_data/golden/illustrations/plate-raster.jpg"
-    ).is_file(),
+    not _safe_is_file(
+        Path("/home/ubuntu/sonagi-assets/test_data/golden/illustrations/plate-raster.jpg")
+    ),
     reason="sonagi-assets golden 미마운트",
 )
 def test_golden_plate_raster_stays_line_art_after_dark_guard():
