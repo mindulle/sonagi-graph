@@ -604,8 +604,15 @@ _ASSETS_GOLDEN = Path(
 )
 
 
+def _safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 @pytest.mark.skipif(
-    not _ASSETS_GOLDEN.is_file(), reason="sonagi-assets golden 미마운트"
+    not _safe_is_file(_ASSETS_GOLDEN), reason="sonagi-assets golden 미마운트"
 )
 def test_plate_raster_golden_classifies_as_line_art():
     """sonagi-assets 골든 plate-raster.jpg → line_art (자산 분류기와 동일)."""
