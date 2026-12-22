@@ -4,10 +4,60 @@
 `routines/contest-entry.md`, 렌더 경로는 `docs/REMOTE_RENDER.md`를 본다.
 보드·커버·배너 포장은 [`docs/MOCKUP_PACKAGING.md`](MOCKUP_PACKAGING.md),
 표면 계약·2.5단계 소재는 [`docs/DESIGN_PIPELINE.md`](DESIGN_PIPELINE.md),
+레퍼런스-퍼스트 공통 절차는 [`docs/genres/reference-first-routine.md`](genres/reference-first-routine.md),
 라이브 감사는 [`docs/LIVE_DESIGN_AUDIT.md`](LIVE_DESIGN_AUDIT.md)가 정본이다.
 
 > 플랫폼 약관은 바뀐다. 제출 직전에 콘테스트 브리프와 플랫폼 고객센터의 최신
 > 안내를 다시 읽는다. 이 문서는 그때 확인할 항목을 고정한다.
+
+## 0. 1페이지 7단계 직선 콘테스트 SOP (#176)
+
+16개 LangGraph 그래프와 전체 스킬을 콘테스트 중에 다 열지 않는다. 실전에서는
+**현역 그래프 2개(+선택 1개)와 핵심 스킬 5개만** 쓰고, 나머지 13개 도메인·인프라
+그래프는 동결·무시한다.
+
+- **현역 핵심 그래프 (2개 + 선택 1개)**
+  1. `entry_pack` (`spec.fidelity="wireframe"` 흑백 3안 구조 브레이크 및 `print` 엔트리 검증용; 웹 최종 시안을 고정 SVG 스킨으로 뽑지 않음)
+  2. `design_critique` (규칙 층 `landing`+`slop`+`client_bespoke` + A/B 무점수 4축 자리 교환 재검 + `zoom_patches.py` 확대 크롭)
+  - *(선택)* `copywriting_craft` — 브리프 카피 클리셰 제거가 필요할 때만
+- **콘테스트 중 동결·무시 그래프 (13개)**: `error_triage`, `market_intelligence`, `design_ops`, `design_token_sync`, `video_ops`, `editorial_verification`, `visual_consistency`, `motion_audit`(모션 콘테스트 제외), `knowledge_harvester`, `source_verification`, `taste_distill`, `fact_verification`, `scene3d_craft`(3D 콘테스트 제외).
+- **현역 핵심 스킬 (5개)**: `sonagi-contest-sprint` · `opendevbrowser-design-agent` · `sonagi-ui-ops` · `mindulle-figma-standard` · `sonagi-print-ops`(인쇄 트랙 한정).
+
+| 단계 | 목표 (권장 시간) | 단일 도구 / 명령 | 산출물 & 통과 게이트 |
+| --- | --- | --- | --- |
+| **1. Brief Intake** | 사실·제약·금지·장르 고정 (10분 하드스톱) | `sonagi-contest-sprint` (`intake.md`) + `genres.check_brief()` | 5칸 인테이크 + 장르 1종(`b2b-saas`/`d2c-commerce`/`package-print`/`studio-creative`) + AI 허용 여부 Go/No-Go |
+| **2. Reference Harvest** | 경쟁·유사 실서비스 구조 근거 확보 (15분) | `DISPLAY=:99 npx opendevbrowser inspiredesign harvest --browser-mode managed` (명시 `--url` 4~5개 + 구체 제품 키워드 브리프) | `ready=true`, `ranked-references.json`, `visual-evidence/*/viewport.png` 직접 육안 확인 → 차용 3줄 / 배제 3줄 |
+| **3. Wireframe 3-Way** | 색·카피 전 구조 3안 비교·잠금 (10분) | `graphs/adapters/wireframes.py` 또는 `entry_pack` (`spec.fidelity="wireframe"`) | 1200×900 흑백 3안 SVG(IoU < 0.55, SHA-256 지문 잠금) → **사람이 1안 선택·잠금** |
+| **4. Domain Seed + 2-Pass Self-Rebuttal Contract** | 업종 토큰·한글 서체·카피·안티슬롭 확정 (20분) | `python3 -m graphs.adapters.domain_seeds --query "<브리프>"` → `CONTRACT.md` | 16 HEX(WCAG AA ≥ 4.5:1) + 상업 무료 서체 + `surface_scope="client-bespoke"` + **2-패스 자가 반박 5줄** 완료 |
+| **5. Bespoke Build + Hybrid Visual** | 직접 구현 + 빈 사진 슬롯만 실사 보강 (2~4시간) | **Track A(웹/상세)**: HTML/CSS/SVG 섹션 분할 구현(1440/768/390) + AI 허용 시 `visual_hybrid.py` 1~3컷<br>**Track B(패키지/인쇄)**: `vectorcraft-cli`·`designcraft-cli` 네이티브 CMYK·별색 칼선 | 반응형 실구현물 + 3뷰포트 캡처 / 또는 `dieline`·`fold`·`art`·`barcode` 레이어 분리 전개도 |
+| **6. Crop Critique Gate** | 결정론 결함 차단 + 확대 크롭 비평 (20분) | `scripts/live_design_audit.py --fail-on-gate` → `zoom_patches.py` → `design_critique` (`slop.json` + `client_bespoke.json` + A/B 4축 자리 교환 재검) | `blocker 0건` + 안티슬롭 경고 점검 + 확대 크롭 3장 육안 확인 + 하우스·연락처 누출 0건 |
+| **7. Contest Board & Winner Source Handoff** | 제출 보드 포장(20분) + 우승 시 편집 원본 납품(1시간) | **출품**: `scripts/mockup_pack.py` (`loud_cover_1200x1200` + `storyboard_1920`)<br>**우승 납품**: Track A(`html.to.design` → `figma-console` → `.fig`) / Track B(Craft CLI 네이티브 CMYK·별색·아웃라인 PDF/X-4 + `.ai` → 10분 분판 검수) | 픽셀·DOM 게이트 통과 PNG 보드 + 동결 `manifest.json` / 우승 후 편집 원본 `.zip` |
+
+### Step 2 실전 주의사항 (`opendevbrowser inspiredesign harvest` Caveats)
+
+ARM64 헤드리스 호스트에서 `inspiredesign harvest`를 돌릴 때 아래 4가지를 반드시 지킨다:
+
+1. **`DISPLAY=:99` 명시**: 기본 셸에 `DISPLAY`가 비어 있으므로 `DISPLAY=:99`를 붙여 `--browser-mode managed`로 실행한다(Chrome 확장 연결 없이 18~24초 내 완료).
+2. **명시 URL 4~5개 입력 (`--url`)**: 쿠키/동의 모달이 뜨는 사이트는 `cookie_or_consent_modal`로 자동 탈락한다. 최소 3개 채택을 확보하려면 URL을 4~5개 함께 넣는다.
+3. **구체적 제품·섹션 키워드 브리프**: `"Evaluate B2B SaaS layout..."` 같은 추상 메타 문장은 `off_brief_reference`(`ready=false`)로 차단된다. 실제 업종·제품 기능·핵심 섹션 키워드를 넣는다.
+4. **JSON 요약만 믿지 말고 `viewport.png`를 직접 확인**: `ranked-references.json` 요약 필드에 상단 DOM 텍스트가 잘려 들어갈 수 있으며, 캡처 해상도는 `780×493` 축소 뷰포트 1장이다. 시각 판단은 `visual-evidence/<id>/viewport.png`를 직접 보고, 세밀한 1440px 리듬은 `live_design_audit.py`나 `opendevbrowser screenshot`으로 보강한다.
+
+### Step 4 필수 게이트 — 2-패스 자가 반박 (`CONTRACT.md` 5줄 블록)
+
+코드를 1줄이라도 쓰기 전에 `python3 -m graphs.adapters.domain_seeds --query "<브리프>"`로
+업종 시드(`graphs/config/genres/domain_seeds_kr.json`)를 뽑고, 아래 **5줄 자가 반박 블록**을
+`CONTRACT.md`에 채워 고정한다:
+
+```markdown
+### 2-Pass Self-Rebuttal (구현 전 필수 5줄)
+1. **Pass 1 고유성 점검**: 이 팔레트·레이아웃·서체 조합은 비슷한 다른 의뢰에도 그대로 나올 AI 기본값이 아닌가? → (근거)
+2. **Pass 2 의도적 이탈 1건**: 업종 시드 기본값에서 이 의뢰의 실제 물성·차별점에 맞춰 무엇을 왜 바꿨는가? → (변경점과 이유)
+3. **대담함 단일 포인트 (Chanel Rule)**: 시선을 잡는 대담한 요소 1곳만 남기고 나머지 장식(ALL-CAPS 아이브로우·CTA `→`·비순차 `01/02/03`·중복 카드)은 덜어냈는가? → (확인)
+4. **시각 클리셰 차단 확인**: `#F4F1EA`+`#D97757` 테라코타 기본 톤, `#0B0B0B`+보라/인디고 네온, 3열 아이콘 카드 반복, 근거 없는 `%` 수치가 0건인가? → (확인)
+5. **권리·표면 분리 확인**: `client-bespoke` 표면에서 하우스 토큰(`--mds-*`)·연락처·외부 링크가 없고, AI 사용 여부(`client_assets_only` vs `ai_demo_disclosed`)가 브리프와 일치하는가? → (확인)
+```
+
+---
 
 ## 1. 기본 원칙
 
@@ -51,6 +101,44 @@
 
 > 99designs의 픽셀·용량 수치는 고객센터 문서마다 표현이 다르다. 숫자를 외우지
 > 말고 제출 화면에 표시된 상한을 그대로 따른다.
+
+### 2.1 플랫폼 제출용 AI 고지 / 비AI Opt-Out 복사 템플릿 (#176)
+
+브리프의 AI 허용 여부에 따라 아래 두 트랙 중 하나를 골라 작품 설명란에 그대로
+복사해 붙여 넣는다. 로고·일러스트·아이콘 등 생성형 AI 금지 콘테스트에서는
+**반드시 트랙 2 (100% Non-AI Opt-Out)**만 사용한다.
+
+#### 트랙 1 — AI-Hybrid 투명 고지 (3줄 템플릿, AI 허용 콘테스트 전용)
+
+**라우드소싱 (한국어 3줄)**
+```text
+[제작 방식 안내] 본 시안의 일부 배경/무드 보조 이미지에만 상업적 사용이 허용된 생성형 AI 베이스 소재를 활용했습니다.
+전체 레이아웃 설계, 한국어 타이포그래피(상업 무료 OFL 서체), 벡터 도식/칼선 및 코드 조판은 100% 직접 작업한 2차 창작물입니다.
+우승 확정 시 의뢰자께서 자유롭게 수정·발주하실 수 있는 편집 가능 원본(Figma .fig 또는 네이티브 CMYK .ai/PDF/X-4)과 사용 폰트 안내서를 함께 납품합니다.
+```
+
+**99designs (English 3-Line Template)**
+```text
+[Process Disclosure] Commercial-safe generative AI base imagery was used strictly for supporting mood/background visual slots as permitted by this brief.
+All layout architecture, typography (100% commercially free OFL fonts), vector diagrams/dielines, and HTML/CSS or print composition are 100% original human-authored work.
+Upon selection, complete editable source files (Figma .fig or native CMYK .ai/PDF/X-4) and font license documentation will be delivered cleanly for full production use.
+```
+
+#### 트랙 2 — 100% Non-AI Opt-Out 트랙 (AI 금지·비AI 선호 콘테스트 전용)
+
+**라우드소싱 (한국어 3줄)**
+```text
+[100% 비AI 제작 안내] 본 시안은 생성형 AI 이미지를 일절 사용하지 않았습니다(Generative AI 0%).
+의뢰자 제공 사진 및 상업적 라이선스가 확인된 스톡 소재만을 바탕으로, 맞춤 한글 타이포그래피·기하학 벡터 도식·2D 모션(스타일 #6/#7)을 100% 직접 설계·조판했습니다.
+우승 확정 시 권리 분쟁 우려 없는 편집 가능 원본 파일과 사용 소재·상업 무료 서체 출처 명세를 모두 함께 전달드립니다.
+```
+
+**99designs (English 3-Line Template)**
+```text
+[100% Non-AI Original Track] Zero generative AI imagery or assets were used anywhere in this entry (0% AI).
+This design relies exclusively on client-provided photography / verified licensed stock paired with bespoke typography, original geometric vector diagrams, and 2D motion craftsmanship (Styles #6/#7).
+Upon selection, clean editable source files along with full font and licensed-asset provenance notes will be handed over without rights ambiguity.
+```
 
 ## 3. 시각 패키징 — 제출 화면에 올릴 보드
 

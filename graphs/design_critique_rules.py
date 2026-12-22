@@ -658,6 +658,294 @@ class _MarkupScanner(HTMLParser):
         self.tags.append((tag.lower(), {k.lower(): v for k, v in attrs}, line))
 
 
+# --- Anthropic 시각 안티슬롭 결정론 검사기 (#176) ---
+
+_HEX6_SCAN_RE = re.compile(r"#([0-9a-fA-F]{6})\b")
+_CSS_RULE_BLOCK_RE = re.compile(r"([^{}@/]+)\{([^{}]+)\}", re.S)
+_CSS_CLASS_SEL_RE = re.compile(r"\.([A-Za-z_-][A-Za-z0-9_-]*)")
+_STYLE_BLOCK_RE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.I | re.S)
+_UPPERCASE_CSS_RE = re.compile(
+    r"(?:text-transform\s*:\s*uppercase|textTransform\s*:\s*['\"]uppercase['\"])",
+    re.I,
+)
+_TAILWIND_WIDE_TRACKING_RE = re.compile(
+    r"^(?:tracking-wider|tracking-widest|tracking-\[(?:0\.[0-9]+em|[1-9][0-9]*(?:\.[0-9]+)?px)\])$"
+)
+_CTA_ARROW_END_RE = re.compile(r"(?:→|->|⟶|➜|➔|↗)\s*$")
+_STANDALONE_ZERO_NUM_RE = re.compile(r"^\s*(0[1-9])(?:\s*[./):\-—])?\s*$")
+_LEADING_ZERO_NUM_RE = re.compile(r"^\s*(0[1-9])(?:\s*[./):\-—]\s*|\s+)\S")
+_STEP_CONTEXT_RE = re.compile(
+    r"\b(?:step|steps|process|workflow|how[-_\s]?it[-_\s]?works|timeline|roadmap|onboarding|phase|stage|procedure)\b"
+    r"|(?:단계|절차|프로세스|진행\s*과정|진행\s*순서|순서|여정|로드맵)",
+    re.I,
+)
+
+_EXACT_WARM_CREAM_HEX = frozenset(
+    {"#f4f1ea", "#faf7f2", "#f5f2eb", "#f8f5ee", "#f2efe9", "#faf8f5"}
+)
+_EXACT_TERRACOTTA_HEX = frozenset(
+    {"#d97757", "#c96442", "#da7756", "#cc6b49", "#c86446", "#d47252", "#e07a5f"}
+)
+
+
+def _rgb01_to_hsl(rgb: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    r, g, b = rgb
+    mx, mn = max(r, g, b), min(r, g, b)
+    l = (mx + mn) / 2.0
+    if mx == mn:
+        return 0.0, 0.0, l
+    d = mx - mn
+    s = d / (2.0 - mx - mn) if l > 0.5 else d / (mx + mn)
+    if mx == r:
+        h = ((g - b) / d + (6.0 if g < b else 0.0)) * 60.0
+    elif mx == g:
+        h = ((b - r) / d + 2.0) * 60.0
+    else:
+        h = ((r - g) / d + 4.0) * 60.0
+    return h, s, l
+
+
+def _is_warm_cream_hex(hex_str: str) -> bool:
+    norm = hex_str.strip().lower()
+    if norm in _EXACT_WARM_CREAM_HEX:
+        return True
+    rgb01 = _hex_to_rgb01(norm)
+    if rgb01 is None:
+        return False
+    r, g, b = (int(round(c * 255)) for c in rgb01)
+    return (
+        r >= 238
+        and g >= 232
+        and b >= 220
+        and r >= g >= b
+        and 4 <= (r - b) <= 22
+        and (r - g) <= 10
+    )
+
+
+def _is_claude_terracotta_hex(hex_str: str) -> bool:
+    norm = hex_str.strip().lower()
+    if norm in _EXACT_TERRACOTTA_HEX:
+        return True
+    rgb01 = _hex_to_rgb01(norm)
+    if rgb01 is None:
+        return False
+    r, g, b = (int(round(c * 255)) for c in rgb01)
+    if not (
+        185 <= r <= 232
+        and 84 <= g <= 140
+        and 52 <= b <= 108
+        and (r - g) >= 65
+        and (g - b) >= 18
+    ):
+        return False
+    h, s, l = _rgb01_to_hsl(rgb01)
+    return 8.0 <= h <= 26.0 and 0.45 <= s <= 0.80 and 0.44 <= l <= 0.68
+
+
+def _collect_eyebrow_css_classes(
+    source_files: Mapping[str, str], extra_css: str = ""
+) -> set[str]:
+    css_chunks: List[str] = []
+    for rel_path, text in source_files.items():
+        if rel_path.endswith((".css", ".scss")):
+            css_chunks.append(text)
+    if extra_css:
+        css_chunks.append(extra_css)
+    classes: set[str] = set()
+    for chunk in css_chunks:
+        cleaned = re.sub(r"/\*.*?\*/", "", chunk, flags=re.S)
+        for match in _CSS_RULE_BLOCK_RE.finditer(cleaned):
+            selector, body = match.group(1), match.group(2)
+            if _UPPERCASE_CSS_RE.search(body) and _text_has_positive_tracking(body):
+                for cls in _CSS_CLASS_SEL_RE.findall(selector):
+                    classes.add(cls)
+    return classes
+
+
+def _tag_is_eyebrow_styled(
+    attrs: Mapping[str, Optional[str]],
+    raw_tag: str,
+    eyebrow_classes: set[str],
+) -> bool:
+    cls_raw = (attrs.get("class") or attrs.get("classname") or "").strip()
+    if cls_raw:
+        tokens = set(cls_raw.split())
+        if tokens & eyebrow_classes:
+            return True
+        if "uppercase" in tokens and any(
+            _TAILWIND_WIDE_TRACKING_RE.match(tok) for tok in tokens
+        ):
+            return True
+    style_text = (attrs.get("style") or "") + " " + raw_tag
+    if _UPPERCASE_CSS_RE.search(style_text) and _text_has_positive_tracking(style_text):
+        return True
+    return False
+
+
+class _EyebrowScanner(HTMLParser):
+    """H2/H3 직전 소형 대문자·넓은 자간 아이브로우 라벨을 카운트한다."""
+
+    _LABEL_TAGS = frozenset({"span", "p", "div", "small", "label", "h4", "h5", "h6"})
+    _RESET_TAGS = frozenset(
+        {"p", "ul", "ol", "table", "img", "button", "a", "h1", "h2", "h3", "section", "article"}
+    )
+
+    def __init__(self, eyebrow_classes: set[str]) -> None:
+        super().__init__(convert_charrefs=True)
+        self.eyebrow_classes = eyebrow_classes
+        self.hits: List[Tuple[int, str]] = []
+        self._stack: List[Tuple[str, bool, int, List[str]]] = []
+        self._pending_eyebrow: Optional[Tuple[int, str]] = None
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        line, _col = self.getpos()
+        attr_map = {k.lower(): v for k, v in attrs}
+        raw = self.get_starttag_text() or ""
+
+        if t in ("h2", "h3"):
+            if self._pending_eyebrow is not None:
+                self.hits.append(self._pending_eyebrow)
+                self._pending_eyebrow = None
+            self._stack.append((t, False, line, []))
+            return
+
+        is_eyebrow = t in self._LABEL_TAGS and _tag_is_eyebrow_styled(
+            attr_map, raw, self.eyebrow_classes
+        )
+        self._stack.append((t, is_eyebrow, line, []))
+
+    def handle_data(self, data: str) -> None:
+        if self._stack:
+            self._stack[-1][3].append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        while self._stack:
+            st_tag, is_eyebrow, line, parts = self._stack.pop()
+            text = " ".join("".join(parts).split())
+            if st_tag == t:
+                if is_eyebrow and text and len(text) <= 60:
+                    self._pending_eyebrow = (line, text)
+                elif st_tag in self._RESET_TAGS:
+                    self._pending_eyebrow = None
+                break
+
+
+class _CtaArrowScanner(HTMLParser):
+    """<a>/<button>/<Link> 끝의 장식 화살표(→ / ->)를 수집한다."""
+
+    _CTA_TAGS = frozenset({"a", "button", "link"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.hits: List[Tuple[int, str]] = []
+        self._active: List[Tuple[str, int, List[str]]] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in self._CTA_TAGS:
+            line, _col = self.getpos()
+            self._active.append((t, line, []))
+
+    def handle_data(self, data: str) -> None:
+        for _t, _line, parts in self._active:
+            parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        for idx in range(len(self._active) - 1, -1, -1):
+            if self._active[idx][0] == t:
+                _tag, line, parts = self._active.pop(idx)
+                text = " ".join("".join(parts).split())
+                if text and _CTA_ARROW_END_RE.search(text):
+                    self.hits.append((line, text))
+                break
+
+
+class _UnmotivatedNumberingScanner(HTMLParser):
+    """비순차 카드 그리드의 장식용 01/02/03 번호를 검출한다(단계·프로세스·<ol> 면제)."""
+
+    _NUM_LEAF_TAGS = frozenset(
+        {"span", "div", "p", "strong", "em", "small", "dt", "h3", "h4"}
+    )
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.sections: List[Dict[str, Any]] = []
+        self._root_scope: Dict[str, Any] = {
+            "meta": [],
+            "numbers": [],
+            "line": 1,
+        }
+        self._section_stack: List[Dict[str, Any]] = []
+        self._ol_depth = 0
+        self._text_stack: List[Tuple[str, int, List[str]]] = []
+
+    def _current_scope(self) -> Dict[str, Any]:
+        return self._section_stack[-1] if self._section_stack else self._root_scope
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        line, _col = self.getpos()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+
+        if t == "ol":
+            self._ol_depth += 1
+
+        meta_bits = " ".join(
+            val
+            for k, val in attr_map.items()
+            if k in ("id", "class", "classname", "aria-label", "data-role", "data-section")
+            and val
+        )
+
+        if t == "section":
+            self._section_stack.append(
+                {"meta": [meta_bits] if meta_bits else [], "numbers": [], "line": line}
+            )
+        elif meta_bits:
+            self._current_scope()["meta"].append(meta_bits)
+
+        if t in self._NUM_LEAF_TAGS or t in ("h1", "h2"):
+            self._text_stack.append((t, line, []))
+
+    def handle_data(self, data: str) -> None:
+        if self._text_stack:
+            self._text_stack[-1][2].append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "ol" and self._ol_depth > 0:
+            self._ol_depth -= 1
+
+        if self._text_stack and self._text_stack[-1][0] == t:
+            st_tag, line, parts = self._text_stack.pop()
+            text = " ".join("".join(parts).split())
+            scope = self._current_scope()
+            if st_tag in ("h1", "h2", "h3") and text:
+                scope["meta"].append(text)
+            if self._ol_depth == 0 and text:
+                m = _STANDALONE_ZERO_NUM_RE.match(text)
+                if m:
+                    scope["numbers"].append((m.group(1), line))
+                elif st_tag in ("h3", "h4"):
+                    m2 = _LEADING_ZERO_NUM_RE.match(text)
+                    if m2:
+                        scope["numbers"].append((m2.group(1), line))
+
+        if t == "section" and self._section_stack:
+            self.sections.append(self._section_stack.pop())
+
+    def all_scopes(self) -> List[Dict[str, Any]]:
+        scopes = list(self.sections)
+        scopes.extend(self._section_stack)
+        if self._root_scope["numbers"]:
+            scopes.append(self._root_scope)
+        return scopes
+
+
 def _evaluate_ast_rule(
     rule: Dict[str, Any],
     source_files: Dict[str, str],
@@ -676,6 +964,103 @@ def _evaluate_ast_rule(
     rule_id = str(rule.get("id", "unknown"))
     fix_msg = str(rule.get("fix", f"{rule_id} 구조 규칙을 충족하도록 수정하세요."))
     findings: List[Dict[str, str]] = []
+
+    if ast_check in ("eyebrow_overuse", "cta_arrow_overuse", "unmotivated_numbering"):
+        min_count = int(rule.get("min_count") or 3)
+        matched_markup: List[Tuple[str, str]] = []
+        for rel_path, content in sorted(source_files.items()):
+            if global_includes and not matches_any_glob(rel_path, global_includes):
+                continue
+            if not matches_any_glob(rel_path, path_globs):
+                continue
+            if find_exception_match(rel_path, rule, global_excludes) is not None:
+                continue
+            matched_markup.append((rel_path, content))
+
+        if ast_check == "eyebrow_overuse":
+            base_classes = _collect_eyebrow_css_classes(source_files)
+            all_hits: List[Tuple[str, int, str]] = []
+            for rel_path, content in matched_markup:
+                inline_css = "\n".join(_STYLE_BLOCK_RE.findall(content))
+                classes = (
+                    base_classes | _collect_eyebrow_css_classes({}, inline_css)
+                    if inline_css
+                    else base_classes
+                )
+                scanner = _EyebrowScanner(classes)
+                try:
+                    scanner.feed(content)
+                    scanner.close()
+                except Exception:
+                    continue
+                for line, label in scanner.hits:
+                    all_hits.append((rel_path, line, label))
+            if len(all_hits) >= min_count:
+                first_path, first_line, _ = all_hits[0]
+                findings.append(
+                    {
+                        "rule_id": rule_id,
+                        "severity": severity,
+                        "location": f"{candidate_label}:{first_path}:{first_line}",
+                        "fix": f"{fix_msg} (감지 {len(all_hits)}회 >= {min_count})",
+                    }
+                )
+            return findings
+
+        if ast_check == "cta_arrow_overuse":
+            all_hits = []
+            for rel_path, content in matched_markup:
+                scanner = _CtaArrowScanner()
+                try:
+                    scanner.feed(content)
+                    scanner.close()
+                except Exception:
+                    continue
+                for line, text in scanner.hits:
+                    all_hits.append((rel_path, line, text))
+            if len(all_hits) >= min_count:
+                first_path, first_line, _ = all_hits[0]
+                findings.append(
+                    {
+                        "rule_id": rule_id,
+                        "severity": severity,
+                        "location": f"{candidate_label}:{first_path}:{first_line}",
+                        "fix": f"{fix_msg} (감지 {len(all_hits)}회 >= {min_count})",
+                    }
+                )
+            return findings
+
+        if ast_check == "unmotivated_numbering":
+            for rel_path, content in matched_markup:
+                scanner = _UnmotivatedNumberingScanner()
+                try:
+                    scanner.feed(content)
+                    scanner.close()
+                except Exception:
+                    continue
+                for scope in scanner.all_scopes():
+                    nums = scope["numbers"]
+                    distinct = {n for n, _ in nums}
+                    if len(distinct) < min_count:
+                        continue
+                    if not ("01" in distinct and "02" in distinct):
+                        continue
+                    meta_blob = " ".join(scope["meta"])
+                    if _STEP_CONTEXT_RE.search(meta_blob):
+                        continue
+                    first_line = nums[0][1]
+                    findings.append(
+                        {
+                            "rule_id": rule_id,
+                            "severity": severity,
+                            "location": f"{candidate_label}:{rel_path}:{first_line}",
+                            "fix": (
+                                f"{fix_msg} "
+                                f"(비순차 섹션 번호 {len(distinct)}개: {', '.join(sorted(distinct)[:5])})"
+                            ),
+                        }
+                    )
+            return findings
 
     for rel_path, content in sorted(source_files.items()):
         if global_includes and not matches_any_glob(rel_path, global_includes):
@@ -864,6 +1249,36 @@ def _evaluate_token_rule(
     rule_id = str(rule.get("id", "unknown"))
     fix_msg = str(rule.get("fix", f"{rule_id} 토큰 규칙을 충족하도록 수정하세요."))
     findings: List[Dict[str, str]] = []
+
+    if token_check == "ai_default_terracotta":
+        cream_hits: List[Tuple[str, int, str]] = []
+        terracotta_hits: List[Tuple[str, int, str]] = []
+        for rel_path, content in sorted(source_files.items()):
+            if global_includes and not matches_any_glob(rel_path, global_includes):
+                continue
+            if not matches_any_glob(rel_path, path_globs):
+                continue
+            if find_exception_match(rel_path, rule, global_excludes) is not None:
+                continue
+            for idx, line in enumerate(content.splitlines(), start=1):
+                for m in _HEX6_SCAN_RE.finditer(line):
+                    hx = f"#{m.group(1).upper()}"
+                    if _is_warm_cream_hex(hx):
+                        cream_hits.append((rel_path, idx, hx))
+                    elif _is_claude_terracotta_hex(hx):
+                        terracotta_hits.append((rel_path, idx, hx))
+        if cream_hits and terracotta_hits:
+            t_path, t_line, t_hex = terracotta_hits[0]
+            _c_path, _c_line, c_hex = cream_hits[0]
+            findings.append(
+                {
+                    "rule_id": rule_id,
+                    "severity": severity,
+                    "location": f"{candidate_label}:{t_path}:{t_line}",
+                    "fix": f"{fix_msg} (감지: {c_hex} + {t_hex})",
+                }
+            )
+        return findings
 
     for rel_path, content in sorted(source_files.items()):
         if global_includes and not matches_any_glob(rel_path, global_includes):
