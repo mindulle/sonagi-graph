@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -162,6 +163,12 @@ MONOLINE_GATE_OVERRIDES: Dict[str, Any] = {
 #: SVG 벡터화 자동 폴백 우선순위.
 VECTORIZE_BACKENDS = ("vtracer", "potrace", "inkscape")
 POTRACE_THRESHOLD = 160
+
+#: SVG 결과가 "진짜" 벡터인지 판정할 때 인정하는 도형 요소.
+VECTOR_SHAPE_TAGS = ("path", "polygon", "polyline", "rect", "circle")
+
+#: Inkscape CLI `--action-list`에서 찾을 비트맵→패스 추적 액션 이름 후보.
+INKSCAPE_TRACE_ACTIONS = ("trace-bitmap", "object-trace", "path-trace")
 
 #: 장르별 화풍 프리셋. `genres.hybrid_preset`가 이 키를 지목한다(#151).
 PRESETS: Dict[str, Dict[str, Any]] = {
@@ -629,9 +636,7 @@ def _validate_lora(lora: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
         try:
             value = float(raw)
         except (TypeError, ValueError) as exc:
-            raise VisualHybridError(
-                f"lora {key}가 숫자가 아니다: {raw!r}"
-            ) from exc
+            raise VisualHybridError(f"lora {key}가 숫자가 아니다: {raw!r}") from exc
         if not (0.0 < value <= 2.0):
             raise VisualHybridError(
                 f"lora {key}는 0.0 < x <= 2.0 범위여야 한다: {value}"
@@ -1813,9 +1818,7 @@ def run(
             raise VisualHybridError(f"마스크 이미지가 없다: {mask_path}")
     if mode == "style-lock":
         if style_ref is None:
-            raise VisualHybridError(
-                "--mode style-lock에는 --style-ref가 필요하다"
-            )
+            raise VisualHybridError("--mode style-lock에는 --style-ref가 필요하다")
         style_ref = Path(style_ref)
         if not style_ref.is_file():
             raise VisualHybridError(f"스타일 레퍼런스 이미지가 없다: {style_ref}")
@@ -1907,9 +1910,7 @@ def run(
             postprocess: Dict[str, Any] = {"vectorize_svg": bool(vectorize_svg)}
             if vectorize_svg:
                 postprocess.update(
-                    vectorize_to_svg(
-                        output_path, runner=runner, log=log
-                    )
+                    vectorize_to_svg(output_path, runner=runner, log=log)
                 )
                 if postprocess.get("svg"):
                     graded["svg_path"] = postprocess["svg"]
@@ -1973,6 +1974,73 @@ def _binarize_for_potrace(
     return out_bmp
 
 
+def _remove_file(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+
+def _validate_svg_output(svg_path: Path) -> Tuple[bool, str]:
+    """생성된 SVG가 실제 벡터 도형을 담고 있는지 검증한다.
+
+    `<image>`만 있는 래퍼(비트맵 임베드)나 도형이 없는 빈 SVG는 거부한다.
+    반환값은 `(ok, reason)` — 실패 사유는 `image_only_wrapper`,
+    `no_vector_paths`, `unreadable` 중 하나다.
+    """
+    try:
+        text = svg_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, "unreadable"
+    lowered = text.lower()
+    prefix = r"<\s*(?:[a-z0-9_.-]+:)?"
+    has_shape = any(
+        re.search(prefix + tag + r"\b", lowered) for tag in VECTOR_SHAPE_TAGS
+    )
+    has_image = re.search(prefix + r"image\b", lowered) is not None
+    if has_shape:
+        return True, ""
+    if has_image:
+        return False, "image_only_wrapper"
+    return False, "no_vector_paths"
+
+
+def _inkscape_trace_action(
+    executable: str,
+    *,
+    runner: Runner,
+    log: Any = None,
+) -> Optional[str]:
+    """Inkscape CLI가 비트맵→패스 추적 액션을 지원하는지 조회한다.
+
+    Inkscape 1.1 등 구버전 CLI는 `tracebitmap` 액션이 없어 PNG를 열어
+    `<image>`로 감싼 SVG만 내보낸다. 액션이 없으면 None을 돌려주고 호출측이
+    GUI/GTK를 띄우지 않고 깨끗하게 실패 처리한다.
+    """
+    try:
+        result = runner([executable, "--action-list"], timeout=30, check=False, log=log)
+    except Exception:  # noqa: BLE001 - 조회 실패는 미지원으로 처리
+        return None
+    if not _ok(result):
+        return None
+    names: List[str] = []
+    for line in _stdout(result).splitlines():
+        if ":" not in line:
+            continue
+        name = line.split(":", 1)[0].strip()
+        if name:
+            names.append(name)
+    for candidate in INKSCAPE_TRACE_ACTIONS:
+        if candidate in names:
+            return candidate
+    for name in names:
+        if "trace" in name and "bitmap" in name:
+            return name
+    return None
+
+
 def vectorize_to_svg(
     png_path: Path,
     *,
@@ -1982,9 +2050,11 @@ def vectorize_to_svg(
 ) -> Dict[str, Any]:
     """PNG를 SVG로 벡터화한다 — `vtracer` → `potrace` → `inkscape` 자동 폴백.
 
-    사용 가능한 첫 백엔드를 쓰고, 사용된 백엔드(`vtracer` | `potrace` |
-    `inkscape` | `none`)와 생성된 `.svg` 경로를 manifest.postprocess에 남긴다.
-    모두 없거나 실패하면 예외 대신 `generated=False`와 사유를 기록한다.
+    사용 가능한 첫 백엔드를 쓰고, 생성된 `.svg`가 실제 벡터 도형(`<path>`
+    등)을 포함하고 `<image>` 전용 래퍼가 아닌지 검증한 뒤 결과를
+    manifest.postprocess에 남긴다. 검증 실패한 `.svg`는 삭제하고 다음
+    백엔드로 넘어간다. 모두 없거나 실패하면 예외 대신 `generated=False`와
+    사유를 기록한다.
     """
     png_path = Path(png_path)
     svg_path = Path(out_path) if out_path else png_path.with_suffix(".svg")
@@ -2004,6 +2074,7 @@ def vectorize_to_svg(
         if not executable:
             info["attempts"].append({"backend": backend, "status": "not_found"})
             continue
+        _remove_file(svg_path)
         attempt: Dict[str, Any] = {
             "backend": backend,
             "status": "ok",
@@ -2041,14 +2112,39 @@ def vectorize_to_svg(
                         log=log,
                     )
             else:  # inkscape
+                action = _inkscape_trace_action(executable, runner=runner, log=log)
+                if not action:
+                    attempt["status"] = "unsupported"
+                    attempt["error"] = (
+                        "inkscape CLI에 비트맵→패스 추적 액션이 없다 "
+                        "(--action-list에 trace-bitmap/object-trace 없음). "
+                        "vtracer 또는 potrace를 설치하라."
+                    )
+                    info["attempts"].append(attempt)
+                    continue
+                actions = (
+                    f"select-all;{action};export-type:svg;export-plain-svg;"
+                    f"export-filename:{svg_path};export-do"
+                )
+                inkscape_argv = [
+                    executable,
+                    str(png_path),
+                    "--actions",
+                    actions,
+                ]
+                if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                    xvfb_run = shutil.which("xvfb-run")
+                    if not xvfb_run:
+                        attempt["status"] = "unsupported"
+                        attempt["error"] = (
+                            "headless 환경에 xvfb-run이 없어 inkscape "
+                            "추적을 실행할 수 없다"
+                        )
+                        info["attempts"].append(attempt)
+                        continue
+                    inkscape_argv = [xvfb_run, "-a", *inkscape_argv]
                 _run_cli(
-                    [
-                        executable,
-                        str(png_path),
-                        "--export-type=svg",
-                        "--export-plain-svg",
-                        f"--export-filename={svg_path}",
-                    ],
+                    inkscape_argv,
                     runner=runner,
                     what="inkscape SVG 벡터화",
                     log=log,
@@ -2056,10 +2152,22 @@ def vectorize_to_svg(
         except Exception as exc:  # noqa: BLE001 - 다음 백엔드로 폴백한다
             attempt["status"] = "failed"
             attempt["error"] = str(exc)[:300]
+            _remove_file(svg_path)
             info["attempts"].append(attempt)
             continue
         if not svg_path.is_file():
             attempt["status"] = "no_output"
+            info["attempts"].append(attempt)
+            continue
+        valid, invalid_reason = _validate_svg_output(svg_path)
+        if not valid:
+            attempt["status"] = "invalid_svg"
+            attempt["reason"] = invalid_reason
+            attempt["error"] = (
+                f"벡터 도형이 없는 SVG다({invalid_reason}) — "
+                "<image> 래퍼/빈 SVG는 거부하고 파일을 삭제한다"
+            )
+            _remove_file(svg_path)
             info["attempts"].append(attempt)
             continue
         info["attempts"].append(attempt)
@@ -2068,8 +2176,11 @@ def vectorize_to_svg(
         info["generated"] = True
         info["svg"] = str(svg_path)
         return info
-    if all(item["status"] == "not_found" for item in info["attempts"]):
+    statuses = {item["status"] for item in info["attempts"]}
+    if statuses == {"not_found"}:
         info["reason"] = "no_vectorizer_found"
+    elif statuses and statuses <= {"not_found", "unsupported"}:
+        info["reason"] = "no_tracing_backend"
     else:
         info["reason"] = "vectorizer_failed"
     return info
@@ -2088,7 +2199,9 @@ def _prepare_mask(
     root = work_dir or Path(tempfile.mkdtemp(prefix="visual-mask-"))
     target = root / "prep_mask.png"
     with Image.open(mask_path) as image:
-        image.convert("L").resize((width, height), Image.Resampling.LANCZOS).save(target)
+        image.convert("L").resize((width, height), Image.Resampling.LANCZOS).save(
+            target
+        )
     return target
 
 

@@ -122,6 +122,11 @@ AI 생성 텍스트·워터마크·사진 노이즈를 강하게 금지한다. `
 `postprocess.vectorize_svg: true`를 남기고, 실행 시 `vtracer` → `potrace` →
 `inkscape` 순으로 자동 폴백해 `.svg`를 동시 출력하고 사용된 백엔드와 경로를
 `manifest.json`의 `postprocess`에 기록한다(모두 없으면 `backend: "none"`과 사유만 기록).
+모든 백엔드 산출물은 실제 벡터 도형(`<path>`/`<polygon>`/`<polyline>`/`<rect>`/
+`<circle>`) 포함 여부를 검증하며 `<image>` 전용 래퍼나 빈 SVG는 삭제하고 다음
+백엔드로 폴백한다. 헤드리스에서 비트맵 추적 액션이 없는 `inkscape` CLI는 GTK를
+띄우지 않고 `unsupported`로 깨끗하게 실패한다(필요 시 `xvfb-run`은 지원 액션
+조회를 통과한 경우에만 사용).
 `monoline-illustration`/`scribble-monoline` 후처리는 사진형 웜 그레이딩·종이 그레인
 (`grain: 0.0`)을 건너뛰고 순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
 

@@ -90,25 +90,38 @@ class Recorder:
         if "vtracer" in joined:
             if "--output" in argv:
                 Path(argv[argv.index("--output") + 1]).write_text(
-                    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                    '<svg xmlns="http://www.w3.org/2000/svg">'
+                    '<path d="M0 0 L10 10"/></svg>',
                     encoding="utf-8",
                 )
             return _Result(0, "", "")
         if "potrace" in joined:
             if "-o" in argv:
                 Path(argv[argv.index("-o") + 1]).write_text(
-                    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                    '<svg xmlns="http://www.w3.org/2000/svg">'
+                    '<path d="M0 0 L10 10"/></svg>',
                     encoding="utf-8",
                 )
             return _Result(0, "", "")
         if "inkscape" in joined:
+            if "--action-list" in argv:
+                return _Result(
+                    0,
+                    "export-do : Do export\n"
+                    "select-all : Select all\n"
+                    "trace-bitmap : Trace bitmap\n",
+                    "",
+                )
             target = None
             for token in argv:
-                if token.startswith("--export-filename="):
+                if "export-filename:" in token:
+                    target = token.split("export-filename:", 1)[1].split(";", 1)[0]
+                elif token.startswith("--export-filename="):
                     target = token.split("=", 1)[1]
             if target:
                 Path(target).write_text(
-                    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                    '<svg xmlns="http://www.w3.org/2000/svg">'
+                    '<path d="M0 0 L10 10"/></svg>',
                     encoding="utf-8",
                 )
             return _Result(0, "", "")
@@ -673,9 +686,7 @@ def test_inpaint_composite_plan_workflow_matches_gp66_nodes():
 
 
 def test_style_lock_plan_uses_ipadapter_vit_h_nodes_and_placeholders():
-    plan = visual_hybrid.build_plan(
-        "style-lock", "editorial-brand", style_weight=0.65
-    )
+    plan = visual_hybrid.build_plan("style-lock", "editorial-brand", style_weight=0.65)
     _assert_link_integrity(plan)
     assert plan["style_ref"] == "style_ref.png"
     assert plan["style_weight"] == 0.65
@@ -699,8 +710,7 @@ def test_style_lock_plan_uses_ipadapter_vit_h_nodes_and_placeholders():
     assert adv["image"][0] == next(
         k
         for k, v in wf.items()
-        if v["class_type"] == "LoadImage"
-        and v["inputs"]["image"] == "style_ref.png"
+        if v["class_type"] == "LoadImage" and v["inputs"]["image"] == "style_ref.png"
     )
     # KSampler는 IPAdapterAdvanced 출력 model(slot 0)을 소비한다.
     assert by_type["KSampler"]["inputs"]["model"][0] == next(
@@ -710,7 +720,9 @@ def test_style_lock_plan_uses_ipadapter_vit_h_nodes_and_placeholders():
 
 def test_scribble_monoline_plan_workflow_and_preset():
     plan = visual_hybrid.build_plan(
-        "scribble-monoline", "monoline-illustration", fast_8step=True,
+        "scribble-monoline",
+        "monoline-illustration",
+        fast_8step=True,
         vectorize_svg=True,
     )
     _assert_link_integrity(plan)
@@ -727,9 +739,7 @@ def test_scribble_monoline_plan_workflow_and_preset():
     assert wf["5"]["inputs"]["control_net_name"] == (
         "xinsir-controlnet-union-sdxl-1.0-promax.safetensors"
     )
-    loras = [
-        node for node in wf.values() if node["class_type"] == "LoraLoader"
-    ]
+    loras = [node for node in wf.values() if node["class_type"] == "LoraLoader"]
     names = [node["inputs"]["lora_name"] for node in loras]
     assert names == [
         "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors",
@@ -772,9 +782,7 @@ def test_style_ref_chains_on_existing_and_new_modes():
         # KSampler model은 IPAdapterAdvanced(또는 inpaint인 경우 ApplyFooocus)에서 이어진다.
         if mode == "inpaint-composite":
             assert by_type["INPAINT_ApplyFooocusInpaint"]["inputs"]["model"][0] == (
-                next(
-                    k for k, v in wf.items() if v["class_type"] == "IPAdapterAdvanced"
-                )
+                next(k for k, v in wf.items() if v["class_type"] == "IPAdapterAdvanced")
             )
         else:
             assert by_type["KSampler"]["inputs"]["model"][0] == next(
@@ -853,9 +861,7 @@ def test_fail_closed_validation_plan_and_run(tmp_path):
     assert not any("ondemand.sh" in j for j in rec.joined)
 
 
-def test_run_style_lock_chains_ipadapter_and_writes_manifest(
-    tmp_path, assets_dir
-):
+def test_run_style_lock_chains_ipadapter_and_writes_manifest(tmp_path, assets_dir):
     rec = Recorder(gpu_lines="[]")
     ref = _make_png(tmp_path / "ref.png")
     result = visual_hybrid.run(
@@ -910,8 +916,9 @@ def test_run_scribble_monoline_fast_and_vectorize_mock(
     tmp_path, assets_dir, monkeypatch
 ):
     monkeypatch.setattr(
-        visual_hybrid.shutil, "which", lambda name: "/usr/bin/vtracer"
-        if name == "vtracer" else None
+        visual_hybrid.shutil,
+        "which",
+        lambda name: "/usr/bin/vtracer" if name == "vtracer" else None,
     )
     rec = Recorder(gpu_lines="[]")
     result = visual_hybrid.run(
@@ -1108,12 +1115,14 @@ def test_vectorize_falls_back_to_potrace_with_binarized_bmp(tmp_path, monkeypatc
     assert argv[argv.index("-o") + 1] == str(svg)
 
 
-def test_vectorize_falls_back_to_inkscape_cli(tmp_path, monkeypatch):
+def test_vectorize_falls_back_to_inkscape_trace_with_xvfb(tmp_path, monkeypatch):
     png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setattr(
         visual_hybrid.shutil,
         "which",
-        lambda name: "/usr/bin/inkscape" if name == "inkscape" else None,
+        lambda name: f"/usr/bin/{name}" if name in ("inkscape", "xvfb-run") else None,
     )
     rec = Recorder(gpu_lines="[]")
     info = visual_hybrid.vectorize_to_svg(png, runner=rec)
@@ -1133,7 +1142,122 @@ def test_vectorize_falls_back_to_inkscape_cli(tmp_path, monkeypatch):
         "ok",
     ]
     assert any("inkscape" in j for j in rec.joined)
-    assert any("--export-filename=" in j for j in rec.joined)
+    assert any("xvfb-run" in j for j in rec.joined)
+    assert any("trace-bitmap" in j for j in rec.joined)
+    assert any("export-filename:" in j for j in rec.joined)
+    assert not any("--export-type=svg" in j for j in rec.joined)
+
+
+def test_vectorize_inkscape_without_trace_action_fails_cleanly(tmp_path, monkeypatch):
+    png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: "/usr/bin/inkscape" if name == "inkscape" else None,
+    )
+    base = Recorder(gpu_lines="[]")
+    seen = []
+
+    def runner(argv, **kwargs):
+        argv = [str(a) for a in argv]
+        if "--action-list" in argv:
+            seen.append(argv)
+            return _Result(
+                0,
+                "export-do : Do export\nselect-all : Select all\n",
+                "",
+            )
+        return base(argv, **kwargs)
+
+    info = visual_hybrid.vectorize_to_svg(png, runner=runner)
+    assert info["generated"] is False
+    assert info["backend"] == "none"
+    assert info["tool"] == "none"
+    assert info["svg"] is None
+    assert info["reason"] == "no_tracing_backend"
+    assert [item["status"] for item in info["attempts"]] == [
+        "not_found",
+        "not_found",
+        "unsupported",
+    ]
+    # 액션 조회만 하고 PNG를 SVG로 내보내는 크래시 경로는 호출하지 않는다.
+    assert seen and all("--action-list" in argv for argv in seen)
+    assert base.calls == []
+    assert not png.with_suffix(".svg").exists()
+
+
+def test_vectorize_rejects_image_only_svg_and_deletes_file(tmp_path, monkeypatch):
+    png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: "/usr/bin/vtracer" if name == "vtracer" else None,
+    )
+    base = Recorder(gpu_lines="[]")
+
+    def runner(argv, **kwargs):
+        argv = [str(a) for a in argv]
+        joined = " ".join(argv)
+        if "vtracer" in joined and "--output" in argv:
+            target = Path(argv[argv.index("--output") + 1])
+            target.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<image href="data:image/png;base64,AAAA"/></svg>',
+                encoding="utf-8",
+            )
+            return _Result(0, "", "")
+        return base(argv, **kwargs)
+
+    info = visual_hybrid.vectorize_to_svg(png, runner=runner)
+    assert info["generated"] is False
+    assert info["backend"] == "none"
+    assert info["tool"] == "none"
+    assert info["svg"] is None
+    assert info["reason"] == "vectorizer_failed"
+    assert [item["status"] for item in info["attempts"]] == [
+        "invalid_svg",
+        "not_found",
+        "not_found",
+    ]
+    assert info["attempts"][0]["reason"] == "image_only_wrapper"
+    assert "image_only_wrapper" in info["attempts"][0]["error"]
+    assert not png.with_suffix(".svg").exists()
+
+
+def test_vectorize_falls_through_after_image_only_svg_to_next_backend(
+    tmp_path, monkeypatch
+):
+    png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in ("vtracer", "potrace") else None,
+    )
+    base = Recorder(gpu_lines="[]")
+
+    def runner(argv, **kwargs):
+        argv = [str(a) for a in argv]
+        joined = " ".join(argv)
+        if "vtracer" in joined and "--output" in argv:
+            Path(argv[argv.index("--output") + 1]).write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<image href="data:image/png;base64,AAAA"/></svg>',
+                encoding="utf-8",
+            )
+            return _Result(0, "", "")
+        return base(argv, **kwargs)
+
+    info = visual_hybrid.vectorize_to_svg(png, runner=runner)
+    assert info["generated"] is True
+    assert info["backend"] == "potrace"
+    assert info["tool"] == "potrace"
+    assert [item["status"] for item in info["attempts"]] == [
+        "invalid_svg",
+        "ok",
+    ]
+    svg = Path(info["svg"])
+    assert svg.is_file()
+    assert "<path" in svg.read_text(encoding="utf-8")
 
 
 def test_vectorize_all_backends_missing_records_gracefully(tmp_path, monkeypatch):
