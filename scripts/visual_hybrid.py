@@ -155,7 +155,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--vectorize-svg",
         action="store_true",
-        help="실행 시 vtracer가 있으면 SVG 동시 출력(계획에는 postprocess로 기록)",
+        help=(
+            "실행 시 SVG 동시 출력 — vtracer → potrace → inkscape 자동 폴백 "
+            "(계획에는 postprocess로 기록)"
+        ),
     )
     args = parser.parse_args(argv)
 

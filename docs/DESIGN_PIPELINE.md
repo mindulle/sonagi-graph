@@ -119,8 +119,11 @@ GP66 실물 설치 자산을 그대로 배선한다. 세 모드 모두 `--plan`�
 선택 인자로 얹혀 MODEL 출력 뒤에 IP-Adapter가 체이닝된다. `scribble-monoline`의
 프리셋 네거티브는 `no text, no letters, no words, no typography, no watermark, ...`로
 AI 생성 텍스트·워터마크·사진 노이즈를 강하게 금지한다. `--vectorize-svg`는 계획에
-`postprocess.vectorize_svg: true`를 남기고, 실행 시 `vtracer` CLI가 있으면 `.svg`를
-동시 출력해 `manifest.json`의 `postprocess`에 기록한다(없으면 사유만 기록).
+`postprocess.vectorize_svg: true`를 남기고, 실행 시 `vtracer` → `potrace` →
+`inkscape` 순으로 자동 폴백해 `.svg`를 동시 출력하고 사용된 백엔드와 경로를
+`manifest.json`의 `postprocess`에 기록한다(모두 없으면 `backend: "none"`과 사유만 기록).
+`monoline-illustration`/`scribble-monoline` 후처리는 사진형 웜 그레이딩·종이 그레인
+(`grain: 0.0`)을 건너뛰고 순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
 
 ```bash
 python3 scripts/visual_hybrid.py --plan --mode inpaint-composite \

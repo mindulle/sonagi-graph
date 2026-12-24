@@ -90,7 +90,25 @@ class Recorder:
         if "vtracer" in joined:
             if "--output" in argv:
                 Path(argv[argv.index("--output") + 1]).write_text(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+                    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                    encoding="utf-8",
+                )
+            return _Result(0, "", "")
+        if "potrace" in joined:
+            if "-o" in argv:
+                Path(argv[argv.index("-o") + 1]).write_text(
+                    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                    encoding="utf-8",
+                )
+            return _Result(0, "", "")
+        if "inkscape" in joined:
+            target = None
+            for token in argv:
+                if token.startswith("--export-filename="):
+                    target = token.split("=", 1)[1]
+            if target:
+                Path(target).write_text(
+                    '<svg xmlns="http://www.w3.org/2000/svg"/>',
                     encoding="utf-8",
                 )
             return _Result(0, "", "")
@@ -131,13 +149,70 @@ class Recorder:
         ]
 
 
+def _monoline_image(size=(640, 480)) -> Image.Image:
+    """모노라인 스모크 흉내: 웜 종이 노이즈 배경 + 다크 선화(가장자리 여백)."""
+    width, height = size
+    scale = 2
+    margin = 56
+    big_w, big_h = width * scale, height * scale
+    canvas = Image.new("RGB", (big_w, big_h), (242, 236, 226))
+    inner = Image.new("RGB", (big_w, big_h), (242, 236, 226))
+    draw = ImageDraw.Draw(inner)
+    # 선화 필터 흉내: 안쪽 영역에만 사선/원호 스트로크를 그려 테두리는 종이로 남긴다.
+    for offset in range(-big_h, big_w + big_h, 64):
+        draw.line(
+            [(offset, 0), (offset + big_h, big_h)],
+            fill=(32, 38, 46),
+            width=10,
+        )
+    for cx in range(margin * scale + 60, (width - margin) * scale, 120):
+        for cy in range(margin * scale + 60, (height - margin) * scale, 110):
+            draw.ellipse(
+                [cx - 36, cy - 36, cx + 36, cy + 36],
+                outline=(28, 62, 74),
+                width=6,
+            )
+    box = (
+        margin * scale,
+        margin * scale,
+        (width - margin) * scale,
+        (height - margin) * scale,
+    )
+    canvas.paste(inner.crop(box), box[:2])
+    image = canvas.resize((width, height), Image.Resampling.LANCZOS)
+    # 결정론 종이 그레인/웜 틴트 — 클린업이 순백으로 스냅해야 하는 배경 노이즈.
+    pixels = image.load()
+    for y in range(height):
+        for x in range(width):
+            r, g, b = pixels[x, y]
+            noise = ((x * 37 + y * 91) % 25) - 12
+            warm = ((x * 13 + y * 17) % 7) - 3
+            pixels[x, y] = (
+                max(0, min(255, r + noise + warm)),
+                max(0, min(255, g + noise)),
+                max(0, min(255, b + noise - warm)),
+            )
+    return image
+
+
+def _make_monoline_png(path: Path, size=(640, 480)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _monoline_image(size).save(path)
+    return path
+
+
+_PNG_BYTES_CACHE: bytes | None = None
+
+
 def _png_bytes() -> bytes:
+    global _PNG_BYTES_CACHE
     import io
 
-    image = Image.new("RGB", (32, 32), (120, 130, 140))
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
+    if _PNG_BYTES_CACHE is None:
+        buffer = io.BytesIO()
+        _monoline_image().save(buffer, format="PNG")
+        _PNG_BYTES_CACHE = buffer.getvalue()
+    return _PNG_BYTES_CACHE
 
 
 class _Result:
@@ -172,9 +247,12 @@ def test_presets_cover_genre_hybrid_presets():
     for name in visual_hybrid.list_presets():
         cfg = visual_hybrid.load_preset(name)
         assert cfg["checkpoint"].endswith(".safetensors")
-        # 8GB VRAM 예산 안의 denoise·grain
+        # 8GB VRAM 예산 안의 denoise·grain (모노라인은 순백 배경이라 grain 0 고정)
         assert 0.0 < cfg["denoise"] < 0.5
-        assert 0.0 < cfg["grain"] < 0.1
+        if name == "monoline-illustration":
+            assert cfg["grain"] == 0.0
+        else:
+            assert 0.0 < cfg["grain"] < 0.1
 
 
 def test_build_plan_is_pure_and_bounded():
@@ -549,6 +627,7 @@ def test_new_modes_and_monoline_preset_registered():
     assert "monoline-illustration" in visual_hybrid.list_presets()
     cfg = visual_hybrid.load_preset("monoline-illustration")
     assert cfg["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert cfg["grain"] == 0.0
     assert cfg["lora"]["name"] == (
         "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors"
     )
@@ -850,14 +929,35 @@ def test_run_scribble_monoline_fast_and_vectorize_mock(
     assert manifest["mode"] == "scribble-monoline"
     assert manifest["control_type"] == "scribble"
     assert manifest["fast_8step"] is True
+    assert manifest["grain"] == 0.0
+    assert manifest["grading"]["monoline_clean"] is True
+    assert manifest["grading"]["photo_grading"] is False
+    assert manifest["grading"]["paper_grain"] is False
+    assert manifest["grading"]["background"] == "#FFFFFF"
     assert manifest["postprocess"]["vectorize_svg"] is True
     assert manifest["postprocess"]["generated"] is True
+    assert manifest["postprocess"]["backend"] == "vtracer"
+    assert manifest["postprocess"]["tool"] == "vtracer"
     svg_path = Path(manifest["postprocess"]["svg"])
     assert svg_path.is_file()
     assert svg_path.suffix == ".svg"
     assert any("vtracer" in j for j in rec.joined)
+    # 모노라인 경로는 사진형 색보정·종이 그레인 CLI를 호출하지 않는다.
+    assert not any("photocraft-cli" in j for j in rec.joined)
+    assert not any("image_postprocess.py" in j for j in rec.joined)
+    # 최종 PNG 모서리 배경은 순백(#FFFFFF)이다.
+    output = Image.open(result["path"]).convert("RGB")
+    width, height = output.size
+    for corner in (
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ):
+        assert output.getpixel(corner) == (255, 255, 255)
     saved = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert saved["postprocess"]["generated"] is True
+    assert saved["postprocess"]["backend"] == "vtracer"
     assert rec.stop_calls()
 
 
@@ -878,4 +978,211 @@ def test_run_scribble_vectorize_without_vtracer_is_recorded(
     post = result["manifest"]["postprocess"]
     assert post["vectorize_svg"] is True
     assert post["generated"] is False
-    assert post["reason"] == "vtracer_not_found"
+    assert post["backend"] == "none"
+    assert post["tool"] == "none"
+    assert post["svg"] is None
+    assert post["reason"] == "no_vectorizer_found"
+    assert [item["backend"] for item in post["attempts"]] == [
+        "vtracer",
+        "potrace",
+        "inkscape",
+    ]
+    assert all(item["status"] == "not_found" for item in post["attempts"])
+
+
+# ---------------------------------------------------------------------------
+# 9. 순백 클린업 + SVG 벡터화 자동 폴백 회귀
+# ---------------------------------------------------------------------------
+
+
+def test_monoline_preset_grain_is_zero():
+    cfg = visual_hybrid.load_preset("monoline-illustration")
+    assert cfg["grain"] == 0.0
+    # 기존 사진 프리셋의 grain은 그대로 유지된다(하위 호환).
+    for name in visual_hybrid.list_presets():
+        if name == "monoline-illustration":
+            continue
+        assert 0.0 < visual_hybrid.load_preset(name)["grain"] < 0.1
+
+
+def test_grade_asset_monoline_cleans_white_without_photo_grading(tmp_path, assets_dir):
+    rec = Recorder(gpu_lines="[]")
+    raw = _make_monoline_png(tmp_path / "raw_monoline.png")
+    out = tmp_path / "clean.png"
+    result = visual_hybrid.grade_asset(
+        raw,
+        out,
+        "monoline-illustration",
+        mode="scribble-monoline",
+        target_width=640,
+        seed=20261207,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    joined = rec.joined
+    assert not any("photocraft-cli" in j for j in joined)
+    assert not any("image_postprocess.py" in j for j in joined)
+    assert result["grading"]["monoline_clean"] is True
+    assert result["grading"]["photo_grading"] is False
+    assert result["grading"]["paper_grain"] is False
+    assert result["grading"]["background"] == "#FFFFFF"
+    assert result["grading"]["cleanup"]["white_point"] == (
+        visual_hybrid.MONOLINE_WHITE_POINT
+    )
+    image = Image.open(out).convert("RGB")
+    width, height = image.size
+    assert (width, height) == (640, 480)
+    for corner in (
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ):
+        assert image.getpixel(corner) == (255, 255, 255)
+    assert result["stats"]["background"] == [255, 255, 255]
+    # 배경은 순백, 그 위 선화는 남아있다(비-blank 게이트 통과).
+    getter = getattr(image, "get_flattened_data", None)
+    pixels = list(getter()) if getter is not None else list(image.getdata())
+    dark = sum(1 for pixel in pixels if any(channel < 200 for channel in pixel))
+    assert dark > 0
+    assert (
+        result["gate"]["min_content"]
+        == (visual_hybrid.MONOLINE_GATE_OVERRIDES["min_content"])
+    )
+
+
+def test_vectorize_prefers_vtracer_over_fallbacks(tmp_path, monkeypatch):
+    png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}",
+    )
+    rec = Recorder(gpu_lines="[]")
+    info = visual_hybrid.vectorize_to_svg(png, runner=rec)
+    assert info["backend"] == "vtracer"
+    assert info["tool"] == "vtracer"
+    assert info["generated"] is True
+    svg = Path(info["svg"])
+    assert svg == png.with_suffix(".svg")
+    assert svg.is_file()
+    assert any("vtracer" in j for j in rec.joined)
+    assert not any("potrace" in j for j in rec.joined)
+    assert not any("inkscape" in j for j in rec.joined)
+    assert [item["backend"] for item in info["attempts"]] == ["vtracer"]
+
+
+def test_vectorize_falls_back_to_potrace_with_binarized_bmp(tmp_path, monkeypatch):
+    png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: "/usr/bin/potrace" if name == "potrace" else None,
+    )
+    base = Recorder(gpu_lines="[]")
+    observed = {}
+
+    def runner(argv, **kwargs):
+        argv = [str(a) for a in argv]
+        joined = " ".join(argv)
+        if "potrace" in joined:
+            source = Path(argv[-1])
+            observed["exists"] = source.is_file()
+            observed["suffix"] = source.suffix
+            observed["mode"] = Image.open(source).mode
+        return base(argv, **kwargs)
+
+    info = visual_hybrid.vectorize_to_svg(png, runner=runner)
+    assert info["backend"] == "potrace"
+    assert info["tool"] == "potrace"
+    assert info["generated"] is True
+    svg = Path(info["svg"])
+    assert svg.is_file()
+    assert observed == {"exists": True, "suffix": ".bmp", "mode": "1"}
+    assert [item["backend"] for item in info["attempts"]] == ["vtracer", "potrace"]
+    assert info["attempts"][0]["status"] == "not_found"
+    assert info["attempts"][1]["status"] == "ok"
+    argv = base.calls[0]["argv"]
+    assert "-s" in argv and "-o" in argv
+    assert argv[-1].endswith(".bmp")
+    assert argv[argv.index("-o") + 1] == str(svg)
+
+
+def test_vectorize_falls_back_to_inkscape_cli(tmp_path, monkeypatch):
+    png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: "/usr/bin/inkscape" if name == "inkscape" else None,
+    )
+    rec = Recorder(gpu_lines="[]")
+    info = visual_hybrid.vectorize_to_svg(png, runner=rec)
+    assert info["backend"] == "inkscape"
+    assert info["tool"] == "inkscape"
+    assert info["generated"] is True
+    svg = Path(info["svg"])
+    assert svg.is_file()
+    assert [item["backend"] for item in info["attempts"]] == [
+        "vtracer",
+        "potrace",
+        "inkscape",
+    ]
+    assert [item["status"] for item in info["attempts"]] == [
+        "not_found",
+        "not_found",
+        "ok",
+    ]
+    assert any("inkscape" in j for j in rec.joined)
+    assert any("--export-filename=" in j for j in rec.joined)
+
+
+def test_vectorize_all_backends_missing_records_gracefully(tmp_path, monkeypatch):
+    png = _make_monoline_png(tmp_path / "line.png")
+    monkeypatch.setattr(visual_hybrid.shutil, "which", lambda name: None)
+    rec = Recorder(gpu_lines="[]")
+    info = visual_hybrid.vectorize_to_svg(png, runner=rec)
+    assert info["backend"] == "none"
+    assert info["tool"] == "none"
+    assert info["generated"] is False
+    assert info["svg"] is None
+    assert info["reason"] == "no_vectorizer_found"
+    assert [item["backend"] for item in info["attempts"]] == [
+        "vtracer",
+        "potrace",
+        "inkscape",
+    ]
+    assert all(item["status"] == "not_found" for item in info["attempts"])
+    assert rec.calls == []
+
+
+def test_run_scribble_manifest_records_potrace_fallback(
+    tmp_path, assets_dir, monkeypatch
+):
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: "/usr/bin/potrace" if name == "potrace" else None,
+    )
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="scribble-monoline",
+        preset="monoline-illustration",
+        input_path=_make_png(tmp_path / "scribble.png"),
+        output_path=tmp_path / "out.png",
+        target_width=640,
+        vectorize_svg=True,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    post = result["manifest"]["postprocess"]
+    assert post["backend"] == "potrace"
+    assert post["tool"] == "potrace"
+    assert post["generated"] is True
+    assert Path(post["svg"]).is_file()
+    assert any("potrace" in j for j in rec.joined)
+    assert not any("vtracer" in j for j in rec.joined)
+    assert not any("inkscape" in j for j in rec.joined)
+    saved = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert saved["postprocess"]["backend"] == "potrace"
+    assert saved["postprocess"]["svg"] == post["svg"]
+    assert rec.stop_calls()
