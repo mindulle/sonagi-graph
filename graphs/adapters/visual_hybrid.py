@@ -16,8 +16,11 @@ Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
                   모노라인(scribble-monoline)
                 + OmniSR_X2 또는 4x_NMKD 업스케일 → /free → ondemand.sh stop
       │
-Stage 3 (후처리) photocraft-cli 색보정 + paper_grain + artwork_classifier
-                + mockups.verify_png + manifest.json(출처·프리셋·시드·AI 고지)
+Stage 3 (후처리) 사진 프리셋: photocraft-cli 색보정 + paper_grain
+                모노라인: 사진 그레이딩·그레인 생략 + 순백(#FFFFFF) 클린업만
+                + artwork_classifier + mockups.verify_png
+                + --vectorize-svg: vtracer → potrace → inkscape 자동 폴백
+                + manifest.json(출처·프리셋·시드·AI 고지·벡터 백엔드)
 ```
 
 ## GPU 안전 규칙
@@ -57,6 +60,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -138,6 +142,33 @@ DEFAULT_GATE: Dict[str, Any] = {
     "max_content": 0.995,
     "min_edge_stddev": 0.3,
 }
+
+#: 모노라인 선화(순백 배경) 전용 화이트 클린업 파라미터.
+#: `monoline-illustration` / `scribble-monoline`은 사진 색보정·종이 그레인을
+#: 건너뛰고, 명도 >= WHITE_POINT를 순백(#FFFFFF)으로 스냅하고 그 아래는
+#: BLACK_POINT..WHITE_POINT 구간을 선형 대비 스트레치한다.
+MONOLINE_WHITE_POINT = 215
+MONOLINE_BLACK_POINT = 30
+
+#: 순백 위 선화는 사진보다 콘텐츠 비율이 훨씬 낮고(선 두께), 흑백 2색일 수도 있다.
+#: 기본 게이트를 그대로 쓰면 정상 선화가 `min_content`/`min_colors`/엣지 밴드에서
+#: 거짓 실패하므로 모노라인 경로에서만 아래 항목을 완화한다.
+MONOLINE_GATE_OVERRIDES: Dict[str, Any] = {
+    "min_stddev": 2.0,
+    "min_colors": 2,
+    "min_content": 0.005,
+    "min_edge_stddev": 0.0,
+}
+
+#: SVG 벡터화 자동 폴백 우선순위.
+VECTORIZE_BACKENDS = ("vtracer", "potrace", "inkscape")
+POTRACE_THRESHOLD = 160
+
+#: SVG 결과가 "진짜" 벡터인지 판정할 때 인정하는 도형 요소.
+VECTOR_SHAPE_TAGS = ("path", "polygon", "polyline", "rect", "circle")
+
+#: Inkscape CLI `--action-list`에서 찾을 비트맵→패스 추적 액션 이름 후보.
+INKSCAPE_TRACE_ACTIONS = ("trace-bitmap", "object-trace", "path-trace")
 
 #: 장르별 화풍 프리셋. `genres.hybrid_preset`가 이 키를 지목한다(#151).
 PRESETS: Dict[str, Dict[str, Any]] = {
@@ -279,7 +310,8 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         },
         "hue_sat": {"hue": 0, "saturation": -10, "lightness": 1},
         "bright_contrast": {"brightness": 2, "contrast": 5},
-        "grain": 0.012,
+        # 모노라인은 종이 그레인을 칠하지 않는다 — 순백 배경 위 선화만 남긴다.
+        "grain": 0.0,
         "lora": {
             "name": MONOLINE_LORA,
             "strength_model": 0.85,
@@ -604,9 +636,7 @@ def _validate_lora(lora: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
         try:
             value = float(raw)
         except (TypeError, ValueError) as exc:
-            raise VisualHybridError(
-                f"lora {key}가 숫자가 아니다: {raw!r}"
-            ) from exc
+            raise VisualHybridError(f"lora {key}가 숫자가 아니다: {raw!r}") from exc
         if not (0.0 < value <= 2.0):
             raise VisualHybridError(
                 f"lora {key}는 0.0 < x <= 2.0 범위여야 한다: {value}"
@@ -1388,6 +1418,7 @@ def grade_asset(
     out_path: Path,
     preset: str,
     *,
+    mode: Optional[str] = None,
     target_width: int = 0,
     seed: int = DEFAULT_SEED,
     paths: Optional[VisualPaths] = None,
@@ -1395,110 +1426,133 @@ def grade_asset(
     log: Any = None,
     gate: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """photocraft-cli 색보정 → paper_grain → 크기 정렬 → 판별 → 픽셀 게이트."""
+    """Stage 3 후처리.
+
+    사진 프리셋은 `photocraft-cli` 색보정 → paper_grain → 크기 정렬 → 판별 →
+    픽셀 게이트 순으로 돈다. `monoline-illustration` 프리셋 또는
+    `scribble-monoline` 모드는 사진형 웜 그레이딩·종이 그레인을 건너뛰고
+    순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
+    """
     paths = paths or VisualPaths()
     runner = _runner(runner)
     cfg = load_preset(preset)
     raw_png = Path(raw_png)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    monoline_clean = _is_monoline_clean(mode, preset)
+    grading: Dict[str, Any] = {
+        "preset": preset,
+        "mode": mode,
+        "monoline_clean": monoline_clean,
+        "photo_grading": not monoline_clean,
+        "paper_grain": not monoline_clean,
+        "background": "#FFFFFF" if monoline_clean else None,
+    }
 
     with tempfile.TemporaryDirectory(prefix="visual-hybrid-") as td:
         td_p = Path(td)
-        graded = td_p / "graded.png"
-        _run_cli(
-            [
-                paths.photocraft,
-                "run",
-                str(raw_png),
-                "--cmd",
-                "image.adjustments.colorBalance",
-                "--params",
-                json.dumps(cfg["color_balance"]),
-                "--cmd",
-                "image.adjustments.hueSaturation",
-                "--params",
-                json.dumps(cfg["hue_sat"]),
-                "--cmd",
-                "image.adjustments.brightnessContrast",
-                "--params",
-                json.dumps(cfg["bright_contrast"]),
-                "--out",
-                str(graded),
-            ],
-            runner=runner,
-            what="photocraft 색보정",
-            log=log,
-        )
-        if not graded.is_file():
-            raise VisualHybridError(f"photocraft 색보정 산출물이 없다: {graded}")
-
-        grained = td_p / "grained.png"
-        script = _assets_script("image_postprocess.py", paths.assets_dir)
-        if script is None:
-            raise VisualHybridError(
-                "image_postprocess.py를 찾지 못했다 — SONAGI_ASSETS_DIR를 확인하라"
+        if monoline_clean:
+            # 사진 색보정·종이 그레인 호출 없이 살균 순백 배경만 남긴다.
+            grading["cleanup"] = _clean_monoline_white(
+                raw_png, out_path, target_width=target_width
             )
-        _run_cli(
-            [
-                sys.executable,
-                str(script),
-                str(graded),
-                "--out",
-                str(grained),
-                "--op",
-                "grain",
-                "--strength",
-                str(cfg["grain"]),
-                "--seed",
-                str(int(seed)),
-            ],
-            runner=runner,
-            what="paper_grain",
-            log=log,
-        )
-        if not grained.is_file():
-            raise VisualHybridError(f"paper_grain 산출물이 없다: {grained}")
+        else:
+            graded = td_p / "graded.png"
+            _run_cli(
+                [
+                    paths.photocraft,
+                    "run",
+                    str(raw_png),
+                    "--cmd",
+                    "image.adjustments.colorBalance",
+                    "--params",
+                    json.dumps(cfg["color_balance"]),
+                    "--cmd",
+                    "image.adjustments.hueSaturation",
+                    "--params",
+                    json.dumps(cfg["hue_sat"]),
+                    "--cmd",
+                    "image.adjustments.brightnessContrast",
+                    "--params",
+                    json.dumps(cfg["bright_contrast"]),
+                    "--out",
+                    str(graded),
+                ],
+                runner=runner,
+                what="photocraft 색보정",
+                log=log,
+            )
+            if not graded.is_file():
+                raise VisualHybridError(f"photocraft 색보정 산출물이 없다: {graded}")
 
-        final_source = grained
-        if target_width and target_width > 0:
-            stats = mockups.pixel_stats(grained)
-            if stats["width"] != target_width:
-                target_h = _even(round(stats["height"] * target_width / stats["width"]))
-                resized = td_p / "final.png"
-                _run_cli(
-                    [
-                        paths.photocraft,
-                        "run",
-                        str(grained),
-                        "--cmd",
-                        "image.crop",
-                        "--params",
-                        json.dumps(
-                            {
-                                "x": 0,
-                                "y": 0,
-                                "width": stats["width"],
-                                "height": stats["height"],
-                                "targetWidth": int(target_width),
-                                "targetHeight": target_h,
-                                "resample": "lanczos",
-                            }
-                        ),
-                        "--out",
-                        str(resized),
-                    ],
-                    runner=runner,
-                    what="photocraft 리샘플",
-                    log=log,
+            grained = td_p / "grained.png"
+            script = _assets_script("image_postprocess.py", paths.assets_dir)
+            if script is None:
+                raise VisualHybridError(
+                    "image_postprocess.py를 찾지 못했다 — SONAGI_ASSETS_DIR를 확인하라"
                 )
-                if not resized.is_file():
-                    raise VisualHybridError(
-                        f"photocraft 리샘플 산출물이 없다: {resized}"
-                    )
-                final_source = resized
+            _run_cli(
+                [
+                    sys.executable,
+                    str(script),
+                    str(graded),
+                    "--out",
+                    str(grained),
+                    "--op",
+                    "grain",
+                    "--strength",
+                    str(cfg["grain"]),
+                    "--seed",
+                    str(int(seed)),
+                ],
+                runner=runner,
+                what="paper_grain",
+                log=log,
+            )
+            if not grained.is_file():
+                raise VisualHybridError(f"paper_grain 산출물이 없다: {grained}")
 
-        out_path.write_bytes(final_source.read_bytes())
+            final_source = grained
+            if target_width and target_width > 0:
+                stats = mockups.pixel_stats(grained)
+                if stats["width"] != target_width:
+                    target_h = _even(
+                        round(stats["height"] * target_width / stats["width"])
+                    )
+                    resized = td_p / "final.png"
+                    _run_cli(
+                        [
+                            paths.photocraft,
+                            "run",
+                            str(grained),
+                            "--cmd",
+                            "image.crop",
+                            "--params",
+                            json.dumps(
+                                {
+                                    "x": 0,
+                                    "y": 0,
+                                    "width": stats["width"],
+                                    "height": stats["height"],
+                                    "targetWidth": int(target_width),
+                                    "targetHeight": target_h,
+                                    "resample": "lanczos",
+                                }
+                            ),
+                            "--out",
+                            str(resized),
+                        ],
+                        runner=runner,
+                        what="photocraft 리샘플",
+                        log=log,
+                    )
+                    if not resized.is_file():
+                        raise VisualHybridError(
+                            f"photocraft 리샘플 산출물이 없다: {resized}"
+                        )
+                    final_source = resized
+
+            out_path.write_bytes(final_source.read_bytes())
 
     stats = mockups.pixel_stats(out_path)
     if target_width and stats["width"] != int(target_width):
@@ -1506,7 +1560,9 @@ def grade_asset(
         raise VisualHybridError(
             f"목표 폭 {target_width}px을 맞추지 못했다(실제 {stats['width']}px)"
         )
-    resolved_gate = dict(DEFAULT_GATE)
+    resolved_gate: Dict[str, Any] = dict(DEFAULT_GATE)
+    if monoline_clean:
+        resolved_gate.update(MONOLINE_GATE_OVERRIDES)
     resolved_gate["width"] = stats["width"]
     resolved_gate["height"] = stats["height"]
     if gate:
@@ -1523,7 +1579,75 @@ def grade_asset(
         "stats": stats,
         "gate": resolved_gate,
         "checks": verdict["checks"],
+        "grading": grading,
         "artwork": classify_artwork(out_path, paths=paths, runner=runner, log=log),
+    }
+
+
+def _is_monoline_clean(mode: Optional[str], preset: str) -> bool:
+    """사진형 색보정·종이 그레인을 건너뛰는 순백 선화 경로인가."""
+    return mode == "scribble-monoline" or preset == "monoline-illustration"
+
+
+def _clean_monoline_white(
+    raw_png: Path,
+    out_path: Path,
+    *,
+    target_width: int = 0,
+    white_point: int = MONOLINE_WHITE_POINT,
+    black_point: int = MONOLINE_BLACK_POINT,
+) -> Dict[str, Any]:
+    """순백(#FFFFFF) 배경 대비 클린업 — Pillow만 쓴다(외부 CLI 없음).
+
+    종이 그레인·웜 틴트로 오염된 배경(명도 >= white_point)을 순백으로 스냅하고,
+    선화 픽셀은 black_point..white_point 구간을 선형으로 스트레치해 칼같이
+    떨어뜨린다. 목표 폭이 주어지면 LANCZOS로 먼저 리샘플한다.
+    """
+    from PIL import Image
+
+    raw_png = Path(raw_png)
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if not 0 <= black_point < white_point <= 255:
+        raise VisualHybridError(
+            "모노라인 클린업 임계값이 잘못됐다: "
+            f"black={black_point} white={white_point}"
+        )
+    with Image.open(raw_png) as source:
+        rgb = source.convert("RGB")
+    width, height = rgb.size
+    resized = False
+    if target_width and target_width > 0 and width != int(target_width):
+        target_w = int(target_width)
+        target_h = _even(round(height * target_w / width))
+        rgb = rgb.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        width, height = rgb.size
+        resized = True
+
+    white_mask = rgb.convert("L").point(
+        lambda value: 255 if value >= white_point else 0
+    )
+    span = white_point - black_point
+    lut = [
+        0
+        if value <= black_point
+        else 255
+        if value >= white_point
+        else int(round((value - black_point) * 255 / span))
+        for value in range(256)
+    ]
+    leveled = rgb.point(lut * 3)
+    pure_white = Image.new("RGB", rgb.size, (255, 255, 255))
+    cleaned = Image.composite(pure_white, leveled, white_mask)
+    cleaned.save(out_path)
+    return {
+        "cleanup": "white_background_contrast",
+        "background": "#FFFFFF",
+        "white_point": int(white_point),
+        "black_point": int(black_point),
+        "resized": resized,
+        "width": width,
+        "height": height,
     }
 
 
@@ -1584,6 +1708,7 @@ def build_manifest(
     loras: Optional[Sequence[Mapping[str, Any]]] = None,
     fast_8step: bool = False,
     postprocess: Optional[Mapping[str, Any]] = None,
+    grading: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """출처를 남긴다. `origin="generated"` + AI 고지는 필수다."""
     cfg = load_preset(preset)
@@ -1610,6 +1735,8 @@ def build_manifest(
         "mask": str(mask) if mask else None,
         "inpaint_grow": int(inpaint_grow) if inpaint_grow is not None else None,
         "fast_8step": bool(fast_8step),
+        "grain": float(cfg.get("grain", 0.0)),
+        "grading": dict(grading) if grading else None,
         "postprocess": dict(postprocess) if postprocess else {"vectorize_svg": False},
     }
     if source is not None:
@@ -1691,9 +1818,7 @@ def run(
             raise VisualHybridError(f"마스크 이미지가 없다: {mask_path}")
     if mode == "style-lock":
         if style_ref is None:
-            raise VisualHybridError(
-                "--mode style-lock에는 --style-ref가 필요하다"
-            )
+            raise VisualHybridError("--mode style-lock에는 --style-ref가 필요하다")
         style_ref = Path(style_ref)
         if not style_ref.is_file():
             raise VisualHybridError(f"스타일 레퍼런스 이미지가 없다: {style_ref}")
@@ -1775,6 +1900,7 @@ def run(
                 raw_comfy,
                 output_path,
                 preset,
+                mode=mode,
                 target_width=target_width,
                 seed=seed,
                 paths=paths,
@@ -1784,9 +1910,7 @@ def run(
             postprocess: Dict[str, Any] = {"vectorize_svg": bool(vectorize_svg)}
             if vectorize_svg:
                 postprocess.update(
-                    vectorize_to_svg(
-                        output_path, runner=runner, log=log
-                    )
+                    vectorize_to_svg(output_path, runner=runner, log=log)
                 )
                 if postprocess.get("svg"):
                     graded["svg_path"] = postprocess["svg"]
@@ -1815,6 +1939,7 @@ def run(
         loras=plan.get("loras"),
         fast_8step=fast_8step,
         postprocess=postprocess,
+        grading=graded.get("grading"),
     )
     manifest_path = output_path.with_name("manifest.json")
     manifest_path.write_text(
@@ -1826,6 +1951,96 @@ def run(
     return graded
 
 
+def _binarize_for_potrace(
+    png_path: Path, out_bmp: Path, *, threshold: int = POTRACE_THRESHOLD
+) -> Path:
+    """potrace 입력용 흑백 `.bmp` 이진화(PIL). 검은 선화=전경, 흰 배경=후경."""
+    from PIL import Image
+
+    with Image.open(png_path) as image:
+        if image.mode in ("RGBA", "LA") or (
+            image.mode == "P" and "transparency" in image.info
+        ):
+            rgba = image.convert("RGBA")
+            canvas = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            canvas.alpha_composite(rgba)
+            gray = canvas.convert("L")
+        else:
+            gray = image.convert("L")
+    binary = gray.point(lambda value: 0 if value < threshold else 255).convert(
+        "1", dither=Image.Dither.NONE
+    )
+    binary.save(out_bmp)
+    return out_bmp
+
+
+def _remove_file(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+
+def _validate_svg_output(svg_path: Path) -> Tuple[bool, str]:
+    """생성된 SVG가 실제 벡터 도형을 담고 있는지 검증한다.
+
+    `<image>`만 있는 래퍼(비트맵 임베드)나 도형이 없는 빈 SVG는 거부한다.
+    반환값은 `(ok, reason)` — 실패 사유는 `image_only_wrapper`,
+    `no_vector_paths`, `unreadable` 중 하나다.
+    """
+    try:
+        text = svg_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, "unreadable"
+    lowered = text.lower()
+    prefix = r"<\s*(?:[a-z0-9_.-]+:)?"
+    has_shape = any(
+        re.search(prefix + tag + r"\b", lowered) for tag in VECTOR_SHAPE_TAGS
+    )
+    has_image = re.search(prefix + r"image\b", lowered) is not None
+    if has_shape:
+        return True, ""
+    if has_image:
+        return False, "image_only_wrapper"
+    return False, "no_vector_paths"
+
+
+def _inkscape_trace_action(
+    executable: str,
+    *,
+    runner: Runner,
+    log: Any = None,
+) -> Optional[str]:
+    """Inkscape CLI가 비트맵→패스 추적 액션을 지원하는지 조회한다.
+
+    Inkscape 1.1 등 구버전 CLI는 `tracebitmap` 액션이 없어 PNG를 열어
+    `<image>`로 감싼 SVG만 내보낸다. 액션이 없으면 None을 돌려주고 호출측이
+    GUI/GTK를 띄우지 않고 깨끗하게 실패 처리한다.
+    """
+    try:
+        result = runner([executable, "--action-list"], timeout=30, check=False, log=log)
+    except Exception:  # noqa: BLE001 - 조회 실패는 미지원으로 처리
+        return None
+    if not _ok(result):
+        return None
+    names: List[str] = []
+    for line in _stdout(result).splitlines():
+        if ":" not in line:
+            continue
+        name = line.split(":", 1)[0].strip()
+        if name:
+            names.append(name)
+    for candidate in INKSCAPE_TRACE_ACTIONS:
+        if candidate in names:
+            return candidate
+    for name in names:
+        if "trace" in name and "bitmap" in name:
+            return name
+    return None
+
+
 def vectorize_to_svg(
     png_path: Path,
     *,
@@ -1833,29 +2048,141 @@ def vectorize_to_svg(
     runner: Optional[Runner] = None,
     log: Any = None,
 ) -> Dict[str, Any]:
-    """`vtracer` CLI가 있으면 PNG를 SVG로 벡터화한다. 없으면 기록만 남기고 넘긴다."""
+    """PNG를 SVG로 벡터화한다 — `vtracer` → `potrace` → `inkscape` 자동 폴백.
+
+    사용 가능한 첫 백엔드를 쓰고, 생성된 `.svg`가 실제 벡터 도형(`<path>`
+    등)을 포함하고 `<image>` 전용 래퍼가 아닌지 검증한 뒤 결과를
+    manifest.postprocess에 남긴다. 검증 실패한 `.svg`는 삭제하고 다음
+    백엔드로 넘어간다. 모두 없거나 실패하면 예외 대신 `generated=False`와
+    사유를 기록한다.
+    """
     png_path = Path(png_path)
     svg_path = Path(out_path) if out_path else png_path.with_suffix(".svg")
+    if svg_path.parent and not svg_path.parent.exists():
+        svg_path.parent.mkdir(parents=True, exist_ok=True)
+    runner = _runner(runner)
     info: Dict[str, Any] = {
         "enabled": True,
-        "tool": "vtracer",
+        "backend": "none",
+        "tool": "none",
         "generated": False,
         "svg": None,
+        "attempts": [],
     }
-    vtracer = shutil.which("vtracer")
-    if not vtracer:
-        info["reason"] = "vtracer_not_found"
+    for backend in VECTORIZE_BACKENDS:
+        executable = shutil.which(backend)
+        if not executable:
+            info["attempts"].append({"backend": backend, "status": "not_found"})
+            continue
+        _remove_file(svg_path)
+        attempt: Dict[str, Any] = {
+            "backend": backend,
+            "status": "ok",
+            "executable": executable,
+        }
+        try:
+            if backend == "vtracer":
+                _run_cli(
+                    [
+                        executable,
+                        "--input",
+                        str(png_path),
+                        "--output",
+                        str(svg_path),
+                    ],
+                    runner=runner,
+                    what="vtracer SVG 벡터화",
+                    log=log,
+                )
+            elif backend == "potrace":
+                with tempfile.TemporaryDirectory(prefix="vectorize-potrace-") as td:
+                    bmp_path = _binarize_for_potrace(
+                        png_path, Path(td) / "potrace_input.bmp"
+                    )
+                    _run_cli(
+                        [
+                            executable,
+                            "-s",
+                            "-o",
+                            str(svg_path),
+                            str(bmp_path),
+                        ],
+                        runner=runner,
+                        what="potrace SVG 벡터화",
+                        log=log,
+                    )
+            else:  # inkscape
+                action = _inkscape_trace_action(executable, runner=runner, log=log)
+                if not action:
+                    attempt["status"] = "unsupported"
+                    attempt["error"] = (
+                        "inkscape CLI에 비트맵→패스 추적 액션이 없다 "
+                        "(--action-list에 trace-bitmap/object-trace 없음). "
+                        "vtracer 또는 potrace를 설치하라."
+                    )
+                    info["attempts"].append(attempt)
+                    continue
+                actions = (
+                    f"select-all;{action};export-type:svg;export-plain-svg;"
+                    f"export-filename:{svg_path};export-do"
+                )
+                inkscape_argv = [
+                    executable,
+                    str(png_path),
+                    "--actions",
+                    actions,
+                ]
+                if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                    xvfb_run = shutil.which("xvfb-run")
+                    if not xvfb_run:
+                        attempt["status"] = "unsupported"
+                        attempt["error"] = (
+                            "headless 환경에 xvfb-run이 없어 inkscape "
+                            "추적을 실행할 수 없다"
+                        )
+                        info["attempts"].append(attempt)
+                        continue
+                    inkscape_argv = [xvfb_run, "-a", *inkscape_argv]
+                _run_cli(
+                    inkscape_argv,
+                    runner=runner,
+                    what="inkscape SVG 벡터화",
+                    log=log,
+                )
+        except Exception as exc:  # noqa: BLE001 - 다음 백엔드로 폴백한다
+            attempt["status"] = "failed"
+            attempt["error"] = str(exc)[:300]
+            _remove_file(svg_path)
+            info["attempts"].append(attempt)
+            continue
+        if not svg_path.is_file():
+            attempt["status"] = "no_output"
+            info["attempts"].append(attempt)
+            continue
+        valid, invalid_reason = _validate_svg_output(svg_path)
+        if not valid:
+            attempt["status"] = "invalid_svg"
+            attempt["reason"] = invalid_reason
+            attempt["error"] = (
+                f"벡터 도형이 없는 SVG다({invalid_reason}) — "
+                "<image> 래퍼/빈 SVG는 거부하고 파일을 삭제한다"
+            )
+            _remove_file(svg_path)
+            info["attempts"].append(attempt)
+            continue
+        info["attempts"].append(attempt)
+        info["backend"] = backend
+        info["tool"] = backend
+        info["generated"] = True
+        info["svg"] = str(svg_path)
         return info
-    _run_cli(
-        [vtracer, "--input", str(png_path), "--output", str(svg_path)],
-        runner=_runner(runner),
-        what="vtracer SVG 벡터화",
-        log=log,
-    )
-    if not svg_path.is_file():
-        raise VisualHybridError(f"vtracer SVG 산출물이 없다: {svg_path}")
-    info["generated"] = True
-    info["svg"] = str(svg_path)
+    statuses = {item["status"] for item in info["attempts"]}
+    if statuses == {"not_found"}:
+        info["reason"] = "no_vectorizer_found"
+    elif statuses and statuses <= {"not_found", "unsupported"}:
+        info["reason"] = "no_tracing_backend"
+    else:
+        info["reason"] = "vectorizer_failed"
     return info
 
 
@@ -1872,7 +2199,9 @@ def _prepare_mask(
     root = work_dir or Path(tempfile.mkdtemp(prefix="visual-mask-"))
     target = root / "prep_mask.png"
     with Image.open(mask_path) as image:
-        image.convert("L").resize((width, height), Image.Resampling.LANCZOS).save(target)
+        image.convert("L").resize((width, height), Image.Resampling.LANCZOS).save(
+            target
+        )
     return target
 
 
