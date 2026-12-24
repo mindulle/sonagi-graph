@@ -334,6 +334,8 @@ def test_windows_idle_shell_allowlist_is_closed():
             "searchhost.exe",
             "textinputhost.exe",
             "lockapp.exe",
+            "figma.exe",
+            "notepad.exe",
         }
     )
 
@@ -375,6 +377,19 @@ def test_windows_wddm_idle_desktop_shells_pass_guard_and_release():
 def test_windows_shell_name_case_and_path_variants_are_ignored(name):
     runner = probe_runner(windows_apps=[f"77, {name}, [N/A]"])
     assert gpu_host.check_gpu_idle(runner=runner)["idle"] is True
+
+
+def test_gp66_windows_gui_apps_with_na_memory_are_ignored():
+    """GP66 WDDM이 Figma·Notepad를 [N/A]로 나열해도 실제 VRAM은 유휴다."""
+    rows = [
+        "6548, C:\\Users\\hoofo\\AppData\\Local\\Figma\\app-126.11.11\\Figma.exe, [N/A]",
+        "22012, C:\\Users\\hoofo\\AppData\\Local\\Figma\\app-126.11.11\\Figma.exe, [N/A]",
+        "9724, C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad_11.2609.11.0_x64__8wekyb3d8bbwe\\Notepad\\Notepad.exe, [N/A]",
+    ]
+    runner = probe_runner(windows_apps=rows)
+    outcome = gpu_host.check_gpu_idle(runner=runner)
+    assert outcome["idle"] is True
+    assert outcome["ignored_windows_apps"] == rows
 
 
 @pytest.mark.parametrize(

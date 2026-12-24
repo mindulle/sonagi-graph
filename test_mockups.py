@@ -1579,3 +1579,15 @@ def test_smoke_cli_renders_html_template(tmp_path):
     payload = json.loads(result.stdout)
     assert payload["template"] == "loud_cover_1200x1200"
     assert payload["gate"]["ok"] is True
+
+
+def test_font_css_skips_unreadable_font_dir(monkeypatch):
+    from pathlib import Path as _Path
+
+    def raise_permission(self):
+        raise PermissionError("restricted font dir")
+
+    monkeypatch.setattr(_Path, "is_dir", raise_permission)
+    css = mockups._font_css()
+    assert "@font-face" not in css
+    assert "Pretendard" in css

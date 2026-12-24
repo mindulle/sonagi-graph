@@ -259,6 +259,20 @@ def test_union_control_type_mapping(control_type, expected):
     assert wf["6"]["inputs"]["type"] == expected
 
 
+def test_comfy_driver_serializes_workflows_as_list_not_string():
+    """원격 드라이버가 워크플로우 JSON을 이중 인코딩해 문자열로 보내지 않는다."""
+    workflows = [
+        {"1": {"class_type": "LoadImage", "inputs": {"image": "in.png"}}},
+        {"1": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}}},
+    ]
+    code = visual_hybrid.comfy_driver_code(workflows, "/tmp/out.png")
+    line = next(row for row in code.splitlines() if row.startswith("wfs = "))
+    namespace: dict = {"json": json}
+    exec(line, namespace)  # noqa: S102 - 생성된 한 줄 리터럴만 평가한다
+    assert namespace["wfs"] == workflows
+    assert isinstance(namespace["wfs"], list)
+
+
 def test_unknown_control_type_and_mode_rejected():
     with pytest.raises(visual_hybrid.VisualHybridError):
         visual_hybrid.build_workflows(

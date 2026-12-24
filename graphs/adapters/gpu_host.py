@@ -67,10 +67,11 @@ TAR_MARKER = "SCENE3D_TAR:"
 #: compute-apps에 항상 나오지 않으므로 이중 프로브가 필요하다.
 WINDOWS_NVIDIA_SMI = "/mnt/c/Windows/System32/nvidia-smi.exe"
 
-#: Windows WDDM은 데스크톱 합성기·셸을 항상 compute-apps로 나열하면서 VRAM을
-#: `[N/A]`로 보고한다. 이 행들은 실제 GPU 연산이 아니므로 **Windows 프로브에서
-#: 온 행에 한해**, 이름이 아래 목록이고 메모리가 0/미상일 때만 무시한다.
-#: WSL 행 · 비셸 프로세스 · 0이 아닌 메모리는 절대 무시하지 않는다.
+#: Windows WDDM은 데스크톱 합성기·셸과 GPU를 쓰지 않는 GUI 앱(Figma·Notepad 등)을
+#: 항상 compute-apps로 나열하면서 VRAM을 `[N/A]`로 보고한다. 이 행들은 실제 GPU
+#: 연산이 아니므로 **Windows 프로브에서 온 행에 한해**, 이름이 아래 목록이고
+#: 메모리가 0/미상일 때만 무시한다. WSL 행 · 비셸 프로세스 · 0이 아닌 메모리는
+#: 절대 무시하지 않는다.
 WINDOWS_IDLE_SHELL_PROCESSES: frozenset[str] = frozenset(
     {
         "dwm.exe",
@@ -81,6 +82,8 @@ WINDOWS_IDLE_SHELL_PROCESSES: frozenset[str] = frozenset(
         "searchhost.exe",
         "textinputhost.exe",
         "lockapp.exe",
+        "figma.exe",
+        "notepad.exe",
     }
 )
 

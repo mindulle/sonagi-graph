@@ -1227,12 +1227,12 @@ def comfy_driver_code(
     구도를 이어받게 한다(8GB VRAM에서 SDXL+ControlNet을 내리고 업스케일만 돌린다).
     """
     return f"""
-import json, shutil, time, urllib.request
+import json, shutil, time, urllib.error, urllib.request
 
 COMFY = {comfy_url!r}
 OUT = {remote_out_path!r}
 ROOT = {DEFAULT_REMOTE_ROOT!r}
-wfs = json.loads({json.dumps(json.dumps(list(workflows)))!r})
+wfs = json.loads({json.dumps(list(workflows))!r})
 
 def post(path, payload, timeout=30):
     req = urllib.request.Request(
@@ -1240,7 +1240,11 @@ def post(path, payload, timeout=30):
         data=json.dumps(payload).encode(),
         headers={{'Content-Type': 'application/json'}},
     )
-    return json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode('utf-8', 'replace')
+        raise RuntimeError('HTTP %d %s: %s' % (exc.code, path, body[:2000]))
 
 last_src = None
 for idx, wf in enumerate(wfs):
