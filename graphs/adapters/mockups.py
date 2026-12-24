@@ -1345,7 +1345,13 @@ def _font_css() -> str:
         ("Pretendard-Bold.ttf", 700),
     )
     for folder in font_dirs:
-        if folder is None or not folder.is_dir():
+        if folder is None:
+            continue
+        try:
+            if not folder.is_dir():
+                continue
+        except OSError:
+            # 접근 권한이 없는 호스트 경로는 폰트가 없는 것으로 보고 건너뛴다.
             continue
         if (folder / "Pretendard-Regular.ttf").is_file():
             for fname, weight in weights:
