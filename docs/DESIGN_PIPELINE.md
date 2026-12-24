@@ -103,6 +103,34 @@ plan["workflows"]      # GPU 없이 워크플로우 JSON 확인
 그 출력을 소비한다. LoRA가 없으면 체크포인트를 그대로 쓴다(기존 경로 무변경).
 CLI는 `--lora <파일>.safetensors[:강도]`다.
 
+## 3.5. 3모드 확장 — 인페인트 합성 · 스타일 고정 · 모노라인 선화
+
+GP66 실물 설치 자산을 그대로 배선한다. 세 모드 모두 `--plan`은 GPU·SSH 없이
+완전한 ComfyUI API 워크플로우 JSON을 만들고, `--run`의 필수 파일 누락·범위 이탈은
+**GPU 가드·ComfyUI 기동 전에** `VisualHybridError`로 거부한다.
+
+| 모드 | 필수/선택 인자 | 실물 노드·모델 |
+| --- | --- | --- |
+| `inpaint-composite` | `--mask <png>` 필수, `--inpaint-grow`(기본 6, 0..256), `--denoise`(기본 0.85) | `LoadImageMask`(red) → `INPAINT_ExpandMask` → `INPAINT_VAEEncodeInpaintConditioning` → `INPAINT_LoadFooocusInpaint`(`fooocus_inpaint_head.pth`+`inpaint_v26.fooocus.patch`) → `INPAINT_ApplyFooocusInpaint` |
+| `style-lock` | `--style-ref <png>` 필수, `--style-weight`(기본 0.65, `0 < w <= 1.2`) | `IPAdapterModelLoader`(`ip-adapter_sdxl_vit-h.safetensors`) + `CLIPVisionLoader`(`clip-vision_vit-h.safetensors`) → `IPAdapterAdvanced`(`style transfer`) |
+| `scribble-monoline` | 프리셋 `monoline-illustration`, `--fast-8step`, `--vectorize-svg`, `--lora` 오버라이드 | ControlNet Union `SetUnionControlNetType` type `hed/pidi/scribble/ted` + `ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors`(0.85) [+ `Hyper-SDXL-8steps-CFG-lora.safetensors` 8 steps/low CFG] |
+
+`--style-ref`/`--style-weight`는 `refine-tile`·`guided-generate`·`inpaint-composite`에도
+선택 인자로 얹혀 MODEL 출력 뒤에 IP-Adapter가 체이닝된다. `scribble-monoline`의
+프리셋 네거티브는 `no text, no letters, no words, no typography, no watermark, ...`로
+AI 생성 텍스트·워터마크·사진 노이즈를 강하게 금지한다. `--vectorize-svg`는 계획에
+`postprocess.vectorize_svg: true`를 남기고, 실행 시 `vtracer` CLI가 있으면 `.svg`를
+동시 출력해 `manifest.json`의 `postprocess`에 기록한다(없으면 사유만 기록).
+
+```bash
+python3 scripts/visual_hybrid.py --plan --mode inpaint-composite \
+  --preset d2c-product-studio --mask mask.png --inpaint-grow 6
+python3 scripts/visual_hybrid.py --plan --mode style-lock \
+  --preset editorial-brand --style-ref ref.png --style-weight 0.65
+python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
+  --fast-8step --vectorize-svg
+```
+
 ## 4. 표면 범위 계약 (`surface_scope` · `svg_scope`)
 
 장르 레시피 네 장은 이제 표면 계약을 선언한다.
