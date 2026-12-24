@@ -20,6 +20,28 @@ GPU도 SSH도 건드리지 않는다.
 
     # 장르 LoRA 슬롯(#151)
     python3 scripts/visual_hybrid.py --run --lora editorial-ink.safetensors:0.85
+
+    # 3모드 확장 — Fooocus 인페인트 합성 / IP-Adapter 스타일 고정 / 모노라인 선화
+    python3 scripts/visual_hybrid.py --plan --mode inpaint-composite \
+        --preset d2c-product-studio --mask mask.png --inpaint-grow 6 --denoise 0.85
+    python3 scripts/visual_hybrid.py --plan --mode style-lock \
+        --preset editorial-brand --style-ref ref.png --style-weight 0.65
+    python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
+        --preset monoline-illustration --control-type scribble \
+        --fast-8step --vectorize-svg
+
+    # 기존 모드에 스타일 고정 체이닝
+    python3 scripts/visual_hybrid.py --plan --mode refine-tile \
+        --preset care-interior --style-ref ref.png --style-weight 0.65
+
+    # 실행 예(사람이 GPU 접근 권한으로 직접)
+    python3 scripts/visual_hybrid.py --run --mode inpaint-composite \
+        --input product.png --mask mask.png --output out/composite.png
+    python3 scripts/visual_hybrid.py --run --mode style-lock \
+        --input draft.png --style-ref ref.png --output out/locked.png
+    python3 scripts/visual_hybrid.py --run --mode scribble-monoline \
+        --preset monoline-illustration --input scribble.png \
+        --output out/monoline.png --fast-8step --vectorize-svg
 """
 
 from __future__ import annotations
@@ -44,6 +66,8 @@ def _parse_lora(raw: str | None) -> dict | None:
         raise SystemExit(f"--lora 강도를 숫자로 줄 수 없다: {raw!r}") from exc
     if not name.strip().endswith(".safetensors"):
         raise SystemExit(f"--lora 이름은 .safetensors여야 한다: {name!r}")
+    if not (0.0 < value <= 2.0):
+        raise SystemExit(f"--lora 강도는 0.0 < x <= 2.0 범위여야 한다: {value}")
     return {"name": name.strip(), "strength_model": value, "strength_clip": value}
 
 
@@ -63,7 +87,10 @@ def main(argv: list[str] | None = None) -> int:
         "--mode",
         choices=visual_hybrid.MODES,
         default="refine-tile",
-        help="refine-tile | upscale-fast | guided-generate",
+        help=(
+            "refine-tile | upscale-fast | guided-generate | "
+            "inpaint-composite | style-lock | scribble-monoline"
+        ),
     )
     parser.add_argument(
         "--preset",
@@ -94,7 +121,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--lora",
         default=None,
-        help="장르 LoRA 슬롯: <파일>.safetensors[:강도]",
+        help="장르 LoRA 슬롯: <파일>.safetensors[:강도] (scribble-monoline 기본 LoRA 오버라이드)",
+    )
+    parser.add_argument(
+        "--mask",
+        type=Path,
+        default=None,
+        help="inpaint-composite 마스크 PNG(흰색=인페인트 영역, 검정=보존 영역)",
+    )
+    parser.add_argument(
+        "--inpaint-grow",
+        type=int,
+        default=visual_hybrid.DEFAULT_INPAINT_GROW,
+        help="inpaint-composite 마스크 확장 픽셀(0..256)",
+    )
+    parser.add_argument(
+        "--style-ref",
+        type=Path,
+        default=None,
+        help="IP-Adapter ViT-H 스타일 레퍼런스 이미지",
+    )
+    parser.add_argument(
+        "--style-weight",
+        type=float,
+        default=visual_hybrid.DEFAULT_STYLE_WEIGHT,
+        help="IP-Adapter 스타일 강도(0.0 < w <= 1.2, 기본 0.65)",
+    )
+    parser.add_argument(
+        "--fast-8step",
+        action="store_true",
+        help="scribble-monoline에 Hyper-SDXL 8-step LoRA 체이닝 + 8 steps/low CFG 적용",
+    )
+    parser.add_argument(
+        "--vectorize-svg",
+        action="store_true",
+        help="실행 시 vtracer가 있으면 SVG 동시 출력(계획에는 postprocess로 기록)",
     )
     args = parser.parse_args(argv)
 
@@ -113,21 +174,36 @@ def main(argv: list[str] | None = None) -> int:
             preset = genres.hybrid_preset_for(args.genre)
         except genres.GenreError as exc:
             raise SystemExit(str(exc)) from exc
-    preset = preset or "d2c-product-studio"
+    if preset is None:
+        preset = (
+            "monoline-illustration"
+            if args.mode == "scribble-monoline"
+            else "d2c-product-studio"
+        )
 
     lora = _parse_lora(args.lora)
 
     if args.plan:
-        plan = visual_hybrid.build_plan(
-            args.mode,
-            preset,
-            prompt=args.prompt,
-            control_type=args.control_type,
-            seed=args.seed,
-            denoise=args.denoise,
-            target_width=args.target_width,
-            lora=lora,
-        )
+        try:
+            plan = visual_hybrid.build_plan(
+                args.mode,
+                preset,
+                prompt=args.prompt,
+                control_type=args.control_type,
+                seed=args.seed,
+                denoise=args.denoise,
+                target_width=args.target_width,
+                lora=lora,
+                mask_path=args.mask,
+                inpaint_grow=args.inpaint_grow,
+                style_ref=args.style_ref,
+                style_weight=args.style_weight,
+                fast_8step=args.fast_8step,
+                vectorize_svg=args.vectorize_svg,
+            )
+        except visual_hybrid.VisualHybridError as exc:
+            print(f"계획 실패: {exc}", file=sys.stderr)
+            return 1
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
 
@@ -149,6 +225,12 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             draft_source=args.draft_source,
             lora=lora,
+            mask_path=args.mask,
+            inpaint_grow=args.inpaint_grow,
+            style_ref=args.style_ref,
+            style_weight=args.style_weight,
+            fast_8step=args.fast_8step,
+            vectorize_svg=args.vectorize_svg,
         )
     except visual_hybrid.GpuBusyError as exc:
         print(f"GPU 가드: {exc}", file=sys.stderr)

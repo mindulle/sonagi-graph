@@ -87,6 +87,13 @@ class Recorder:
         if "base64.b64encode(open(" in (stdin_text or ""):
             payload = base64.b64encode(_png_bytes()).decode("ascii")
             return _Result(0, payload, "")
+        if "vtracer" in joined:
+            if "--output" in argv:
+                Path(argv[argv.index("--output") + 1]).write_text(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+                    encoding="utf-8",
+                )
+            return _Result(0, "", "")
         if (
             "photocraft-cli" in joined
             or "image_postprocess.py" in joined
@@ -236,6 +243,7 @@ def test_lora_slot_absent_keeps_checkpoint_refs():
         ("tile", "tile"),
         ("canny", "canny/lineart/anime_lineart/mlsd"),
         ("lineart", "canny/lineart/anime_lineart/mlsd"),
+        ("scribble", "hed/pidi/scribble/ted"),
     ],
 )
 def test_union_control_type_mapping(control_type, expected):
@@ -260,7 +268,7 @@ def test_unknown_control_type_and_mode_rejected():
             work_h=1024,
             prompt="",
             remote_input_name="in.png",
-            control_type="scribble",
+            control_type="not-a-control",
         )
     with pytest.raises(visual_hybrid.VisualHybridError):
         visual_hybrid.build_plan("not-a-mode", "care-interior")
@@ -473,3 +481,387 @@ def test_grade_asset_rejects_blank_output(tmp_path, assets_dir):
             runner=flat_runner,
             paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
         )
+
+
+# ---------------------------------------------------------------------------
+# 8. 3모드 확장 — inpaint-composite · style-lock · scribble-monoline
+# ---------------------------------------------------------------------------
+
+
+def _iter_links(workflow):
+    """모든 [node_id, slot] 링크 참조를 (input_name, ref) 쌍으로 꺼낸다."""
+    for node_id, node in workflow.items():
+        for input_name, value in node.get("inputs", {}).items():
+            if (
+                isinstance(value, list)
+                and len(value) == 2
+                and isinstance(value[0], str)
+                and isinstance(value[1], int)
+            ):
+                yield node_id, input_name, value
+
+
+def _assert_link_integrity(plan):
+    for index, workflow in enumerate(plan["workflows"]):
+        for node_id, input_name, ref in _iter_links(workflow):
+            assert ref[0] in workflow, (
+                f"pass {index}: {node_id}.{input_name} -> 없는 노드 {ref}"
+            )
+            assert ref[1] >= 0
+            target = workflow[ref[0]]
+            outputs = target.get("outputs")
+            if isinstance(outputs, int):
+                assert ref[1] < outputs, f"{node_id}.{input_name} slot 범위 초과 {ref}"
+
+
+def _class_types(plan):
+    return {
+        node["class_type"]
+        for workflow in plan["workflows"]
+        for node in workflow.values()
+    }
+
+
+def test_new_modes_and_monoline_preset_registered():
+    assert set(visual_hybrid.MODES) >= {
+        "refine-tile",
+        "upscale-fast",
+        "guided-generate",
+        "inpaint-composite",
+        "style-lock",
+        "scribble-monoline",
+    }
+    assert "scribble" in visual_hybrid.CONTROL_TYPES
+    assert "monoline-illustration" in visual_hybrid.list_presets()
+    cfg = visual_hybrid.load_preset("monoline-illustration")
+    assert cfg["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert cfg["lora"]["name"] == (
+        "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors"
+    )
+    assert cfg["lora"]["strength_model"] == 0.85
+    neg = cfg["neg"]
+    for token in (
+        "no text",
+        "no letters",
+        "no words",
+        "no typography",
+        "no watermark",
+    ):
+        assert token in neg
+
+
+def test_inpaint_composite_plan_workflow_matches_gp66_nodes():
+    plan = visual_hybrid.build_plan(
+        "inpaint-composite", "d2c-product-studio", inpaint_grow=6, denoise=0.85
+    )
+    _assert_link_integrity(plan)
+    assert plan["mask"] == "mask.png"
+    assert plan["inpaint_grow"] == 6
+    assert plan["denoise"] == 0.85
+    wf = plan["workflows"][0]
+    by_type = {node["class_type"]: node for node in wf.values()}
+    assert by_type["CheckpointLoaderSimple"]["inputs"]["ckpt_name"] == (
+        "zavychromaxl_v80.safetensors"
+    )
+    assert by_type["LoadImageMask"]["inputs"]["image"] == "mask.png"
+    assert by_type["LoadImageMask"]["inputs"]["channel"] == "red"
+    assert by_type["INPAINT_LoadFooocusInpaint"]["inputs"] == {
+        "head": "fooocus_inpaint_head.pth",
+        "patch": "inpaint_v26.fooocus.patch",
+    }
+    assert by_type["INPAINT_ExpandMask"]["inputs"]["grow"] == 6
+    assert "INPAINT_VAEEncodeInpaintConditioning" in by_type
+    assert "INPAINT_ApplyFooocusInpaint" in by_type
+    # ApplyFooocusInpaint는 VAEEncodeInpaintConditioning의 latent_inpaint(slot 2)를
+    # 받고, KSampler는 latent_samples(slot 3)를 받는다.
+    assert by_type["INPAINT_ApplyFooocusInpaint"]["inputs"]["latent"][1] == 2
+    assert by_type["KSampler"]["inputs"]["latent_image"][1] == 3
+    assert by_type["KSampler"]["inputs"]["denoise"] == 0.85
+
+
+def test_style_lock_plan_uses_ipadapter_vit_h_nodes_and_placeholders():
+    plan = visual_hybrid.build_plan(
+        "style-lock", "editorial-brand", style_weight=0.65
+    )
+    _assert_link_integrity(plan)
+    assert plan["style_ref"] == "style_ref.png"
+    assert plan["style_weight"] == 0.65
+    wf = plan["workflows"][0]
+    by_type = {node["class_type"]: node for node in wf.values()}
+    assert by_type["IPAdapterModelLoader"]["inputs"]["ipadapter_file"] == (
+        "ip-adapter_sdxl_vit-h.safetensors"
+    )
+    assert by_type["CLIPVisionLoader"]["inputs"]["clip_name"] == (
+        "clip-vision_vit-h.safetensors"
+    )
+    adv = by_type["IPAdapterAdvanced"]["inputs"]
+    assert adv["weight"] == 0.65
+    assert adv["weight_type"] == "style transfer"
+    assert adv["ipadapter"][0] == next(
+        k for k, v in wf.items() if v["class_type"] == "IPAdapterModelLoader"
+    )
+    assert adv["clip_vision"][0] == next(
+        k for k, v in wf.items() if v["class_type"] == "CLIPVisionLoader"
+    )
+    assert adv["image"][0] == next(
+        k
+        for k, v in wf.items()
+        if v["class_type"] == "LoadImage"
+        and v["inputs"]["image"] == "style_ref.png"
+    )
+    # KSampler는 IPAdapterAdvanced 출력 model(slot 0)을 소비한다.
+    assert by_type["KSampler"]["inputs"]["model"][0] == next(
+        k for k, v in wf.items() if v["class_type"] == "IPAdapterAdvanced"
+    )
+
+
+def test_scribble_monoline_plan_workflow_and_preset():
+    plan = visual_hybrid.build_plan(
+        "scribble-monoline", "monoline-illustration", fast_8step=True,
+        vectorize_svg=True,
+    )
+    _assert_link_integrity(plan)
+    assert plan["preset"] == "monoline-illustration"
+    assert plan["control_type"] == "scribble"
+    assert plan["lora"]["name"] == (
+        "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors"
+    )
+    assert plan["postprocess"]["vectorize_svg"] is True
+    assert plan["fast_8step"] is True
+    wf = plan["workflows"][0]
+    assert wf["6"]["class_type"] == "SetUnionControlNetType"
+    assert wf["6"]["inputs"]["type"] == "hed/pidi/scribble/ted"
+    assert wf["5"]["inputs"]["control_net_name"] == (
+        "xinsir-controlnet-union-sdxl-1.0-promax.safetensors"
+    )
+    loras = [
+        node for node in wf.values() if node["class_type"] == "LoraLoader"
+    ]
+    names = [node["inputs"]["lora_name"] for node in loras]
+    assert names == [
+        "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors",
+        "Hyper-SDXL-8steps-CFG-lora.safetensors",
+    ]
+    assert wf["9"]["inputs"]["steps"] == 8
+    assert wf["9"]["inputs"]["cfg"] <= 2.0
+    assert "LoraLoader" in _class_types(plan)
+
+
+def test_lora_override_replaces_monoline_default():
+    plan = visual_hybrid.build_plan(
+        "scribble-monoline",
+        "monoline-illustration",
+        lora={"name": "custom-line.safetensors", "strength_model": 0.7},
+    )
+    names = [
+        node["inputs"]["lora_name"]
+        for node in plan["workflows"][0].values()
+        if node["class_type"] == "LoraLoader"
+    ]
+    assert names == ["custom-line.safetensors"]
+
+
+def test_style_ref_chains_on_existing_and_new_modes():
+    for mode in ("refine-tile", "guided-generate", "inpaint-composite"):
+        plan = visual_hybrid.build_plan(
+            mode,
+            "care-interior",
+            style_ref=Path("ref.png"),
+            style_weight=0.6,
+        )
+        _assert_link_integrity(plan)
+        assert plan["style_ref"] == "style_ref.png"
+        assert plan["style_weight"] == 0.6
+        wf = plan["workflows"][0]
+        by_type = {node["class_type"]: node for node in wf.values()}
+        assert "IPAdapterAdvanced" in by_type
+        assert by_type["IPAdapterAdvanced"]["inputs"]["weight"] == 0.6
+        # KSampler model은 IPAdapterAdvanced(또는 inpaint인 경우 ApplyFooocus)에서 이어진다.
+        if mode == "inpaint-composite":
+            assert by_type["INPAINT_ApplyFooocusInpaint"]["inputs"]["model"][0] == (
+                next(
+                    k for k, v in wf.items() if v["class_type"] == "IPAdapterAdvanced"
+                )
+            )
+        else:
+            assert by_type["KSampler"]["inputs"]["model"][0] == next(
+                k for k, v in wf.items() if v["class_type"] == "IPAdapterAdvanced"
+            )
+    # style-ref가 없으면 기존 워크플로우에 IPAdapter 노드가 없어야 한다.
+    plain = visual_hybrid.build_plan("refine-tile", "care-interior")
+    assert "IPAdapterAdvanced" not in _class_types(plain)
+
+
+def test_fail_closed_validation_plan_and_run(tmp_path):
+    with pytest.raises(visual_hybrid.VisualHybridError, match="style_weight"):
+        visual_hybrid.build_plan("style-lock", "editorial-brand", style_weight=0.0)
+    with pytest.raises(visual_hybrid.VisualHybridError, match="style_weight"):
+        visual_hybrid.build_plan("refine-tile", "care-interior", style_weight=1.3)
+    with pytest.raises(visual_hybrid.VisualHybridError, match="inpaint_grow"):
+        visual_hybrid.build_plan(
+            "inpaint-composite", "d2c-product-studio", inpaint_grow=-1
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="safetensors"):
+        visual_hybrid.build_plan(
+            "scribble-monoline",
+            "monoline-illustration",
+            lora={"name": "bad.bin", "strength_model": 0.8},
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="fast-8step"):
+        visual_hybrid.build_plan("guided-generate", "care-interior", fast_8step=True)
+
+    input_png = _make_png(tmp_path / "in.png")
+    rec = Recorder(gpu_lines="[]")
+    with pytest.raises(visual_hybrid.VisualHybridError, match="mask"):
+        visual_hybrid.run(
+            mode="inpaint-composite",
+            input_path=input_png,
+            output_path=tmp_path / "out.png",
+            runner=rec,
+            paths=visual_hybrid.VisualPaths(assets_dir=tmp_path),
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="마스크"):
+        visual_hybrid.run(
+            mode="inpaint-composite",
+            input_path=input_png,
+            output_path=tmp_path / "out.png",
+            mask_path=tmp_path / "missing_mask.png",
+            runner=rec,
+            paths=visual_hybrid.VisualPaths(assets_dir=tmp_path),
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="style-ref"):
+        visual_hybrid.run(
+            mode="style-lock",
+            input_path=input_png,
+            output_path=tmp_path / "out.png",
+            runner=rec,
+            paths=visual_hybrid.VisualPaths(assets_dir=tmp_path),
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="스타일 레퍼런스"):
+        visual_hybrid.run(
+            mode="style-lock",
+            input_path=input_png,
+            output_path=tmp_path / "out.png",
+            style_ref=tmp_path / "missing_ref.png",
+            runner=rec,
+            paths=visual_hybrid.VisualPaths(assets_dir=tmp_path),
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="style_weight"):
+        visual_hybrid.run(
+            mode="style-lock",
+            input_path=input_png,
+            output_path=tmp_path / "out.png",
+            style_ref=input_png,
+            style_weight=1.5,
+            runner=rec,
+            paths=visual_hybrid.VisualPaths(assets_dir=tmp_path),
+        )
+    # 어떤 거부도 GPU 기동·종료를 건드리지 않았다.
+    assert not any("ondemand.sh" in j for j in rec.joined)
+
+
+def test_run_style_lock_chains_ipadapter_and_writes_manifest(
+    tmp_path, assets_dir
+):
+    rec = Recorder(gpu_lines="[]")
+    ref = _make_png(tmp_path / "ref.png")
+    result = visual_hybrid.run(
+        mode="style-lock",
+        preset="editorial-brand",
+        input_path=_make_png(tmp_path / "in.png"),
+        output_path=tmp_path / "out.png",
+        style_ref=ref,
+        style_weight=0.65,
+        target_width=640,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["mode"] == "style-lock"
+    assert manifest["style_ref"] == str(ref)
+    assert manifest["style_weight"] == 0.65
+    assert manifest["loras"] == []
+    wf = result["plan"]["workflows"][0]
+    assert "IPAdapterAdvanced" in {n["class_type"] for n in wf.values()}
+    assert rec.stop_calls()
+    # style_ref 파일이 원격 input/style_ref.png로 푸시된다.
+    assert any("style_ref.png" in j for j in rec.joined)
+
+
+def test_run_inpaint_composite_pushes_mask_and_stops(tmp_path, assets_dir):
+    rec = Recorder(gpu_lines="[]")
+    mask = _make_png(tmp_path / "mask.png", size=(320, 240))
+    result = visual_hybrid.run(
+        mode="inpaint-composite",
+        preset="d2c-product-studio",
+        input_path=_make_png(tmp_path / "in.png"),
+        output_path=tmp_path / "out.png",
+        mask_path=mask,
+        inpaint_grow=8,
+        denoise=0.9,
+        target_width=640,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["mode"] == "inpaint-composite"
+    assert manifest["mask"] == str(mask)
+    assert manifest["inpaint_grow"] == 8
+    assert manifest["denoise"] == 0.9
+    assert any("mask.png" in j for j in rec.joined)
+    assert "INPAINT_ApplyFooocusInpaint" in _class_types(result["plan"])
+    assert rec.stop_calls()
+
+
+def test_run_scribble_monoline_fast_and_vectorize_mock(
+    tmp_path, assets_dir, monkeypatch
+):
+    monkeypatch.setattr(
+        visual_hybrid.shutil, "which", lambda name: "/usr/bin/vtracer"
+        if name == "vtracer" else None
+    )
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="scribble-monoline",
+        preset="monoline-illustration",
+        input_path=_make_png(tmp_path / "scribble.png"),
+        output_path=tmp_path / "out.png",
+        target_width=640,
+        fast_8step=True,
+        vectorize_svg=True,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["mode"] == "scribble-monoline"
+    assert manifest["control_type"] == "scribble"
+    assert manifest["fast_8step"] is True
+    assert manifest["postprocess"]["vectorize_svg"] is True
+    assert manifest["postprocess"]["generated"] is True
+    svg_path = Path(manifest["postprocess"]["svg"])
+    assert svg_path.is_file()
+    assert svg_path.suffix == ".svg"
+    assert any("vtracer" in j for j in rec.joined)
+    saved = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert saved["postprocess"]["generated"] is True
+    assert rec.stop_calls()
+
+
+def test_run_scribble_vectorize_without_vtracer_is_recorded(
+    tmp_path, assets_dir, monkeypatch
+):
+    monkeypatch.setattr(visual_hybrid.shutil, "which", lambda name: None)
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="scribble-monoline",
+        input_path=_make_png(tmp_path / "scribble.png"),
+        output_path=tmp_path / "out.png",
+        target_width=640,
+        vectorize_svg=True,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    post = result["manifest"]["postprocess"]
+    assert post["vectorize_svg"] is True
+    assert post["generated"] is False
+    assert post["reason"] == "vtracer_not_found"

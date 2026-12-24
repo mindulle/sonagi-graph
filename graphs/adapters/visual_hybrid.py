@@ -10,7 +10,10 @@ Stage 1 (선택)  cloud 1K 초안 ──503/타임아웃──▶ 로컬 가이�
       │
 Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
                 check_gpu_idle → ondemand.sh start → ZavyChromaXL v8.0
-                + ControlNet Union(tile/depth/canny/lineart) [+ 장르 LoRA]
+                + ControlNet Union(tile/depth/canny/lineart/scribble) [+ 장르 LoRA]
+                + Fooocus Inpaint(inpaint-composite) / IP-Adapter ViT-H(style-lock,
+                  또는 다른 모드에 --style-ref 체이닝) / Scribble+ColoringBook
+                  모노라인(scribble-monoline)
                 + OmniSR_X2 또는 4x_NMKD 업스케일 → /free → ondemand.sh stop
       │
 Stage 3 (후처리) photocraft-cli 색보정 + paper_grain + artwork_classifier
@@ -40,6 +43,14 @@ GPU 가드·LoRA 주입·503 폴백·`finally: stop`을 검증한다. 실 GPU를
         output_path=Path("out/final.png"),
         prompt="brushed aluminum object",
     )
+
+    # 3모드 확장
+    visual_hybrid.build_plan("inpaint-composite", "d2c-product-studio",
+                             mask_path=Path("mask.png"), inpaint_grow=6)
+    visual_hybrid.build_plan("style-lock", "editorial-brand",
+                             style_ref=Path("ref.png"), style_weight=0.65)
+    visual_hybrid.build_plan("scribble-monoline", "monoline-illustration",
+                             fast_8step=True, vectorize_svg=True)
 """
 
 from __future__ import annotations
@@ -73,15 +84,43 @@ UPSCALER_FAST = "4x_NMKD-Superscale-SP_178000_G.pth"
 DEFAULT_PHOTOCRAFT = "photocraft-cli"
 DEFAULT_SEED = 20261207
 
-#: ControlNet Union에서 depth/canny/lineart를 실제로 태우는 union type.
+#: GP66 실물 설치 모델/커스텀 노드 자산.
+FOOOCUS_HEAD = "fooocus_inpaint_head.pth"
+FOOOCUS_PATCH = "inpaint_v26.fooocus.patch"
+IPADAPTER_MODEL = "ip-adapter_sdxl_vit-h.safetensors"
+CLIP_VISION_MODEL = "clip-vision_vit-h.safetensors"
+MONOLINE_LORA = "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors"
+FAST_8STEP_LORA = "Hyper-SDXL-8steps-CFG-lora.safetensors"
+
+#: 원격 input/ 에 고정 파일명으로 밀어올린다(계획 JSON의 placeholder와 동일).
+MASK_REMOTE_NAME = "mask.png"
+STYLE_REF_REMOTE_NAME = "style_ref.png"
+
+DEFAULT_INPAINT_DENOISE = 0.85
+DEFAULT_STYLE_LOCK_DENOISE = 0.55
+DEFAULT_INPAINT_GROW = 6
+MAX_INPAINT_GROW = 256
+DEFAULT_STYLE_WEIGHT = 0.65
+MAX_STYLE_WEIGHT = 1.2
+
+#: ControlNet Union에서 depth/canny/lineart/tile/scribble을 실제로 태우는 union type.
+#: `comfy/cldm/control_types.py`의 `UNION_CONTROLNET_TYPES` 키와 정확히 일치한다.
 UNION_CONTROL_TYPES: Dict[str, str] = {
     "depth": "depth",
     "canny": "canny/lineart/anime_lineart/mlsd",
     "lineart": "canny/lineart/anime_lineart/mlsd",
     "tile": "tile",
+    "scribble": "hed/pidi/scribble/ted",
 }
 
-MODES = ("refine-tile", "upscale-fast", "guided-generate")
+MODES = (
+    "refine-tile",
+    "upscale-fast",
+    "guided-generate",
+    "inpaint-composite",
+    "style-lock",
+    "scribble-monoline",
+)
 CONTROL_TYPES = tuple(UNION_CONTROL_TYPES)
 
 #: 8GB VRAM(WSL2 7.8GB RAM) 예산. 실측: 1280px 폭까지 스왑 스래싱 없음.
@@ -216,6 +255,37 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "hue_sat": {"hue": 0, "saturation": -6, "lightness": 1},
         "bright_contrast": {"brightness": 2, "contrast": -2},
         "grain": 0.036,
+    },
+    "monoline-illustration": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "clean minimalist monoline botanical illustration, single continuous "
+            "fine ink line, two-tone limited palette, elegant negative space, "
+            "crisp vector-like edges, editorial concept sketch on flat matte paper"
+        ),
+        "neg": (
+            "no text, no letters, no words, no typography, no watermark, no signature, "
+            "no logo, photograph, photorealistic, photographic noise, film grain, "
+            "heavy gradient, oversaturated, 3d render, blurry, low contrast, clutter, "
+            "messy crosshatching, deformed geometry"
+        ),
+        "denoise": 0.26,
+        "tile_strength": 0.80,
+        "color_balance": {
+            "shadows": [0, 0, 0],
+            "midtones": [1, 1, 1],
+            "highlights": [1, 1, 1],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": -10, "lightness": 1},
+        "bright_contrast": {"brightness": 2, "contrast": 5},
+        "grain": 0.012,
+        "lora": {
+            "name": MONOLINE_LORA,
+            "strength_model": 0.85,
+            "strength_clip": 0.85,
+        },
+        "control_type": "scribble",
     },
 }
 
@@ -483,23 +553,172 @@ def _diffusion_size(width: int, height: int, target_width: int) -> Tuple[int, in
     return work_w, work_h
 
 
-def _lora_node(
-    lora: Optional[Mapping[str, Any]], model_ref: Sequence[Any], clip_ref: Sequence[Any]
+def _validate_style_weight(style_weight: Any) -> float:
+    try:
+        weight = float(style_weight)
+    except (TypeError, ValueError) as exc:
+        raise VisualHybridError(
+            f"style_weight는 숫자여야 한다: {style_weight!r}"
+        ) from exc
+    if not (0.0 < weight <= MAX_STYLE_WEIGHT):
+        raise VisualHybridError(
+            f"style_weight는 0.0 < weight <= {MAX_STYLE_WEIGHT} 범위여야 한다: {weight}"
+        )
+    return weight
+
+
+def _validate_inpaint_grow(inpaint_grow: Any) -> int:
+    if isinstance(inpaint_grow, bool):
+        raise VisualHybridError(f"inpaint_grow는 정수여야 한다: {inpaint_grow!r}")
+    try:
+        grow = int(inpaint_grow)
+    except (TypeError, ValueError) as exc:
+        raise VisualHybridError(
+            f"inpaint_grow는 정수여야 한다: {inpaint_grow!r}"
+        ) from exc
+    if isinstance(inpaint_grow, float) and not float(inpaint_grow).is_integer():
+        raise VisualHybridError(f"inpaint_grow는 정수여야 한다: {inpaint_grow!r}")
+    if not (0 <= grow <= MAX_INPAINT_GROW):
+        raise VisualHybridError(
+            f"inpaint_grow는 0..{MAX_INPAINT_GROW} 범위여야 한다: {grow}"
+        )
+    return grow
+
+
+def _validate_lora(lora: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    if lora is None:
+        return None
+    if not isinstance(lora, Mapping):
+        raise VisualHybridError(f"lora는 매핑이어야 한다: {lora!r}")
+    name = str(lora.get("name") or "").strip()
+    if not name:
+        raise VisualHybridError("lora 이름이 비어 있다")
+    if not name.endswith(".safetensors"):
+        raise VisualHybridError(f"lora 이름은 .safetensors여야 한다: {name!r}")
+    payload: Dict[str, Any] = {"name": name}
+    for key, default in (
+        ("strength_model", 0.8),
+        ("strength_clip", 0.8),
+    ):
+        raw = lora.get(key, default)
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise VisualHybridError(
+                f"lora {key}가 숫자가 아니다: {raw!r}"
+            ) from exc
+        if not (0.0 < value <= 2.0):
+            raise VisualHybridError(
+                f"lora {key}는 0.0 < x <= 2.0 범위여야 한다: {value}"
+            )
+        payload[key] = value
+    return payload
+
+
+def _resolve_loras(
+    mode: str,
+    cfg: Mapping[str, Any],
+    lora: Optional[Mapping[str, Any]],
+    fast_8step: bool,
+) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """명시 LoRA가 없으면 프리셋 기본 LoRA(모노라인)를 쓰고, 8-step이면 체이닝한다."""
+    if fast_8step and mode != "scribble-monoline":
+        raise VisualHybridError("--fast-8step은 scribble-monoline 모드 전용이다")
+    primary = _validate_lora(lora if lora is not None else cfg.get("lora"))
+    loras: List[Dict[str, Any]] = []
+    if primary is not None:
+        loras.append(primary)
+    if fast_8step:
+        if primary is None or primary["name"] != FAST_8STEP_LORA:
+            loras.append(
+                {
+                    "name": FAST_8STEP_LORA,
+                    "strength_model": 1.0,
+                    "strength_clip": 1.0,
+                }
+            )
+    return primary, loras
+
+
+def _lora_nodes(
+    loras: Sequence[Mapping[str, Any]],
+    model_ref: Sequence[Any],
+    clip_ref: Sequence[Any],
 ) -> Tuple[List[Any], List[Any], Dict[str, Any]]:
-    """장르 LoRA 슬롯(#151). 없으면 체크포인트를 그대로 쓴다."""
-    if not lora or not lora.get("name"):
-        return list(model_ref), list(clip_ref), {}
-    node = {
-        "class_type": "LoraLoader",
-        "inputs": {
-            "lora_name": str(lora["name"]),
-            "strength_model": float(lora.get("strength_model", 0.8)),
-            "strength_clip": float(lora.get("strength_clip", 0.8)),
-            "model": list(model_ref),
-            "clip": list(clip_ref),
+    """LoRA 체인. 없으면 체크포인트 참조를 그대로 쓴다(기존 경로 무변경)."""
+    model = list(model_ref)
+    clip = list(clip_ref)
+    nodes: Dict[str, Any] = {}
+    for index, lora in enumerate(loras):
+        node_id = str(90 + index)
+        nodes[node_id] = {
+            "class_type": "LoraLoader",
+            "inputs": {
+                "lora_name": str(lora["name"]),
+                "strength_model": float(lora.get("strength_model", 0.8)),
+                "strength_clip": float(lora.get("strength_clip", 0.8)),
+                "model": list(model),
+                "clip": list(clip),
+            },
+        }
+        model = [node_id, 0]
+        clip = [node_id, 1]
+    return model, clip, nodes
+
+
+def _ipadapter_nodes(
+    model_ref: Sequence[Any],
+    *,
+    style_remote_name: str,
+    weight: float,
+) -> Tuple[List[Any], Dict[str, Any]]:
+    """ComfyUI_IPAdapter_plus 실물 노드로 SDXL ViT-H 모델 조건을 주입한다.
+
+    노드 IDs 20..23을 쓴다(기존 1..11, LoRA 90..과 충돌하지 않는다).
+    - 20 LoadImage(style_ref)
+    - 21 IPAdapterModelLoader(ip-adapter_sdxl_vit-h.safetensors)
+    - 22 CLIPVisionLoader(clip-vision_vit-h.safetensors)
+    - 23 IPAdapterAdvanced(weight_type="style transfer", clip_vision=22:0)
+    """
+    nodes: Dict[str, Any] = {
+        "20": {"class_type": "LoadImage", "inputs": {"image": style_remote_name}},
+        "21": {
+            "class_type": "IPAdapterModelLoader",
+            "inputs": {"ipadapter_file": IPADAPTER_MODEL},
+        },
+        "22": {
+            "class_type": "CLIPVisionLoader",
+            "inputs": {"clip_name": CLIP_VISION_MODEL},
+        },
+        "23": {
+            "class_type": "IPAdapterAdvanced",
+            "inputs": {
+                "model": list(model_ref),
+                "ipadapter": ["21", 0],
+                "image": ["20", 0],
+                "weight": float(weight),
+                "weight_type": "style transfer",
+                "combine_embeds": "concat",
+                "start_at": 0.0,
+                "end_at": 1.0,
+                "embeds_scaling": "V only",
+                "clip_vision": ["22", 0],
+            },
         },
     }
-    return ["90", 0], ["90", 1], {"90": node}
+    return ["23", 0], nodes
+
+
+def _effective_denoise(
+    mode: str, cfg: Mapping[str, Any], denoise: Optional[float]
+) -> float:
+    if denoise is not None:
+        return float(denoise)
+    if mode == "inpaint-composite":
+        return DEFAULT_INPAINT_DENOISE
+    if mode == "style-lock":
+        return DEFAULT_STYLE_LOCK_DENOISE
+    return float(cfg["denoise"])
 
 
 def build_workflows(
@@ -515,22 +734,41 @@ def build_workflows(
     denoise: Optional[float] = None,
     target_width: int = 1920,
     lora: Optional[Mapping[str, Any]] = None,
+    mask_name: Optional[str] = None,
+    inpaint_grow: int = DEFAULT_INPAINT_GROW,
+    style_ref_name: Optional[str] = None,
+    style_weight: float = DEFAULT_STYLE_WEIGHT,
+    fast_8step: bool = False,
 ) -> List[Dict[str, Any]]:
     """ComfyUI API 워크플로우를 만든다. GPU는 건드리지 않는다(순수 함수)."""
     if mode not in MODES:
         raise VisualHybridError(
             f"모드를 알 수 없다: {mode!r} (가능: {', '.join(MODES)})"
         )
-    if control_type not in UNION_CONTROL_TYPES:
+    effective_control_type = "scribble" if mode == "scribble-monoline" else control_type
+    if effective_control_type not in UNION_CONTROL_TYPES:
         raise VisualHybridError(
-            f"control_type을 알 수 없다: {control_type!r} "
+            f"control_type을 알 수 없다: {effective_control_type!r} "
             f"(가능: {', '.join(CONTROL_TYPES)})"
         )
+    grow = _validate_inpaint_grow(inpaint_grow)
+    weight = _validate_style_weight(style_weight)
     cfg = load_preset(preset)
     pos_prompt = f"{prompt}, {cfg['pos_suffix']}".strip(", ")
     neg_prompt = cfg["neg"]
-    actual_denoise = cfg["denoise"] if denoise is None else float(denoise)
-    model_ref, clip_ref, lora_nodes = _lora_node(lora, ["1", 0], ["1", 1])
+    actual_denoise = _effective_denoise(mode, cfg, denoise)
+    primary_lora, loras = _resolve_loras(mode, cfg, lora, fast_8step)
+    model_ref, clip_ref, lora_nodes = _lora_nodes(loras, ["1", 0], ["1", 1])
+
+    if mode == "style-lock" and not style_ref_name:
+        style_ref_name = STYLE_REF_REMOTE_NAME
+    ip_nodes: Dict[str, Any] = {}
+    if style_ref_name and mode != "upscale-fast":
+        model_ref, ip_nodes = _ipadapter_nodes(
+            model_ref, style_remote_name=str(style_ref_name), weight=weight
+        )
+    if mode == "inpaint-composite" and not mask_name:
+        mask_name = MASK_REMOTE_NAME
 
     if mode == "upscale-fast":
         return [
@@ -634,6 +872,7 @@ def build_workflows(
             },
         }
         pass1.update(lora_nodes)
+        pass1.update(ip_nodes)
         pass2 = {
             "1": {
                 "class_type": "LoadImage",
@@ -654,8 +893,157 @@ def build_workflows(
         }
         return [pass1, pass2]
 
-    # guided-generate: 코드로 그린 Depth/Lineart/Canny 가이드 위에 생성
-    workflow: Dict[str, Any] = {
+    if mode == "inpaint-composite":
+        workflow: Dict[str, Any] = {
+            "1": {
+                "class_type": "CheckpointLoaderSimple",
+                "inputs": {"ckpt_name": cfg["checkpoint"]},
+            },
+            "2": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"text": pos_prompt, "clip": clip_ref},
+            },
+            "3": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"text": neg_prompt, "clip": clip_ref},
+            },
+            "4": {"class_type": "LoadImage", "inputs": {"image": remote_input_name}},
+            "5": {
+                "class_type": "LoadImageMask",
+                "inputs": {"image": mask_name, "channel": "red"},
+            },
+            "6": {
+                "class_type": "INPAINT_ExpandMask",
+                "inputs": {
+                    "mask": ["5", 0],
+                    "grow": int(grow),
+                    "blur": 0,
+                    "blur_type": "gaussian",
+                },
+            },
+            "7": {
+                "class_type": "INPAINT_LoadFooocusInpaint",
+                "inputs": {"head": FOOOCUS_HEAD, "patch": FOOOCUS_PATCH},
+            },
+            "8": {
+                "class_type": "INPAINT_VAEEncodeInpaintConditioning",
+                "inputs": {
+                    "positive": ["2", 0],
+                    "negative": ["3", 0],
+                    "vae": ["1", 2],
+                    "pixels": ["4", 0],
+                    "mask": ["6", 0],
+                },
+            },
+            "9": {
+                "class_type": "INPAINT_ApplyFooocusInpaint",
+                "inputs": {
+                    "model": model_ref,
+                    "patch": ["7", 0],
+                    "latent": ["8", 2],
+                },
+            },
+            "10": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": int(seed),
+                    "steps": 24,
+                    "cfg": 6.0,
+                    "sampler_name": "dpmpp_2m_sde",
+                    "scheduler": "karras",
+                    "denoise": actual_denoise,
+                    "model": ["9", 0],
+                    "positive": ["8", 0],
+                    "negative": ["8", 1],
+                    "latent_image": ["8", 3],
+                },
+            },
+            "11": {
+                "class_type": "VAEDecodeTiled",
+                "inputs": {
+                    "samples": ["10", 0],
+                    "vae": ["1", 2],
+                    "tile_size": 512,
+                    "overlap": 64,
+                    "temporal_size": 64,
+                    "temporal_overlap": 8,
+                },
+            },
+            "12": {
+                "class_type": "SaveImage",
+                "inputs": {"filename_prefix": "hybrid_inpaint", "images": ["11", 0]},
+            },
+        }
+        workflow.update(lora_nodes)
+        workflow.update(ip_nodes)
+        return [workflow]
+
+    if mode == "style-lock":
+        workflow = {
+            "1": {
+                "class_type": "CheckpointLoaderSimple",
+                "inputs": {"ckpt_name": cfg["checkpoint"]},
+            },
+            "2": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"text": pos_prompt, "clip": clip_ref},
+            },
+            "3": {
+                "class_type": "CLIPTextEncode",
+                "inputs": {"text": neg_prompt, "clip": clip_ref},
+            },
+            "4": {"class_type": "LoadImage", "inputs": {"image": remote_input_name}},
+            "5": {
+                "class_type": "VAEEncodeTiled",
+                "inputs": {
+                    "pixels": ["4", 0],
+                    "vae": ["1", 2],
+                    "tile_size": 512,
+                    "overlap": 64,
+                    "temporal_size": 64,
+                    "temporal_overlap": 8,
+                },
+            },
+            "6": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": int(seed),
+                    "steps": 24,
+                    "cfg": 6.0,
+                    "sampler_name": "dpmpp_2m_sde",
+                    "scheduler": "karras",
+                    "denoise": actual_denoise,
+                    "model": model_ref,
+                    "positive": ["2", 0],
+                    "negative": ["3", 0],
+                    "latent_image": ["5", 0],
+                },
+            },
+            "7": {
+                "class_type": "VAEDecodeTiled",
+                "inputs": {
+                    "samples": ["6", 0],
+                    "vae": ["1", 2],
+                    "tile_size": 512,
+                    "overlap": 64,
+                    "temporal_size": 64,
+                    "temporal_overlap": 8,
+                },
+            },
+            "8": {
+                "class_type": "SaveImage",
+                "inputs": {
+                    "filename_prefix": "hybrid_style_lock",
+                    "images": ["7", 0],
+                },
+            },
+        }
+        workflow.update(lora_nodes)
+        workflow.update(ip_nodes)
+        return [workflow]
+
+    # guided-generate / scribble-monoline: 가이드(Depth/Lineart/Canny/Scribble) 위에 생성
+    workflow = {
         "1": {
             "class_type": "CheckpointLoaderSimple",
             "inputs": {"ckpt_name": cfg["checkpoint"]},
@@ -677,7 +1065,7 @@ def build_workflows(
             "class_type": "SetUnionControlNetType",
             "inputs": {
                 "control_net": ["5", 0],
-                "type": UNION_CONTROL_TYPES[control_type],
+                "type": UNION_CONTROL_TYPES[effective_control_type],
             },
         },
         "7": {
@@ -701,8 +1089,8 @@ def build_workflows(
             "class_type": "KSampler",
             "inputs": {
                 "seed": int(seed),
-                "steps": 24,
-                "cfg": 6.0,
+                "steps": 8 if fast_8step else 24,
+                "cfg": 2.0 if fast_8step else 6.0,
                 "sampler_name": "dpmpp_2m_sde",
                 "scheduler": "karras",
                 "denoise": 1.0,
@@ -725,16 +1113,24 @@ def build_workflows(
         },
         "11": {
             "class_type": "SaveImage",
-            "inputs": {"filename_prefix": "hybrid_guided", "images": ["10", 0]},
+            "inputs": {
+                "filename_prefix": (
+                    "hybrid_monoline"
+                    if mode == "scribble-monoline"
+                    else "hybrid_guided"
+                ),
+                "images": ["10", 0],
+            },
         },
     }
     workflow.update(lora_nodes)
+    workflow.update(ip_nodes)
     return [workflow]
 
 
 def build_plan(
     mode: str = "refine-tile",
-    preset: str = "d2c-product-studio",
+    preset: Optional[str] = None,
     *,
     prompt: str = "",
     control_type: str = "depth",
@@ -743,10 +1139,40 @@ def build_plan(
     target_width: int = 1920,
     source_size: Tuple[int, int] = (1024, 1024),
     lora: Optional[Mapping[str, Any]] = None,
+    mask_path: Optional[Path] = None,
+    inpaint_grow: int = DEFAULT_INPAINT_GROW,
+    style_ref: Optional[Path] = None,
+    style_weight: float = DEFAULT_STYLE_WEIGHT,
+    fast_8step: bool = False,
+    vectorize_svg: bool = False,
 ) -> Dict[str, Any]:
-    """GPU 없이 실행 계획(워크플로우 JSON 포함)을 만든다. 문서·검증·`--plan`용."""
-    work_w, work_h = _diffusion_size(source_size[0], source_size[1], target_width)
+    """GPU 없이 실행 계획(워크플로우 JSON 포함)을 만든다. 문서·검증·`--plan`용.
+
+    `inpaint-composite`는 `mask_path`가 없어도 placeholder(`mask.png`)로 계획을
+    만들 수 있고, `style-lock`도 `style_ref` 없이 placeholder(`style_ref.png`)로
+    계획한다. 실제 `run()`은 해당 파일 누락 시 GPU 기동 전에 거부한다.
+    """
+    if mode not in MODES:
+        raise VisualHybridError(
+            f"모드를 알 수 없다: {mode!r} (가능: {', '.join(MODES)})"
+        )
+    if preset is None:
+        preset = (
+            "monoline-illustration"
+            if mode == "scribble-monoline"
+            else "d2c-product-studio"
+        )
+    weight = _validate_style_weight(style_weight)
+    grow = _validate_inpaint_grow(inpaint_grow)
     cfg = load_preset(preset)
+    primary_lora, loras = _resolve_loras(mode, cfg, lora, fast_8step)
+    work_w, work_h = _diffusion_size(source_size[0], source_size[1], target_width)
+    style_ref_name = (
+        STYLE_REF_REMOTE_NAME
+        if (mode == "style-lock" or style_ref is not None)
+        else None
+    )
+    mask_name = MASK_REMOTE_NAME if mode == "inpaint-composite" else None
     workflows = build_workflows(
         mode,
         preset,
@@ -759,19 +1185,32 @@ def build_plan(
         denoise=denoise,
         target_width=target_width,
         lora=lora,
+        mask_name=mask_name,
+        inpaint_grow=grow,
+        style_ref_name=style_ref_name,
+        style_weight=weight,
+        fast_8step=fast_8step,
     )
+    effective_control_type = "scribble" if mode == "scribble-monoline" else control_type
     return {
         "mode": mode,
         "preset": preset,
         "checkpoint": cfg["checkpoint"],
-        "control_type": control_type,
-        "denoise": cfg["denoise"] if denoise is None else float(denoise),
+        "control_type": effective_control_type,
+        "denoise": _effective_denoise(mode, cfg, denoise),
         "seed": int(seed),
-        "lora": dict(lora) if lora else None,
+        "lora": dict(primary_lora) if primary_lora else None,
+        "loras": [dict(item) for item in loras],
         "target_width": int(target_width),
         "work_size": [work_w, work_h],
         "passes": len(workflows),
         "workflows": workflows,
+        "mask": mask_name,
+        "inpaint_grow": int(grow) if mask_name else None,
+        "style_ref": style_ref_name,
+        "style_weight": weight if style_ref_name and mode != "upscale-fast" else None,
+        "fast_8step": bool(fast_8step),
+        "postprocess": {"vectorize_svg": bool(vectorize_svg)},
     }
 
 
@@ -1134,6 +1573,13 @@ def build_manifest(
     artwork: Mapping[str, Any],
     output: Path,
     source: Optional[Path] = None,
+    style_ref: Optional[Path] = None,
+    style_weight: Optional[float] = None,
+    mask: Optional[Path] = None,
+    inpaint_grow: Optional[int] = None,
+    loras: Optional[Sequence[Mapping[str, Any]]] = None,
+    fast_8step: bool = False,
+    postprocess: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """출처를 남긴다. `origin="generated"` + AI 고지는 필수다."""
     cfg = load_preset(preset)
@@ -1148,12 +1594,19 @@ def build_manifest(
         "denoise": float(denoise),
         "seed": int(seed),
         "lora": dict(lora) if lora else None,
+        "loras": [dict(item) for item in loras] if loras else [],
         "target_width": int(target_width),
         "draft": dict(draft),
         "artwork_classifier": dict(artwork),
         "ai_disclosure": AI_DISCLOSURE,
         "output": str(output),
         "output_sha256": artifacts.sha256_file(output),
+        "style_ref": str(style_ref) if style_ref else None,
+        "style_weight": float(style_weight) if style_ref and style_weight else None,
+        "mask": str(mask) if mask else None,
+        "inpaint_grow": int(inpaint_grow) if inpaint_grow is not None else None,
+        "fast_8step": bool(fast_8step),
+        "postprocess": dict(postprocess) if postprocess else {"vectorize_svg": False},
     }
     if source is not None:
         manifest["source"] = str(source)
@@ -1166,7 +1619,7 @@ def build_manifest(
 def run(
     *,
     mode: str = "refine-tile",
-    preset: str = "d2c-product-studio",
+    preset: Optional[str] = None,
     input_path: Optional[Path] = None,
     output_path: Optional[Path] = None,
     prompt: str = "",
@@ -1176,6 +1629,12 @@ def run(
     seed: int = DEFAULT_SEED,
     draft_source: str = "local",
     lora: Optional[Mapping[str, Any]] = None,
+    mask_path: Optional[Path] = None,
+    inpaint_grow: int = DEFAULT_INPAINT_GROW,
+    style_ref: Optional[Path] = None,
+    style_weight: float = DEFAULT_STYLE_WEIGHT,
+    fast_8step: bool = False,
+    vectorize_svg: bool = False,
     paths: Optional[VisualPaths] = None,
     runner: Optional[Runner] = None,
     fetcher: Optional[Callable[..., bytes]] = None,
@@ -1184,16 +1643,60 @@ def run(
     """Stage 1(선택) → Stage 2(ComfyUI) → Stage 3(후처리)를 한 번에 돈다.
 
     `finally`에서 항상 `ondemand.sh stop`을 호출한다. GPU가 바쁘면 시작 전에
-    `GpuBusyError`로 멈추고 아무 것도 건드리지 않는다.
+    `GpuBusyError`로 멈추고 아무 것도 건드리지 않는다. 모드별 필수 파일 누락
+    (`inpaint-composite`의 mask, `style-lock`의 style_ref)과 범위 이탈은
+    **GPU 가드·ComfyUI 기동 전에** `VisualHybridError`로 거부한다.
     """
     paths = paths or VisualPaths()
     runner = _runner(runner)
+    if mode not in MODES:
+        raise VisualHybridError(
+            f"모드를 알 수 없다: {mode!r} (가능: {', '.join(MODES)})"
+        )
+    if preset is None:
+        preset = (
+            "monoline-illustration"
+            if mode == "scribble-monoline"
+            else "d2c-product-studio"
+        )
     if not input_path or not output_path:
         raise VisualHybridError("input_path와 output_path가 필요하다")
     input_path = Path(input_path)
     output_path = Path(output_path)
     if not input_path.is_file():
         raise VisualHybridError(f"입력 이미지가 없다: {input_path}")
+
+    # Fail-closed 가드 — GPU를 건드리기 전에 검증한다.
+    _validate_style_weight(style_weight)
+    _validate_inpaint_grow(inpaint_grow)
+    _validate_lora(lora)
+    load_preset(preset)
+    if fast_8step and mode != "scribble-monoline":
+        raise VisualHybridError("--fast-8step은 scribble-monoline 모드 전용이다")
+    if mode == "inpaint-composite":
+        if mask_path is None:
+            raise VisualHybridError(
+                "--mode inpaint-composite에는 --mask가 필요하다(흰색=인페인트 영역)"
+            )
+        mask_path = Path(mask_path)
+        if not mask_path.is_file():
+            raise VisualHybridError(f"마스크 이미지가 없다: {mask_path}")
+    elif mask_path is not None:
+        mask_path = Path(mask_path)
+        if not mask_path.is_file():
+            raise VisualHybridError(f"마스크 이미지가 없다: {mask_path}")
+    if mode == "style-lock":
+        if style_ref is None:
+            raise VisualHybridError(
+                "--mode style-lock에는 --style-ref가 필요하다"
+            )
+        style_ref = Path(style_ref)
+        if not style_ref.is_file():
+            raise VisualHybridError(f"스타일 레퍼런스 이미지가 없다: {style_ref}")
+    elif style_ref is not None:
+        style_ref = Path(style_ref)
+        if not style_ref.is_file():
+            raise VisualHybridError(f"스타일 레퍼런스 이미지가 없다: {style_ref}")
 
     # 공유 GPU 가드 — 시작 전에 확인한다(남의 작업을 죽이지 않는다).
     check_gpu_idle(paths=paths, runner=runner)
@@ -1211,6 +1714,11 @@ def run(
                 stage_source = draft.path
 
         work = _prepare_input(stage_source, mode, target_width, work_dir=work_dir)
+        mask_prepared: Optional[Path] = None
+        if mode == "inpaint-composite" and mask_path is not None:
+            mask_prepared = _prepare_mask(
+                mask_path, work["width"], work["height"], work_dir=work_dir
+            )
         draft_info = draft.to_dict()
 
         remote_in_name = "hybrid_stage_input.png"
@@ -1225,9 +1733,13 @@ def run(
             target_width=target_width,
             source_size=(work["width"], work["height"]),
             lora=lora,
+            mask_path=mask_path,
+            inpaint_grow=inpaint_grow,
+            style_ref=style_ref,
+            style_weight=style_weight,
+            fast_8step=fast_8step,
+            vectorize_svg=vectorize_svg,
         )
-        cfg = load_preset(preset)
-        actual_denoise = cfg["denoise"] if denoise is None else float(denoise)
 
         try:
             start_comfy(paths=paths, runner=runner)
@@ -1237,6 +1749,20 @@ def run(
                 paths=paths,
                 runner=runner,
             )
+            if mask_prepared is not None:
+                push_file(
+                    mask_prepared,
+                    paths.remote_input(MASK_REMOTE_NAME),
+                    paths=paths,
+                    runner=runner,
+                )
+            if style_ref is not None and mode != "upscale-fast":
+                push_file(
+                    style_ref,
+                    paths.remote_input(STYLE_REF_REMOTE_NAME),
+                    paths=paths,
+                    runner=runner,
+                )
             run_comfy(plan["workflows"], remote_out, paths=paths, runner=runner)
             raw_comfy = pull_file(
                 remote_out, work_dir / "comfy_out.png", paths=paths, runner=runner
@@ -1251,6 +1777,15 @@ def run(
                 runner=runner,
                 log=log,
             )
+            postprocess: Dict[str, Any] = {"vectorize_svg": bool(vectorize_svg)}
+            if vectorize_svg:
+                postprocess.update(
+                    vectorize_to_svg(
+                        output_path, runner=runner, log=log
+                    )
+                )
+                if postprocess.get("svg"):
+                    graded["svg_path"] = postprocess["svg"]
         finally:
             # 어떤 경로로 끝나든 GPU를 내린다 — shared GPU 규약.
             stop_comfy(paths=paths, runner=runner)
@@ -1260,15 +1795,22 @@ def run(
     manifest = build_manifest(
         preset=preset,
         mode=mode,
-        control_type=control_type,
-        denoise=actual_denoise,
+        control_type=plan["control_type"],
+        denoise=plan["denoise"],
         seed=seed,
-        lora=lora,
+        lora=plan["lora"],
         target_width=target_width,
         draft=draft_info,
         artwork=graded["artwork"],
         output=output_path,
         source=input_path,
+        style_ref=style_ref if mode != "upscale-fast" else None,
+        style_weight=plan.get("style_weight"),
+        mask=mask_path if mode == "inpaint-composite" else None,
+        inpaint_grow=plan.get("inpaint_grow"),
+        loras=plan.get("loras"),
+        fast_8step=fast_8step,
+        postprocess=postprocess,
     )
     manifest_path = output_path.with_name("manifest.json")
     manifest_path.write_text(
@@ -1278,6 +1820,56 @@ def run(
     graded["manifest"] = manifest
     graded["plan"] = plan
     return graded
+
+
+def vectorize_to_svg(
+    png_path: Path,
+    *,
+    out_path: Optional[Path] = None,
+    runner: Optional[Runner] = None,
+    log: Any = None,
+) -> Dict[str, Any]:
+    """`vtracer` CLI가 있으면 PNG를 SVG로 벡터화한다. 없으면 기록만 남기고 넘긴다."""
+    png_path = Path(png_path)
+    svg_path = Path(out_path) if out_path else png_path.with_suffix(".svg")
+    info: Dict[str, Any] = {
+        "enabled": True,
+        "tool": "vtracer",
+        "generated": False,
+        "svg": None,
+    }
+    vtracer = shutil.which("vtracer")
+    if not vtracer:
+        info["reason"] = "vtracer_not_found"
+        return info
+    _run_cli(
+        [vtracer, "--input", str(png_path), "--output", str(svg_path)],
+        runner=_runner(runner),
+        what="vtracer SVG 벡터화",
+        log=log,
+    )
+    if not svg_path.is_file():
+        raise VisualHybridError(f"vtracer SVG 산출물이 없다: {svg_path}")
+    info["generated"] = True
+    info["svg"] = str(svg_path)
+    return info
+
+
+def _prepare_mask(
+    mask_path: Path,
+    width: int,
+    height: int,
+    *,
+    work_dir: Optional[Path] = None,
+) -> Path:
+    """마스크를 작업 해상도에 맞춘다(흰색=255→채널 red 마스크 1.0=인페인트 영역)."""
+    from PIL import Image
+
+    root = work_dir or Path(tempfile.mkdtemp(prefix="visual-mask-"))
+    target = root / "prep_mask.png"
+    with Image.open(mask_path) as image:
+        image.convert("L").resize((width, height), Image.Resampling.LANCZOS).save(target)
+    return target
 
 
 def _prepare_input(
@@ -1290,7 +1882,13 @@ def _prepare_input(
     """Stage 2 입력을 8GB 예산(≤1280px 폭, 64 배수)으로 줄인다."""
     stats = mockups.pixel_stats(source)
     width, height = stats["width"], stats["height"]
-    if mode in ("refine-tile", "guided-generate"):
+    if mode in (
+        "refine-tile",
+        "guided-generate",
+        "inpaint-composite",
+        "style-lock",
+        "scribble-monoline",
+    ):
         work_w, work_h = _diffusion_size(width, height, target_width)
     else:
         work_w, work_h = width, height
