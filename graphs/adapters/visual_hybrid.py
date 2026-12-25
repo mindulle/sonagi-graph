@@ -93,9 +93,25 @@ FOOOCUS_HEAD = "fooocus_inpaint_head.pth"
 FOOOCUS_PATCH = "inpaint_v26.fooocus.patch"
 IPADAPTER_MODEL = "ip-adapter_sdxl_vit-h.safetensors"
 CLIP_VISION_MODEL = "clip-vision_vit-h.safetensors"
-MONOLINE_LORA = "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors"
+#: GP66에서 학습·검증한 커스텀 모노라인 LoRA(2026-12, 82MB, sha256 271b1fbe...).
+DEFAULT_MONOLINE_LORA = "mndl_monoline_sdxl_v1.safetensors"
+MONOLINE_LORA = DEFAULT_MONOLINE_LORA
+DEFAULT_MONOLINE_LORA_TRIGGER = "mndl_monoline"
+DEFAULT_MONOLINE_LORA_STRENGTH = 1.15
+DEFAULT_MONOLINE_LORA_STRENGTH_SDXL_BASE = 1.10
 FAST_8STEP_LORA = "Hyper-SDXL-8steps-CFG-lora.safetensors"
-
+#: ControlNet-Union Scribble 검증 캘리브레이션(GP66 16+4장 머그컵 실측).
+MONOLINE_CONTROLNET_STRENGTH = 0.65
+MONOLINE_CONTROLNET_START = 0.0
+MONOLINE_CONTROLNET_END = 0.80
+#: 모노라인 모드에서 사진 피처·로고/텍스트 누출을 막는 필수 네거티브.
+MONOLINE_NEGATIVE_REINFORCEMENT = (
+    "no logo, no text, "
+    "photograph, photorealistic, realistic, 3d render, shading, shadows, "
+    "soft lighting, studio photo, color, grey, gradient, ceramic sheen, "
+    "specular highlight, reflection, table, background blur, depth of field, "
+    "watermark, text, letters, logo, signature"
+)
 #: 원격 input/ 에 고정 파일명으로 밀어올린다(계획 JSON의 placeholder와 동일).
 MASK_REMOTE_NAME = "mask.png"
 STYLE_REF_REMOTE_NAME = "style_ref.png"
@@ -298,7 +314,7 @@ PRESETS: Dict[str, Dict[str, Any]] = {
             "no text, no letters, no words, no typography, no watermark, no signature, "
             "no logo, photograph, photorealistic, photographic noise, film grain, "
             "heavy gradient, oversaturated, 3d render, blurry, low contrast, clutter, "
-            "messy crosshatching, deformed geometry"
+            "messy crosshatching, deformed geometry, " + MONOLINE_NEGATIVE_REINFORCEMENT
         ),
         "denoise": 0.26,
         "tile_strength": 0.80,
@@ -313,9 +329,11 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         # 모노라인은 종이 그레인을 칠하지 않는다 — 순백 배경 위 선화만 남긴다.
         "grain": 0.0,
         "lora": {
-            "name": MONOLINE_LORA,
-            "strength_model": 0.85,
-            "strength_clip": 0.85,
+            "name": DEFAULT_MONOLINE_LORA,
+            "strength_model": DEFAULT_MONOLINE_LORA_STRENGTH,
+            "strength_clip": DEFAULT_MONOLINE_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_MONOLINE_LORA_TRIGGER,
         },
         "control_type": "scribble",
     },
@@ -617,6 +635,24 @@ def _validate_inpaint_grow(inpaint_grow: Any) -> int:
     return grow
 
 
+def default_monoline_lora_strength(checkpoint_name: str) -> float:
+    """체크포인트별 검증 LoRA 강도 — ZavyChromaXL 1.15, SDXL Base 1.10."""
+    ckpt = str(checkpoint_name or "").lower()
+    if "sd_xl_base" in ckpt:
+        return DEFAULT_MONOLINE_LORA_STRENGTH_SDXL_BASE
+    return DEFAULT_MONOLINE_LORA_STRENGTH
+
+
+def _validate_lora_strength(raw: Any, label: str = "lora_strength") -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise VisualHybridError(f"{label}가 숫자가 아니다: {raw!r}") from exc
+    if not (0.0 < value <= 2.0):
+        raise VisualHybridError(f"{label}는 0.0 < x <= 2.0 범위여야 한다: {value}")
+    return value
+
+
 def _validate_lora(lora: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
     if lora is None:
         return None
@@ -632,16 +668,12 @@ def _validate_lora(lora: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
         ("strength_model", 0.8),
         ("strength_clip", 0.8),
     ):
-        raw = lora.get(key, default)
-        try:
-            value = float(raw)
-        except (TypeError, ValueError) as exc:
-            raise VisualHybridError(f"lora {key}가 숫자가 아니다: {raw!r}") from exc
-        if not (0.0 < value <= 2.0):
-            raise VisualHybridError(
-                f"lora {key}는 0.0 < x <= 2.0 범위여야 한다: {value}"
-            )
-        payload[key] = value
+        payload[key] = _validate_lora_strength(lora.get(key, default), f"lora {key}")
+    if lora.get("model_only"):
+        payload["model_only"] = True
+    trigger = str(lora.get("trigger") or "").strip()
+    if trigger:
+        payload["trigger"] = trigger
     return payload
 
 
@@ -650,11 +682,66 @@ def _resolve_loras(
     cfg: Mapping[str, Any],
     lora: Optional[Mapping[str, Any]],
     fast_8step: bool,
+    *,
+    preset: Optional[str] = None,
+    lora_name: Optional[str] = None,
+    lora_strength: Optional[float] = None,
+    no_lora: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
-    """명시 LoRA가 없으면 프리셋 기본 LoRA(모노라인)를 쓰고, 8-step이면 체이닝한다."""
+    """명시 LoRA가 없으면 모노라인 기본 LoRA를 쓰고, 8-step이면 체이닝한다."""
     if fast_8step and mode != "scribble-monoline":
         raise VisualHybridError("--fast-8step은 scribble-monoline 모드 전용이다")
-    primary = _validate_lora(lora if lora is not None else cfg.get("lora"))
+    if no_lora and (lora is not None or lora_name or lora_strength is not None):
+        raise VisualHybridError(
+            "--no-lora는 --lora/--lora-name/--lora-strength와 함께 쓸 수 없다"
+        )
+    override = (
+        _validate_lora_strength(lora_strength) if lora_strength is not None else None
+    )
+    checkpoint = str(cfg.get("checkpoint", DEFAULT_CHECKPOINT))
+    monoline = mode == "scribble-monoline" or preset == "monoline-illustration"
+    monoline_strength = default_monoline_lora_strength(checkpoint)
+
+    primary: Optional[Dict[str, Any]] = None
+    if no_lora:
+        primary = None
+    elif lora is not None:
+        primary = _validate_lora(lora)
+        if primary is not None and monoline:
+            primary["model_only"] = True
+            primary.setdefault("trigger", DEFAULT_MONOLINE_LORA_TRIGGER)
+    elif lora_name is not None:
+        strength = override if override is not None else monoline_strength
+        if not monoline:
+            strength = override if override is not None else 0.8
+        raw_lora: Dict[str, Any] = {
+            "name": str(lora_name).strip(),
+            "strength_model": strength,
+            "strength_clip": strength,
+        }
+        if monoline:
+            raw_lora["model_only"] = True
+            raw_lora["trigger"] = DEFAULT_MONOLINE_LORA_TRIGGER
+        primary = _validate_lora(raw_lora)
+    elif monoline:
+        raw_lora = dict(cfg.get("lora") or {})
+        if not str(raw_lora.get("name") or "").strip():
+            raw_lora["name"] = DEFAULT_MONOLINE_LORA
+        strength = override if override is not None else monoline_strength
+        raw_lora["strength_model"] = strength
+        raw_lora["strength_clip"] = strength
+        raw_lora["model_only"] = True
+        raw_lora.setdefault("trigger", DEFAULT_MONOLINE_LORA_TRIGGER)
+        primary = _validate_lora(raw_lora)
+    else:
+        primary = _validate_lora(cfg.get("lora"))
+
+    if primary is not None and override is not None:
+        primary["strength_model"] = override
+        primary["strength_clip"] = override
+    if primary is None and override is not None:
+        raise VisualHybridError("--lora-strength를 쓰려면 LoRA가 있어야 한다")
+
     loras: List[Dict[str, Any]] = []
     if primary is not None:
         loras.append(primary)
@@ -675,12 +762,26 @@ def _lora_nodes(
     model_ref: Sequence[Any],
     clip_ref: Sequence[Any],
 ) -> Tuple[List[Any], List[Any], Dict[str, Any]]:
-    """LoRA 체인. 없으면 체크포인트 참조를 그대로 쓴다(기존 경로 무변경)."""
+    """LoRA 체인. model_only 항목은 `LoraLoaderModelOnly`로 MODEL만 갱신한다.
+
+    LoRA가 없으면 체크포인트 참조를 그대로 쓴다(기존 경로 무변경).
+    """
     model = list(model_ref)
     clip = list(clip_ref)
     nodes: Dict[str, Any] = {}
     for index, lora in enumerate(loras):
         node_id = str(90 + index)
+        if lora.get("model_only"):
+            nodes[node_id] = {
+                "class_type": "LoraLoaderModelOnly",
+                "inputs": {
+                    "lora_name": str(lora["name"]),
+                    "strength_model": float(lora.get("strength_model", 0.8)),
+                    "model": list(model),
+                },
+            }
+            model = [node_id, 0]
+            continue
         nodes[node_id] = {
             "class_type": "LoraLoader",
             "inputs": {
@@ -694,6 +795,25 @@ def _lora_nodes(
         model = [node_id, 0]
         clip = [node_id, 1]
     return model, clip, nodes
+
+
+def _prepend_monoline_trigger(prompt: str, trigger: str) -> str:
+    """모노라인 트리거 토큰을 멱등하게 선두에 붙인다."""
+    pattern = rf"(?<![A-Za-z0-9_]){re.escape(trigger)}(?![A-Za-z0-9_])"
+    if re.search(pattern, prompt):
+        return prompt
+    return f"{trigger}, {prompt}" if prompt else trigger
+
+
+def _reinforce_monoline_negative(negative: str) -> str:
+    """모노라인 네거티브에 2D·로고/텍스트 차단 가드레일을 멱등하게 보강한다."""
+    if MONOLINE_NEGATIVE_REINFORCEMENT in negative:
+        return negative
+    return (
+        f"{negative}, {MONOLINE_NEGATIVE_REINFORCEMENT}".strip(", ")
+        if negative
+        else MONOLINE_NEGATIVE_REINFORCEMENT
+    )
 
 
 def _ipadapter_nodes(
@@ -769,6 +889,9 @@ def build_workflows(
     style_ref_name: Optional[str] = None,
     style_weight: float = DEFAULT_STYLE_WEIGHT,
     fast_8step: bool = False,
+    lora_name: Optional[str] = None,
+    lora_strength: Optional[float] = None,
+    no_lora: bool = False,
 ) -> List[Dict[str, Any]]:
     """ComfyUI API 워크플로우를 만든다. GPU는 건드리지 않는다(순수 함수)."""
     if mode not in MODES:
@@ -784,10 +907,25 @@ def build_workflows(
     grow = _validate_inpaint_grow(inpaint_grow)
     weight = _validate_style_weight(style_weight)
     cfg = load_preset(preset)
+    primary_lora, loras = _resolve_loras(
+        mode,
+        cfg,
+        lora,
+        fast_8step,
+        preset=preset,
+        lora_name=lora_name,
+        lora_strength=lora_strength,
+        no_lora=no_lora,
+    )
+    monoline_mode = mode == "scribble-monoline" or preset == "monoline-illustration"
     pos_prompt = f"{prompt}, {cfg['pos_suffix']}".strip(", ")
+    if primary_lora and primary_lora.get("model_only"):
+        trigger = str(primary_lora.get("trigger") or DEFAULT_MONOLINE_LORA_TRIGGER)
+        pos_prompt = _prepend_monoline_trigger(pos_prompt, trigger)
     neg_prompt = cfg["neg"]
+    if monoline_mode:
+        neg_prompt = _reinforce_monoline_negative(neg_prompt)
     actual_denoise = _effective_denoise(mode, cfg, denoise)
-    primary_lora, loras = _resolve_loras(mode, cfg, lora, fast_8step)
     model_ref, clip_ref, lora_nodes = _lora_nodes(loras, ["1", 0], ["1", 1])
 
     if mode == "style-lock" and not style_ref_name:
@@ -1105,9 +1243,9 @@ def build_workflows(
                 "negative": ["3", 0],
                 "control_net": ["6", 0],
                 "image": ["4", 0],
-                "strength": 0.78,
-                "start_percent": 0.0,
-                "end_percent": 0.82,
+                "strength": (MONOLINE_CONTROLNET_STRENGTH if monoline_mode else 0.78),
+                "start_percent": (MONOLINE_CONTROLNET_START if monoline_mode else 0.0),
+                "end_percent": MONOLINE_CONTROLNET_END if monoline_mode else 0.82,
                 "vae": ["1", 2],
             },
         },
@@ -1175,6 +1313,9 @@ def build_plan(
     style_weight: float = DEFAULT_STYLE_WEIGHT,
     fast_8step: bool = False,
     vectorize_svg: bool = False,
+    lora_name: Optional[str] = None,
+    lora_strength: Optional[float] = None,
+    no_lora: bool = False,
 ) -> Dict[str, Any]:
     """GPU 없이 실행 계획(워크플로우 JSON 포함)을 만든다. 문서·검증·`--plan`용.
 
@@ -1195,7 +1336,16 @@ def build_plan(
     weight = _validate_style_weight(style_weight)
     grow = _validate_inpaint_grow(inpaint_grow)
     cfg = load_preset(preset)
-    primary_lora, loras = _resolve_loras(mode, cfg, lora, fast_8step)
+    primary_lora, loras = _resolve_loras(
+        mode,
+        cfg,
+        lora,
+        fast_8step,
+        preset=preset,
+        lora_name=lora_name,
+        lora_strength=lora_strength,
+        no_lora=no_lora,
+    )
     work_w, work_h = _diffusion_size(source_size[0], source_size[1], target_width)
     style_ref_name = (
         STYLE_REF_REMOTE_NAME
@@ -1220,6 +1370,9 @@ def build_plan(
         style_ref_name=style_ref_name,
         style_weight=weight,
         fast_8step=fast_8step,
+        lora_name=lora_name,
+        lora_strength=lora_strength,
+        no_lora=no_lora,
     )
     effective_control_type = "scribble" if mode == "scribble-monoline" else control_type
     return {
@@ -1230,6 +1383,10 @@ def build_plan(
         "denoise": _effective_denoise(mode, cfg, denoise),
         "seed": int(seed),
         "lora": dict(primary_lora) if primary_lora else None,
+        "lora_name": primary_lora["name"] if primary_lora else None,
+        "lora_strength": (
+            float(primary_lora["strength_model"]) if primary_lora else None
+        ),
         "loras": [dict(item) for item in loras],
         "target_width": int(target_width),
         "work_size": [work_w, work_h],
@@ -1723,6 +1880,8 @@ def build_manifest(
         "denoise": float(denoise),
         "seed": int(seed),
         "lora": dict(lora) if lora else None,
+        "lora_name": str(lora["name"]) if lora else None,
+        "lora_strength": float(lora["strength_model"]) if lora else None,
         "loras": [dict(item) for item in loras] if loras else [],
         "target_width": int(target_width),
         "draft": dict(draft),
@@ -1766,6 +1925,9 @@ def run(
     style_weight: float = DEFAULT_STYLE_WEIGHT,
     fast_8step: bool = False,
     vectorize_svg: bool = False,
+    lora_name: Optional[str] = None,
+    lora_strength: Optional[float] = None,
+    no_lora: bool = False,
     paths: Optional[VisualPaths] = None,
     runner: Optional[Runner] = None,
     fetcher: Optional[Callable[..., bytes]] = None,
@@ -1801,9 +1963,17 @@ def run(
     _validate_style_weight(style_weight)
     _validate_inpaint_grow(inpaint_grow)
     _validate_lora(lora)
-    load_preset(preset)
-    if fast_8step and mode != "scribble-monoline":
-        raise VisualHybridError("--fast-8step은 scribble-monoline 모드 전용이다")
+    cfg = load_preset(preset)
+    _resolve_loras(
+        mode,
+        cfg,
+        lora,
+        fast_8step,
+        preset=preset,
+        lora_name=lora_name,
+        lora_strength=lora_strength,
+        no_lora=no_lora,
+    )
     if mode == "inpaint-composite":
         if mask_path is None:
             raise VisualHybridError(
@@ -1868,6 +2038,9 @@ def run(
             style_weight=style_weight,
             fast_8step=fast_8step,
             vectorize_svg=vectorize_svg,
+            lora_name=lora_name,
+            lora_strength=lora_strength,
+            no_lora=no_lora,
         )
 
         try:
