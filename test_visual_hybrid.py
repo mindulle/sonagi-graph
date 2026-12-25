@@ -260,9 +260,9 @@ def test_presets_cover_genre_hybrid_presets():
     for name in visual_hybrid.list_presets():
         cfg = visual_hybrid.load_preset(name)
         assert cfg["checkpoint"].endswith(".safetensors")
-        # 8GB VRAM 예산 안의 denoise·grain (모노라인은 순백 배경이라 grain 0 고정)
+        # 8GB VRAM 예산 안의 denoise·grain (모노라인·두들은 순백 배경이라 grain 0 고정)
         assert 0.0 < cfg["denoise"] < 0.5
-        if name == "monoline-illustration":
+        if name in visual_hybrid.PURE_WHITE_LINEART_PRESETS:
             assert cfg["grain"] == 0.0
         else:
             assert 0.0 < cfg["grain"] < 0.1
@@ -1041,9 +1041,9 @@ def test_run_scribble_vectorize_without_vtracer_is_recorded(
 def test_monoline_preset_grain_is_zero():
     cfg = visual_hybrid.load_preset("monoline-illustration")
     assert cfg["grain"] == 0.0
-    # 기존 사진 프리셋의 grain은 그대로 유지된다(하위 호환).
+    # 기존 사진·3D 프리셋의 grain은 그대로 유지된다(하위 호환).
     for name in visual_hybrid.list_presets():
-        if name == "monoline-illustration":
+        if name in visual_hybrid.PURE_WHITE_LINEART_PRESETS:
             continue
         assert 0.0 < visual_hybrid.load_preset(name)["grain"] < 0.1
 
@@ -1664,3 +1664,519 @@ def test_cli_monoline_lora_override_and_no_lora_flags(capsys):
     assert no_lora_plan["lora_name"] is None
     assert _lora_loader_nodes(no_lora_plan["workflows"][0]) == []
     assert "mndl_monoline" not in no_lora_plan["workflows"][0]["2"]["inputs"]["text"]
+
+
+# ---------------------------------------------------------------------------
+# 11. 3종 신규 Mindulle LoRA(doodle · object3d · podium) + scribble-doodle 회귀
+# ---------------------------------------------------------------------------
+
+DOODLE_REQUIRED_NEGATIVE_TOKENS = (
+    "photograph",
+    "photorealistic",
+    "realistic",
+    "3d render",
+    "shading",
+    "shadows",
+    "soft lighting",
+    "studio photo",
+    "color",
+    "grey",
+    "gradient",
+    "halftone",
+    "paper texture",
+    "specular highlight",
+    "reflection",
+    "table background",
+    "watermark",
+    "text",
+    "letters",
+    "logo",
+    "signature",
+)
+
+OBJECT3D_REQUIRED_NEGATIVE_TOKENS = (
+    "neon",
+    "glossy plastic",
+    "busy background",
+    "people",
+    "text",
+    "logo",
+)
+
+PODIUM_REQUIRED_NEGATIVE_TOKENS = (
+    "product",
+    "bottle",
+    "cosmetics",
+    "jar",
+    "box",
+    "cup",
+    "person",
+    "hand",
+    "clutter",
+    "text",
+    "logo",
+)
+
+
+def test_new_doodle_object3d_podium_presets_and_mode_registered():
+    assert "scribble-doodle" in visual_hybrid.MODES
+    assert visual_hybrid.default_preset_for_mode("scribble-doodle") == (
+        "doodle-illustration"
+    )
+    assert visual_hybrid.default_preset_for_mode("scribble-monoline") == (
+        "monoline-illustration"
+    )
+    presets = set(visual_hybrid.list_presets())
+    assert {"doodle-illustration", "object3d-minimal", "podium-unmanned"} <= presets
+
+    doodle = visual_hybrid.load_preset("doodle-illustration")
+    assert doodle["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert doodle["grain"] == 0.0
+    assert doodle["lora"]["name"] == "mndl_doodle_sdxl_v1.safetensors"
+    assert doodle["lora"]["strength_model"] == 1.15
+    assert doodle["lora"]["model_only"] is True
+    assert doodle["lora"]["trigger"] == "mndl_doodle"
+    for token in DOODLE_REQUIRED_NEGATIVE_TOKENS:
+        assert token in doodle["neg"]
+
+    obj3d = visual_hybrid.load_preset("object3d-minimal")
+    assert obj3d["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert 0.0 < obj3d["grain"] < 0.1
+    assert obj3d["lora"]["name"] == "mndl_object3d_sdxl_v1.safetensors"
+    assert obj3d["lora"]["strength_model"] == 0.95
+    assert obj3d["lora"]["model_only"] is True
+    assert obj3d["lora"]["trigger"] == "mndl_object3d"
+    for token in OBJECT3D_REQUIRED_NEGATIVE_TOKENS:
+        assert token in obj3d["neg"]
+
+    podium = visual_hybrid.load_preset("podium-unmanned")
+    assert podium["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert 0.0 < podium["grain"] < 0.1
+    assert podium["lora"]["name"] == "mndl_podium_sdxl_v1.safetensors"
+    assert podium["lora"]["strength_model"] == 0.95
+    assert podium["lora"]["model_only"] is True
+    assert podium["lora"]["trigger"] == "mndl_podium"
+    for token in PODIUM_REQUIRED_NEGATIVE_TOKENS:
+        assert token in podium["neg"]
+
+
+@pytest.mark.parametrize(
+    "mode,preset",
+    [
+        ("scribble-doodle", None),
+        ("scribble-doodle", "doodle-illustration"),
+        ("guided-generate", "doodle-illustration"),
+    ],
+)
+def test_doodle_default_injects_model_only_lora_trigger_controlnet_and_negative(
+    mode, preset
+):
+    plan = visual_hybrid.build_plan(
+        mode, preset, prompt="cozy sleeping cat on an open notebook"
+    )
+    _assert_link_integrity(plan)
+    assert plan["preset"] == "doodle-illustration"
+    if mode == "scribble-doodle":
+        assert plan["control_type"] == "scribble"
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert len(loaders) == 1
+    node_id, node = loaders[0]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "mndl_doodle_sdxl_v1.safetensors"
+    assert node["inputs"]["strength_model"] == 1.15
+    assert node["inputs"]["model"] == ["1", 0]
+    assert "clip" not in node["inputs"]
+    assert wf["9"]["inputs"]["model"] == [node_id, 0]
+    positive = wf["2"]["inputs"]["text"]
+    assert positive.startswith("mndl_doodle, ")
+    assert "cozy sleeping cat on an open notebook" in positive
+    assert positive.count("mndl_doodle") == 1
+    assert "mndl_monoline" not in positive
+    negative = wf["3"]["inputs"]["text"]
+    for token in DOODLE_REQUIRED_NEGATIVE_TOKENS:
+        assert token in negative
+    if mode == "scribble-doodle":
+        assert wf["6"]["inputs"]["type"] == "hed/pidi/scribble/ted"
+        assert wf["11"]["inputs"]["filename_prefix"] == "hybrid_doodle"
+    assert wf["7"]["inputs"]["strength"] == 0.65
+    assert wf["7"]["inputs"]["start_percent"] == 0.0
+    assert wf["7"]["inputs"]["end_percent"] == 0.80
+    assert plan["lora_name"] == "mndl_doodle_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 1.15
+
+
+def test_doodle_lora_strength_calibration_and_idempotent_trigger(monkeypatch):
+    assert (
+        visual_hybrid.default_doodle_lora_strength("zavychromaxl_v80.safetensors")
+        == 1.15
+    )
+    assert (
+        visual_hybrid.default_doodle_lora_strength("sd_xl_base_1.0.safetensors")
+        == 1.10
+    )
+    plan_idem = visual_hybrid.build_plan(
+        "scribble-doodle",
+        "doodle-illustration",
+        prompt="mndl_doodle smiling teapot doodle",
+    )
+    positive = plan_idem["workflows"][0]["2"]["inputs"]["text"]
+    assert positive.startswith("mndl_doodle smiling teapot doodle")
+    assert positive.count("mndl_doodle") == 1
+
+    monkeypatch.setitem(
+        visual_hybrid.PRESETS,
+        "doodle-illustration",
+        {
+            **visual_hybrid.PRESETS["doodle-illustration"],
+            "checkpoint": "sd_xl_base_1.0.safetensors",
+        },
+    )
+    plan_base = visual_hybrid.build_plan(
+        "scribble-doodle", "doodle-illustration", prompt="teapot"
+    )
+    node = plan_base["workflows"][0]["90"]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["strength_model"] == 1.10
+    assert plan_base["lora_strength"] == 1.10
+
+
+def test_scribble_doodle_fast_8step_chains_hyper_lora():
+    plan = visual_hybrid.build_plan(
+        "scribble-doodle",
+        "doodle-illustration",
+        prompt="coffee cup",
+        fast_8step=True,
+        vectorize_svg=True,
+    )
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    assert wf["90"]["class_type"] == "LoraLoaderModelOnly"
+    assert wf["90"]["inputs"]["lora_name"] == "mndl_doodle_sdxl_v1.safetensors"
+    assert wf["90"]["inputs"]["strength_model"] == 1.15
+    assert wf["90"]["inputs"]["model"] == ["1", 0]
+    assert wf["91"]["class_type"] == "LoraLoader"
+    assert wf["91"]["inputs"]["lora_name"] == "Hyper-SDXL-8steps-CFG-lora.safetensors"
+    assert wf["91"]["inputs"]["model"] == ["90", 0]
+    assert wf["9"]["inputs"]["model"] == ["91", 0]
+    assert wf["9"]["inputs"]["steps"] == 8
+    assert wf["9"]["inputs"]["cfg"] <= 2.0
+    assert plan["postprocess"]["vectorize_svg"] is True
+
+
+def test_doodle_pure_white_cleanup_skips_grain_and_vectorizes_svg(
+    tmp_path, assets_dir, monkeypatch
+):
+    monkeypatch.setattr(
+        visual_hybrid.shutil,
+        "which",
+        lambda name: "/usr/bin/potrace" if name == "potrace" else None,
+    )
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="scribble-doodle",
+        preset="doodle-illustration",
+        input_path=_make_png(tmp_path / "rough_sketch.png"),
+        output_path=tmp_path / "doodle_out.png",
+        prompt="botanical leaf doodle",
+        target_width=640,
+        vectorize_svg=True,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["mode"] == "scribble-doodle"
+    assert manifest["preset"] == "doodle-illustration"
+    assert manifest["control_type"] == "scribble"
+    assert manifest["lora_name"] == "mndl_doodle_sdxl_v1.safetensors"
+    assert manifest["lora_strength"] == 1.15
+    assert manifest["grain"] == 0.0
+    assert manifest["grading"]["monoline_clean"] is True
+    assert manifest["grading"]["photo_grading"] is False
+    assert manifest["grading"]["paper_grain"] is False
+    assert manifest["grading"]["background"] == "#FFFFFF"
+    assert not any("photocraft-cli" in j for j in rec.joined)
+    assert not any("image_postprocess.py" in j for j in rec.joined)
+    output = Image.open(result["path"]).convert("RGB")
+    width, height = output.size
+    for corner in (
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ):
+        assert output.getpixel(corner) == (255, 255, 255)
+    post = manifest["postprocess"]
+    assert post["vectorize_svg"] is True
+    assert post["backend"] == "potrace"
+    assert post["generated"] is True
+    assert Path(post["svg"]).is_file()
+    assert rec.stop_calls()
+
+
+def test_grade_asset_doodle_preset_cleans_white_without_photo_grading(
+    tmp_path, assets_dir
+):
+    rec = Recorder(gpu_lines="[]")
+    raw = _make_monoline_png(tmp_path / "raw_doodle.png")
+    out = tmp_path / "clean_doodle.png"
+    result = visual_hybrid.grade_asset(
+        raw,
+        out,
+        "doodle-illustration",
+        mode="guided-generate",
+        target_width=640,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    assert not any("photocraft-cli" in j for j in rec.joined)
+    assert not any("image_postprocess.py" in j for j in rec.joined)
+    assert result["grading"]["monoline_clean"] is True
+    assert result["grading"]["background"] == "#FFFFFF"
+    assert result["stats"]["background"] == [255, 255, 255]
+
+
+@pytest.mark.parametrize("mode", ["guided-generate", "refine-tile"])
+def test_object3d_minimal_preset_wires_lora_trigger_and_negative(mode):
+    plan = visual_hybrid.build_plan(
+        mode,
+        "object3d-minimal",
+        prompt="matte ceramic geometric arch",
+    )
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert len(loaders) == 1
+    node_id, node = loaders[0]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "mndl_object3d_sdxl_v1.safetensors"
+    assert node["inputs"]["strength_model"] == 0.95
+    assert node["inputs"]["model"] == ["1", 0]
+    assert wf["9"]["inputs"]["model"] == [node_id, 0]
+    positive = wf["2"]["inputs"]["text"]
+    assert positive.startswith("mndl_object3d, ")
+    assert positive.count("mndl_object3d") == 1
+    negative = wf["3"]["inputs"]["text"]
+    for token in OBJECT3D_REQUIRED_NEGATIVE_TOKENS:
+        assert token in negative
+    assert plan["lora_name"] == "mndl_object3d_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 0.95
+
+    idem = visual_hybrid.build_plan(
+        mode,
+        "object3d-minimal",
+        prompt="mndl_object3d matte ceramic arch",
+    )
+    idem_pos = idem["workflows"][0]["2"]["inputs"]["text"]
+    assert idem_pos.startswith("mndl_object3d matte ceramic arch")
+    assert idem_pos.count("mndl_object3d") == 1
+
+
+@pytest.mark.parametrize("mode", ["guided-generate", "refine-tile"])
+def test_podium_unmanned_preset_wires_lora_trigger_and_negative(mode):
+    plan = visual_hybrid.build_plan(
+        mode,
+        "podium-unmanned",
+        prompt="travertine stone plinth in warm sunlight",
+    )
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert len(loaders) == 1
+    node_id, node = loaders[0]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "mndl_podium_sdxl_v1.safetensors"
+    assert node["inputs"]["strength_model"] == 0.95
+    assert node["inputs"]["model"] == ["1", 0]
+    assert wf["9"]["inputs"]["model"] == [node_id, 0]
+    positive = wf["2"]["inputs"]["text"]
+    assert positive.startswith("mndl_podium, ")
+    assert positive.count("mndl_podium") == 1
+    negative = wf["3"]["inputs"]["text"]
+    for token in PODIUM_REQUIRED_NEGATIVE_TOKENS:
+        assert token in negative
+    assert plan["lora_name"] == "mndl_podium_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 0.95
+
+    idem = visual_hybrid.build_plan(
+        mode,
+        "podium-unmanned",
+        prompt="mndl_podium empty oak plinth",
+    )
+    idem_pos = idem["workflows"][0]["2"]["inputs"]["text"]
+    assert idem_pos.startswith("mndl_podium empty oak plinth")
+    assert idem_pos.count("mndl_podium") == 1
+
+
+@pytest.mark.parametrize(
+    "preset,expected_lora",
+    [
+        ("object3d-minimal", "mndl_object3d_sdxl_v1.safetensors"),
+        ("podium-unmanned", "mndl_podium_sdxl_v1.safetensors"),
+    ],
+)
+def test_object3d_and_podium_run_use_studio_grading_and_record_manifest(
+    tmp_path, assets_dir, preset, expected_lora
+):
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="guided-generate",
+        preset=preset,
+        input_path=_make_png(tmp_path / "guide.png"),
+        output_path=tmp_path / f"{preset}.png",
+        prompt="minimal architectural studio",
+        target_width=640,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["preset"] == preset
+    assert manifest["lora_name"] == expected_lora
+    assert manifest["lora_strength"] == 0.95
+    assert manifest["grading"]["monoline_clean"] is False
+    assert manifest["grading"]["photo_grading"] is True
+    assert manifest["grading"]["paper_grain"] is True
+    assert any("photocraft-cli" in j for j in rec.joined)
+    assert any("image_postprocess.py" in j for j in rec.joined)
+    assert rec.stop_calls()
+
+
+@pytest.mark.parametrize(
+    "mode,preset,trigger,neg_tokens",
+    [
+        (
+            "scribble-doodle",
+            "doodle-illustration",
+            "mndl_doodle",
+            DOODLE_REQUIRED_NEGATIVE_TOKENS,
+        ),
+        (
+            "guided-generate",
+            "object3d-minimal",
+            "mndl_object3d",
+            OBJECT3D_REQUIRED_NEGATIVE_TOKENS,
+        ),
+        (
+            "guided-generate",
+            "podium-unmanned",
+            "mndl_podium",
+            PODIUM_REQUIRED_NEGATIVE_TOKENS,
+        ),
+    ],
+)
+def test_new_lora_presets_support_overrides_and_no_lora(
+    mode, preset, trigger, neg_tokens
+):
+    # --lora-name + --lora-strength 오버라이드
+    over = visual_hybrid.build_plan(
+        mode,
+        preset,
+        prompt="minimal study",
+        lora_name="custom_override.safetensors",
+        lora_strength=0.82,
+    )
+    node = over["workflows"][0]["90"]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "custom_override.safetensors"
+    assert node["inputs"]["strength_model"] == 0.82
+    assert over["lora_name"] == "custom_override.safetensors"
+    assert over["lora_strength"] == 0.82
+
+    # --lora-strength 단독 오버라이드
+    tuned = visual_hybrid.build_plan(
+        mode,
+        preset,
+        prompt="minimal study",
+        lora_strength=0.88,
+    )
+    assert tuned["lora_strength"] == 0.88
+    assert tuned["workflows"][0]["90"]["inputs"]["strength_model"] == 0.88
+
+    # --no-lora: LoRA 노드·트리거 제외, 가드레일 유지
+    disabled = visual_hybrid.build_plan(
+        mode,
+        preset,
+        prompt="minimal study",
+        no_lora=True,
+    )
+    wf = disabled["workflows"][0]
+    assert _lora_loader_nodes(wf) == []
+    assert disabled["lora"] is None
+    assert disabled["lora_name"] is None
+    assert disabled["lora_strength"] is None
+    assert disabled["loras"] == []
+    assert trigger not in wf["2"]["inputs"]["text"]
+    negative = wf["3"]["inputs"]["text"]
+    for token in neg_tokens:
+        assert token in negative
+
+    with pytest.raises(visual_hybrid.VisualHybridError, match="no-lora"):
+        visual_hybrid.build_plan(
+            mode, preset, no_lora=True, lora_name="conflict.safetensors"
+        )
+
+
+def test_cli_new_modes_and_presets_plan_flags(capsys):
+    from scripts import visual_hybrid as cli
+
+    # scribble-doodle 기본 프리셋 자동 선택 + fast-8step
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "scribble-doodle",
+                "--fast-8step",
+                "--vectorize-svg",
+                "--prompt",
+                "tiny cactus",
+            ]
+        )
+        == 0
+    )
+    doodle_plan = json.loads(capsys.readouterr().out)
+    assert doodle_plan["preset"] == "doodle-illustration"
+    assert doodle_plan["lora_name"] == "mndl_doodle_sdxl_v1.safetensors"
+    assert doodle_plan["lora_strength"] == 1.15
+    assert doodle_plan["fast_8step"] is True
+    assert doodle_plan["postprocess"]["vectorize_svg"] is True
+
+    # object3d-minimal + --lora-strength 오버라이드
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "object3d-minimal",
+                "--lora-strength",
+                "0.9",
+            ]
+        )
+        == 0
+    )
+    obj_plan = json.loads(capsys.readouterr().out)
+    assert obj_plan["lora_name"] == "mndl_object3d_sdxl_v1.safetensors"
+    assert obj_plan["lora_strength"] == 0.9
+
+    # podium-unmanned + --no-lora
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "podium-unmanned",
+                "--no-lora",
+                "--prompt",
+                "limestone stage",
+            ]
+        )
+        == 0
+    )
+    podium_plan = json.loads(capsys.readouterr().out)
+    assert podium_plan["lora"] is None
+    assert podium_plan["lora_name"] is None
+    assert "mndl_podium" not in podium_plan["workflows"][0]["2"]["inputs"]["text"]
