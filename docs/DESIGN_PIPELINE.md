@@ -33,7 +33,7 @@ Stage 1 (선택)  클라우드 1K 초안 ──503/타임아웃──▶ 즉시 
 Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
       │         check_gpu_idle → ondemand.sh start
       │         → ZavyChromaXL v8.0 + ControlNet Union(tile/depth/canny/lineart/scribble)
-      │           [+ 장르 LoRA / 모노라인 mndl_monoline_sdxl_v1 LoRA]
+      │           [+ 장르 LoRA / Mindulle 4종 LoRA(monoline·doodle·object3d·podium)]
       │         → OmniSR_X2 또는 4x_NMKD 업스케일 → POST /free
       │         → ondemand.sh stop (finally)
 Stage 3 (후처리) photocraft-cli 색보정 → paper_grain → artwork_classifier
@@ -103,9 +103,9 @@ plan["workflows"]      # GPU 없이 워크플로우 JSON 확인
 그 출력을 소비한다. LoRA가 없으면 체크포인트를 그대로 쓴다(기존 경로 무변경).
 CLI는 `--lora <파일>.safetensors[:강도]`다.
 
-## 3.5. 3모드 확장 — 인페인트 합성 · 스타일 고정 · 모노라인 선화
+## 3.5. 4모드 확장 — 인페인트 합성 · 스타일 고정 · 모노라인·두들 선화
 
-GP66 실물 설치 자산을 그대로 배선한다. 세 모드 모두 `--plan`은 GPU·SSH 없이
+GP66 실물 설치 자산을 그대로 배선한다. 모든 모드에서 `--plan`은 GPU·SSH 없이
 완전한 ComfyUI API 워크플로우 JSON을 만들고, `--run`의 필수 파일 누락·범위 이탈은
 **GPU 가드·ComfyUI 기동 전에** `VisualHybridError`로 거부한다.
 
@@ -114,6 +114,7 @@ GP66 실물 설치 자산을 그대로 배선한다. 세 모드 모두 `--plan`�
 | `inpaint-composite` | `--mask <png>` 필수, `--inpaint-grow`(기본 6, 0..256), `--denoise`(기본 0.85) | `LoadImageMask`(red) → `INPAINT_ExpandMask` → `INPAINT_VAEEncodeInpaintConditioning` → `INPAINT_LoadFooocusInpaint`(`fooocus_inpaint_head.pth`+`inpaint_v26.fooocus.patch`) → `INPAINT_ApplyFooocusInpaint` |
 | `style-lock` | `--style-ref <png>` 필수, `--style-weight`(기본 0.65, `0 < w <= 1.2`) | `IPAdapterModelLoader`(`ip-adapter_sdxl_vit-h.safetensors`) + `CLIPVisionLoader`(`clip-vision_vit-h.safetensors`) → `IPAdapterAdvanced`(`style transfer`) |
 | `scribble-monoline` | 프리셋 `monoline-illustration`, `--fast-8step`, `--vectorize-svg`, `--lora-name`/`--lora-strength`/`--no-lora` | ControlNet Union `SetUnionControlNetType` type `hed/pidi/scribble/ted` (`strength=0.65`, `0.0→0.80`) + `mndl_monoline_sdxl_v1.safetensors`(82MB, GP66 학습, `LoraLoaderModelOnly`, 기본 `strength_model=1.15`) [+ `Hyper-SDXL-8steps-CFG-lora.safetensors` 8 steps/low CFG 체이닝] |
+| `scribble-doodle` | 프리셋 `doodle-illustration`(sonagi-draw 주력), `--fast-8step`, `--vectorize-svg`, `--lora-name`/`--lora-strength`/`--no-lora` | ControlNet Union `SetUnionControlNetType` type `hed/pidi/scribble/ted` (`strength=0.65`, `0.0→0.80`) + `mndl_doodle_sdxl_v1.safetensors`(Pack D, GP66 학습, `LoraLoaderModelOnly`, 기본 `strength_model=1.15`) [+ `Hyper-SDXL-8steps-CFG-lora.safetensors` 8 steps/low CFG 체이닝] |
 
 
 `--style-ref`/`--style-weight`는 `refine-tile`·`guided-generate`·`inpaint-composite`에도
@@ -123,8 +124,14 @@ GP66 실물 설치 자산을 그대로 배선한다. 세 모드 모두 `--plan`�
 realistic, 3d render, shading, shadows, soft lighting, studio photo, color, grey,
 gradient, ceramic sheen, specular highlight, reflection, table, background blur,
 depth of field, watermark, text, letters, logo, signature`)을 자동으로 보강한다.
-LoRA가 활성인 모노라인 생성에서는 긍정 프롬프트 선두에 트리거 토큰
-`mndl_monoline`을 멱등하게 자동 추가한다(사용자 프롬프트에 이미 있으면 중복하지 않음).
+`scribble-doodle`/`doodle-illustration` 역시 2D 순백 잉크 선화를 유지하기 위한 전용
+네거티브 가드레일(`photograph, photorealistic, realistic, 3d render, shading, shadows,
+soft lighting, studio photo, color, grey, gradient, halftone, paper texture, specular
+highlight, reflection, table background, watermark, text, letters, logo, signature`)을
+자동 보강한다.
+LoRA가 활성인 Mindulle 프리셋 생성에서는 긍정 프롬프트 선두에 해당 트리거 토큰
+(`mndl_monoline`, `mndl_doodle`, `mndl_object3d`, `mndl_podium`)을 멱등하게 자동
+추가한다(사용자 프롬프트에 이미 있으면 중복하지 않음).
 `--vectorize-svg`는 계획에
 `postprocess.vectorize_svg: true`를 남기고, 실행 시 `vtracer` → `potrace` →
 `inkscape` 순으로 자동 폴백해 `.svg`를 동시 출력하고 사용된 백엔드와 경로를
@@ -134,34 +141,40 @@ LoRA가 활성인 모노라인 생성에서는 긍정 프롬프트 선두에 트
 백엔드로 폴백한다. 헤드리스에서 비트맵 추적 액션이 없는 `inkscape` CLI는 GTK를
 띄우지 않고 `unsupported`로 깨끗하게 실패한다(필요 시 `xvfb-run`은 지원 액션
 조회를 통과한 경우에만 사용).
-`monoline-illustration`/`scribble-monoline` 후처리는 사진형 웜 그레이딩·종이 그레인
-(`grain: 0.0`)을 건너뛰고 순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
+`monoline-illustration`/`scribble-monoline`과 `doodle-illustration`/`scribble-doodle`
+후처리는 사진형 웜 그레이딩·종이 그레인(`grain: 0.0`)을 건너뛰고 순백(`#FFFFFF`)
+배경 대비 클린업만 적용한다.
 
-### 3.6. 커스텀 모노라인 LoRA — `mndl_monoline_sdxl_v1.safetensors`
+### 3.6. GP66 커스텀 Mindulle SDXL LoRA 4종
 
-GP66에서 학습·검증한 82MB 커스텀 SDXL 모노라인 LoRA(`mndl_monoline_sdxl_v1.safetensors`,
-sha256 `271b1fbe...`, 트리거 토큰 `mndl_monoline`)를 `scribble-monoline` 모드와
-`monoline-illustration` 프리셋의 기본값으로 배선한다. ComfyUI에는
-`LoraLoaderModelOnly`로 MODEL만 갱신하며, 검증된 `strength_model`은 체크포인트에
-따라 자동 선택한다.
+GP66(`/home/mindulle/comfyui-ondemand/models/loras/`)에서 학습·검증한 커스텀 SDXL
+LoRA 4종을 프리셋·모드 기본값으로 배선한다. 모두 ComfyUI에서 `LoraLoaderModelOnly`로
+MODEL만 갱신하며, 트리거 토큰은 멱등하게 프롬프트 선두에 주입한다.
 
-| 체크포인트 | `strength_model` | 비고 |
-| --- | --- | --- |
-| `zavychromaxl_v80.safetensors`(기본) | `1.15` | 머그컵 등 사진성 피사체도 100% 평면 2px 흑백 모노라인으로 스냅 |
-| `sd_xl_base_1.0.safetensors` | `1.10` | `default_monoline_lora_strength()`가 자동 판정 |
+| 프리셋 / 모드 | LoRA 파일 | 트리거 | 기본 `strength_model` | 후처리 / 가드레일 |
+| --- | --- | --- | --- | --- |
+| `monoline-illustration` / `scribble-monoline` | `mndl_monoline_sdxl_v1.safetensors` | `mndl_monoline` | `1.15` (ZavyChromaXL) / `1.10` (SDXL Base) | 순백 `#FFFFFF` 클린업(`grain=0.0`), `--vectorize-svg` 폴백, 2D 모노라인 네거티브 |
+| `doodle-illustration` / `scribble-doodle` (Pack D · sonagi-draw) | `mndl_doodle_sdxl_v1.safetensors` | `mndl_doodle` | `1.15` (ZavyChromaXL) / `1.10` (SDXL Base) | 순백 `#FFFFFF` 클린업(`grain=0.0`), `--vectorize-svg` 폴백, 2D 두들 네거티브(`halftone`/`paper texture` 차단 포함) |
+| `object3d-minimal` (Pack C) | `mndl_object3d_sdxl_v1.safetensors` | `mndl_object3d` | `0.95` | 스튜디오 그레이딩(`grain=0.015`), 네온·저가 플라스틱·잡다한 배경·인물·텍스트/로고 차단 |
+| `podium-unmanned` (Pack B) | `mndl_podium_sdxl_v1.safetensors` | `mndl_podium` | `0.95` | 스튜디오 그레이딩(`grain=0.018`), 제품·병·화장품·인물·손·소품·텍스트/로고 차단 |
 
-- `--fast-8step`은 기존 `Hyper-SDXL-8steps-CFG-lora.safetensors`(8 steps/low CFG)를
-  그대로 유지하면서 `ckpt → mndl_monoline(LoraLoaderModelOnly) → Hyper-SDXL(LoraLoader)`로
-  체이닝한다. 표준 24-step 경로에는 모노라인 LoRA만 붙는다.
-- ControlNet-Union Scribble은 `xinsir-controlnet-union-sdxl-1.0-promax.safetensors` +
+- 모노라인·두들은 체크포인트에 따라 `default_monoline_lora_strength()` /
+  `default_doodle_lora_strength()`가 `zavychromaxl_v80.safetensors`=`1.15`,
+  `sd_xl_base_1.0.safetensors`=`1.10`을 자동 판정한다.
+- `--fast-8step`은 `scribble-monoline`과 `scribble-doodle`에서
+  `Hyper-SDXL-8steps-CFG-lora.safetensors`(8 steps/low CFG)를 유지하면서
+  `ckpt → Mindulle LoRA(LoraLoaderModelOnly) → Hyper-SDXL(LoraLoader)`로 체이닝한다.
+  표준 24-step 경로에는 Mindulle LoRA만 붙는다.
+- ControlNet-Union Scribble은 `scribble-monoline`·`scribble-doodle` 모두
+  `xinsir-controlnet-union-sdxl-1.0-promax.safetensors` +
   `SetUnionControlNetType("hed/pidi/scribble/ted")`, `strength=0.65`,
   `start_percent=0.0`, `end_percent=0.80`으로 고정한다.
 - CLI 오버라이드: `--lora-name <파일>.safetensors`, `--lora-strength <float>`,
-  `--no-lora`(기본 모노라인 LoRA·트리거 주입을 끄는 A/B 기준선). `--no-lora`는
+  `--no-lora`(기본 LoRA·트리거 주입을 끄는 A/B 기준선). `--no-lora`는
   `--lora`/`--lora-name`/`--lora-strength`와 함께 쓸 수 없다.
 - 결과 `manifest.json`에는 `lora_name`·`lora_strength`와 기존 `lora`/`loras`가 함께
-  기록된다. `inpaint-composite`·`style-lock`·사진 프리셋은 `--lora-name`을 명시하지
-  않는 한 LoRA·트리거·가드레일이 100% 기존 경로 그대로다.
+  기록된다. `inpaint-composite`·`style-lock`·기존 사진 프리셋은 `--lora-name`을
+  명시하지 않는 한 LoRA·트리거·가드레일이 100% 기존 경로 그대로다.
 
 ```bash
 python3 scripts/visual_hybrid.py --plan --mode inpaint-composite \
@@ -170,6 +183,12 @@ python3 scripts/visual_hybrid.py --plan --mode style-lock \
   --preset editorial-brand --style-ref ref.png --style-weight 0.65
 python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
   --fast-8step --vectorize-svg
+python3 scripts/visual_hybrid.py --plan --mode scribble-doodle \
+  --fast-8step --vectorize-svg --prompt "cozy reading lamp"
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --preset object3d-minimal --prompt "matte ceramic geometric arch"
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --preset podium-unmanned --prompt "travertine display plinth"
 python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
   --no-lora --prompt "steaming mug"
 python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \

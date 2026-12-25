@@ -21,7 +21,7 @@ GPU도 SSH도 건드리지 않는다.
     # 장르 LoRA 슬롯(#151)
     python3 scripts/visual_hybrid.py --run --lora editorial-ink.safetensors:0.85
 
-    # 3모드 확장 — Fooocus 인페인트 합성 / IP-Adapter 스타일 고정 / 모노라인 선화
+    # 4모드 확장 — Fooocus 인페인트 합성 / IP-Adapter 스타일 고정 / 모노라인·두들 선화
     python3 scripts/visual_hybrid.py --plan --mode inpaint-composite \
         --preset d2c-product-studio --mask mask.png --inpaint-grow 6 --denoise 0.85
     python3 scripts/visual_hybrid.py --plan --mode style-lock \
@@ -29,6 +29,12 @@ GPU도 SSH도 건드리지 않는다.
     python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
         --preset monoline-illustration --control-type scribble \
         --fast-8step --vectorize-svg
+    python3 scripts/visual_hybrid.py --plan --mode scribble-doodle \
+        --preset doodle-illustration --fast-8step --vectorize-svg
+    python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+        --preset object3d-minimal --prompt "matte ceramic arch"
+    python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+        --preset podium-unmanned --prompt "travertine display plinth"
     python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
         --no-lora --prompt "steaming mug"   # 모노라인 LoRA A/B 기준선
 
@@ -91,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         default="refine-tile",
         help=(
             "refine-tile | upscale-fast | guided-generate | "
-            "inpaint-composite | style-lock | scribble-monoline"
+            "inpaint-composite | style-lock | scribble-monoline | scribble-doodle"
         ),
     )
     parser.add_argument(
@@ -123,23 +129,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--lora",
         default=None,
-        help="장르 LoRA 슬롯: <파일>.safetensors[:강도] (scribble-monoline 기본 LoRA 오버라이드)",
+        help="장르 LoRA 슬롯: <파일>.safetensors[:강도] (프리셋 기본 LoRA 오버라이드)",
     )
     parser.add_argument(
         "--no-lora",
         action="store_true",
-        help="모노라인 기본 LoRA 비활성화(트리거·LoRA 노드 제외, A/B 기준선용)",
+        help="프리셋 기본 LoRA 비활성화(트리거·LoRA 노드 제외, A/B 기준선용)",
     )
     parser.add_argument(
         "--lora-name",
         default=None,
-        help="모노라인 LoRA 파일 오버라이드(기본 mndl_monoline_sdxl_v1.safetensors)",
+        help="LoRA 파일 오버라이드(모노라인·두들·3D 오브제·포디움 기본값 대체)",
     )
     parser.add_argument(
         "--lora-strength",
         type=float,
         default=None,
-        help="LoRA strength_model 오버라이드(기본 ZavyChromaXL 1.15, SDXL Base 1.10)",
+        help=(
+            "LoRA strength_model 오버라이드(기본 모노라인/두들 ZavyChromaXL 1.15 · "
+            "SDXL Base 1.10, object3d/podium 0.95)"
+        ),
     )
     parser.add_argument(
         "--mask",
@@ -168,7 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fast-8step",
         action="store_true",
-        help="scribble-monoline에 Hyper-SDXL 8-step LoRA 체이닝 + 8 steps/low CFG 적용",
+        help=(
+            "scribble-monoline/scribble-doodle에 Hyper-SDXL 8-step LoRA 체이닝 + "
+            "8 steps/low CFG 적용"
+        ),
     )
     parser.add_argument(
         "--vectorize-svg",
@@ -196,11 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         except genres.GenreError as exc:
             raise SystemExit(str(exc)) from exc
     if preset is None:
-        preset = (
-            "monoline-illustration"
-            if args.mode == "scribble-monoline"
-            else "d2c-product-studio"
-        )
+        preset = visual_hybrid.default_preset_for_mode(args.mode)
 
     lora = _parse_lora(args.lora)
 

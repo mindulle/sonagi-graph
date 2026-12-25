@@ -12,12 +12,12 @@ Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
                 check_gpu_idle → ondemand.sh start → ZavyChromaXL v8.0
                 + ControlNet Union(tile/depth/canny/lineart/scribble) [+ 장르 LoRA]
                 + Fooocus Inpaint(inpaint-composite) / IP-Adapter ViT-H(style-lock,
-                  또는 다른 모드에 --style-ref 체이닝) / Scribble+ColoringBook
-                  모노라인(scribble-monoline)
+                  또는 다른 모드에 --style-ref 체이닝) / Scribble 모노라인·두들
+                  (scribble-monoline · scribble-doodle)
                 + OmniSR_X2 또는 4x_NMKD 업스케일 → /free → ondemand.sh stop
       │
-Stage 3 (후처리) 사진 프리셋: photocraft-cli 색보정 + paper_grain
-                모노라인: 사진 그레이딩·그레인 생략 + 순백(#FFFFFF) 클린업만
+Stage 3 (후처리) 사진/3D 프리셋: photocraft-cli 색보정 + paper_grain
+                모노라인·두들: 사진 그레이딩·그레인 생략 + 순백(#FFFFFF) 클린업만
                 + artwork_classifier + mockups.verify_png
                 + --vectorize-svg: vtracer → potrace → inkscape 자동 폴백
                 + manifest.json(출처·프리셋·시드·AI 고지·벡터 백엔드)
@@ -54,6 +54,10 @@ GPU 가드·LoRA 주입·503 폴백·`finally: stop`을 검증한다. 실 GPU를
                              style_ref=Path("ref.png"), style_weight=0.65)
     visual_hybrid.build_plan("scribble-monoline", "monoline-illustration",
                              fast_8step=True, vectorize_svg=True)
+    visual_hybrid.build_plan("scribble-doodle", "doodle-illustration",
+                             fast_8step=True, vectorize_svg=True)
+    visual_hybrid.build_plan("guided-generate", "object3d-minimal")
+    visual_hybrid.build_plan("guided-generate", "podium-unmanned")
 """
 
 from __future__ import annotations
@@ -99,11 +103,34 @@ MONOLINE_LORA = DEFAULT_MONOLINE_LORA
 DEFAULT_MONOLINE_LORA_TRIGGER = "mndl_monoline"
 DEFAULT_MONOLINE_LORA_STRENGTH = 1.15
 DEFAULT_MONOLINE_LORA_STRENGTH_SDXL_BASE = 1.10
+
+#: GP66에서 학습·검증한 커스텀 두들(Pack D, sonagi-draw 주력) LoRA.
+DEFAULT_DOODLE_LORA = "mndl_doodle_sdxl_v1.safetensors"
+DOODLE_LORA = DEFAULT_DOODLE_LORA
+DEFAULT_DOODLE_LORA_TRIGGER = "mndl_doodle"
+DEFAULT_DOODLE_LORA_STRENGTH = 1.15
+DEFAULT_DOODLE_LORA_STRENGTH_SDXL_BASE = 1.10
+
+#: GP66에서 학습·검증한 커스텀 미니멀 3D 오브제(Pack C) LoRA.
+DEFAULT_OBJECT3D_LORA = "mndl_object3d_sdxl_v1.safetensors"
+OBJECT3D_LORA = DEFAULT_OBJECT3D_LORA
+DEFAULT_OBJECT3D_LORA_TRIGGER = "mndl_object3d"
+DEFAULT_OBJECT3D_LORA_STRENGTH = 0.95
+
+#: GP66에서 학습·검증한 커스텀 무인 포디움(Pack B) LoRA.
+DEFAULT_PODIUM_LORA = "mndl_podium_sdxl_v1.safetensors"
+PODIUM_LORA = DEFAULT_PODIUM_LORA
+DEFAULT_PODIUM_LORA_TRIGGER = "mndl_podium"
+DEFAULT_PODIUM_LORA_STRENGTH = 0.95
+
 FAST_8STEP_LORA = "Hyper-SDXL-8steps-CFG-lora.safetensors"
 #: ControlNet-Union Scribble 검증 캘리브레이션(GP66 16+4장 머그컵 실측).
 MONOLINE_CONTROLNET_STRENGTH = 0.65
 MONOLINE_CONTROLNET_START = 0.0
 MONOLINE_CONTROLNET_END = 0.80
+DOODLE_CONTROLNET_STRENGTH = 0.65
+DOODLE_CONTROLNET_START = 0.0
+DOODLE_CONTROLNET_END = 0.80
 #: 모노라인 모드에서 사진 피처·로고/텍스트 누출을 막는 필수 네거티브.
 MONOLINE_NEGATIVE_REINFORCEMENT = (
     "no logo, no text, "
@@ -111,6 +138,28 @@ MONOLINE_NEGATIVE_REINFORCEMENT = (
     "soft lighting, studio photo, color, grey, gradient, ceramic sheen, "
     "specular highlight, reflection, table, background blur, depth of field, "
     "watermark, text, letters, logo, signature"
+)
+#: 두들(Pack D) 모드에서 2D 순백 잉크 선화를 지키는 필수 네거티브.
+DOODLE_NEGATIVE_REINFORCEMENT = (
+    "no logo, no text, "
+    "photograph, photorealistic, realistic, 3d render, shading, shadows, "
+    "soft lighting, studio photo, color, grey, gradient, halftone, "
+    "paper texture, specular highlight, reflection, table background, "
+    "watermark, text, letters, logo, signature"
+)
+#: 미니멀 3D 오브제(Pack C)에서 네온·저가 플라스틱·잡다한 배경·인물·텍스트 차단.
+OBJECT3D_NEGATIVE_REINFORCEMENT = (
+    "no text, no logo, "
+    "neon, neon glow, glossy plastic, cheap plastic, busy background, "
+    "cluttered background, people, person, human, hand, "
+    "text, letters, logo, watermark, signature"
+)
+#: 무인 포디움(Pack B)에서 제품·소품·인물·손·잡동사니·텍스트 차단.
+PODIUM_NEGATIVE_REINFORCEMENT = (
+    "no text, no logo, "
+    "product, bottle, cosmetics, jar, box, cup, mug, packaging, "
+    "person, people, hand, hands, clutter, props, "
+    "text, letters, logo, watermark, signature"
 )
 #: 원격 input/ 에 고정 파일명으로 밀어올린다(계획 JSON의 placeholder와 동일).
 MASK_REMOTE_NAME = "mask.png"
@@ -140,7 +189,12 @@ MODES = (
     "inpaint-composite",
     "style-lock",
     "scribble-monoline",
+    "scribble-doodle",
 )
+SCRIBBLE_MODES = ("scribble-monoline", "scribble-doodle")
+FAST_8STEP_MODES = ("scribble-monoline", "scribble-doodle")
+PURE_WHITE_LINEART_PRESETS = ("monoline-illustration", "doodle-illustration")
+PURE_WHITE_LINEART_MODES = ("scribble-monoline", "scribble-doodle")
 CONTROL_TYPES = tuple(UNION_CONTROL_TYPES)
 
 #: 8GB VRAM(WSL2 7.8GB RAM) 예산. 실측: 1280px 폭까지 스왑 스래싱 없음.
@@ -336,6 +390,100 @@ PRESETS: Dict[str, Dict[str, Any]] = {
             "trigger": DEFAULT_MONOLINE_LORA_TRIGGER,
         },
         "control_type": "scribble",
+    },
+    "doodle-illustration": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "clean minimalist editorial hand-drawn doodle illustration, playful "
+            "black ink pen linework, flat pure white background, simple expressive "
+            "shapes, generous negative space, crisp vector-ready edges"
+        ),
+        "neg": (
+            "no text, no letters, no words, no typography, no watermark, no signature, "
+            "no logo, photographic noise, film grain, heavy gradient, oversaturated, "
+            "blurry, low contrast, clutter, messy crosshatching, deformed geometry, "
+            + DOODLE_NEGATIVE_REINFORCEMENT
+        ),
+        "denoise": 0.26,
+        "tile_strength": 0.80,
+        "color_balance": {
+            "shadows": [0, 0, 0],
+            "midtones": [1, 1, 1],
+            "highlights": [1, 1, 1],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": -10, "lightness": 1},
+        "bright_contrast": {"brightness": 2, "contrast": 5},
+        # 두들도 순백 배경 위 선화만 남긴다(사진 색보정·종이 그레인 생략).
+        "grain": 0.0,
+        "lora": {
+            "name": DEFAULT_DOODLE_LORA,
+            "strength_model": DEFAULT_DOODLE_LORA_STRENGTH,
+            "strength_clip": DEFAULT_DOODLE_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_DOODLE_LORA_TRIGGER,
+        },
+        "control_type": "scribble",
+    },
+    "object3d-minimal": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "minimalist studio 3d object render, matte ceramic stone and frosted "
+            "glass surfaces, soft diffused daylight studio lighting, clean solid "
+            "neutral backdrop, calm architectural minimalism, crisp geometry"
+        ),
+        "neg": (
+            "ugly, deformed, low resolution, blurry, noisy, oversaturated, "
+            + OBJECT3D_NEGATIVE_REINFORCEMENT
+        ),
+        "denoise": 0.24,
+        "tile_strength": 0.82,
+        "color_balance": {
+            "shadows": [-1, 0, 2],
+            "midtones": [0, 0, 1],
+            "highlights": [1, 0, 0],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": -5, "lightness": 1},
+        "bright_contrast": {"brightness": 1, "contrast": 3},
+        "grain": 0.015,
+        "lora": {
+            "name": DEFAULT_OBJECT3D_LORA,
+            "strength_model": DEFAULT_OBJECT3D_LORA_STRENGTH,
+            "strength_clip": DEFAULT_OBJECT3D_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_OBJECT3D_LORA_TRIGGER,
+        },
+    },
+    "podium-unmanned": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "empty minimalist product display podium stage, sculptural travertine "
+            "plaster and warm oak plinth, soft architectural daylight shadows, "
+            "unoccupied center platform ready for compositing, studio photography"
+        ),
+        "neg": (
+            "ugly, deformed, low resolution, blurry, noisy, oversaturated, "
+            + PODIUM_NEGATIVE_REINFORCEMENT
+        ),
+        "denoise": 0.24,
+        "tile_strength": 0.82,
+        "color_balance": {
+            "shadows": [-1, 0, 2],
+            "midtones": [2, 1, -2],
+            "highlights": [2, 0, -2],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": -4, "lightness": 1},
+        "bright_contrast": {"brightness": 2, "contrast": 2},
+        "grain": 0.018,
+        "lora": {
+            "name": DEFAULT_PODIUM_LORA,
+            "strength_model": DEFAULT_PODIUM_LORA_STRENGTH,
+            "strength_clip": DEFAULT_PODIUM_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_PODIUM_LORA_TRIGGER,
+        },
     },
 }
 
@@ -635,12 +783,71 @@ def _validate_inpaint_grow(inpaint_grow: Any) -> int:
     return grow
 
 
+def default_preset_for_mode(mode: str) -> str:
+    """모드만 주어졌을 때 사용할 기본 프리셋을 결정한다."""
+    if mode == "scribble-monoline":
+        return "monoline-illustration"
+    if mode == "scribble-doodle":
+        return "doodle-illustration"
+    return "d2c-product-studio"
+
+
 def default_monoline_lora_strength(checkpoint_name: str) -> float:
     """체크포인트별 검증 LoRA 강도 — ZavyChromaXL 1.15, SDXL Base 1.10."""
     ckpt = str(checkpoint_name or "").lower()
     if "sd_xl_base" in ckpt:
         return DEFAULT_MONOLINE_LORA_STRENGTH_SDXL_BASE
     return DEFAULT_MONOLINE_LORA_STRENGTH
+
+
+def default_doodle_lora_strength(checkpoint_name: str) -> float:
+    """체크포인트별 검증 두들 LoRA 강도 — ZavyChromaXL 1.15, SDXL Base 1.10."""
+    ckpt = str(checkpoint_name or "").lower()
+    if "sd_xl_base" in ckpt:
+        return DEFAULT_DOODLE_LORA_STRENGTH_SDXL_BASE
+    return DEFAULT_DOODLE_LORA_STRENGTH
+
+
+def _preset_lora_profile(
+    mode: str, preset: Optional[str], cfg: Mapping[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """모드·프리셋에 기본 배선된 Mindulle LoRA 프로파일을 돌려준다."""
+    checkpoint = str(cfg.get("checkpoint", DEFAULT_CHECKPOINT))
+    if mode == "scribble-doodle" or (
+        mode != "scribble-monoline" and preset == "doodle-illustration"
+    ):
+        return {
+            "name": DEFAULT_DOODLE_LORA,
+            "strength": default_doodle_lora_strength(checkpoint),
+            "trigger": DEFAULT_DOODLE_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "doodle-illustration",
+        }
+    if mode == "scribble-monoline" or preset == "monoline-illustration":
+        return {
+            "name": DEFAULT_MONOLINE_LORA,
+            "strength": default_monoline_lora_strength(checkpoint),
+            "trigger": DEFAULT_MONOLINE_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "monoline-illustration",
+        }
+    if preset == "object3d-minimal":
+        return {
+            "name": DEFAULT_OBJECT3D_LORA,
+            "strength": DEFAULT_OBJECT3D_LORA_STRENGTH,
+            "trigger": DEFAULT_OBJECT3D_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "object3d-minimal",
+        }
+    if preset == "podium-unmanned":
+        return {
+            "name": DEFAULT_PODIUM_LORA,
+            "strength": DEFAULT_PODIUM_LORA_STRENGTH,
+            "trigger": DEFAULT_PODIUM_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "podium-unmanned",
+        }
+    return None
 
 
 def _validate_lora_strength(raw: Any, label: str = "lora_strength") -> float:
@@ -688,9 +895,11 @@ def _resolve_loras(
     lora_strength: Optional[float] = None,
     no_lora: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
-    """명시 LoRA가 없으면 모노라인 기본 LoRA를 쓰고, 8-step이면 체이닝한다."""
-    if fast_8step and mode != "scribble-monoline":
-        raise VisualHybridError("--fast-8step은 scribble-monoline 모드 전용이다")
+    """명시 LoRA가 없으면 모드·프리셋 기본 LoRA를 쓰고, 8-step이면 체이닝한다."""
+    if fast_8step and mode not in FAST_8STEP_MODES:
+        raise VisualHybridError(
+            "--fast-8step은 scribble-monoline/scribble-doodle 모드 전용이다"
+        )
     if no_lora and (lora is not None or lora_name or lora_strength is not None):
         raise VisualHybridError(
             "--no-lora는 --lora/--lora-name/--lora-strength와 함께 쓸 수 없다"
@@ -698,40 +907,44 @@ def _resolve_loras(
     override = (
         _validate_lora_strength(lora_strength) if lora_strength is not None else None
     )
-    checkpoint = str(cfg.get("checkpoint", DEFAULT_CHECKPOINT))
-    monoline = mode == "scribble-monoline" or preset == "monoline-illustration"
-    monoline_strength = default_monoline_lora_strength(checkpoint)
+    profile = _preset_lora_profile(mode, preset, cfg)
 
     primary: Optional[Dict[str, Any]] = None
     if no_lora:
         primary = None
     elif lora is not None:
         primary = _validate_lora(lora)
-        if primary is not None and monoline:
-            primary["model_only"] = True
-            primary.setdefault("trigger", DEFAULT_MONOLINE_LORA_TRIGGER)
+        if primary is not None and profile is not None:
+            primary["model_only"] = bool(profile["model_only"])
+            primary.setdefault("trigger", profile["trigger"])
     elif lora_name is not None:
-        strength = override if override is not None else monoline_strength
-        if not monoline:
-            strength = override if override is not None else 0.8
+        strength = (
+            override
+            if override is not None
+            else (profile["strength"] if profile is not None else 0.8)
+        )
         raw_lora: Dict[str, Any] = {
             "name": str(lora_name).strip(),
             "strength_model": strength,
             "strength_clip": strength,
         }
-        if monoline:
-            raw_lora["model_only"] = True
-            raw_lora["trigger"] = DEFAULT_MONOLINE_LORA_TRIGGER
+        if profile is not None:
+            raw_lora["model_only"] = bool(profile["model_only"])
+            raw_lora["trigger"] = profile["trigger"]
         primary = _validate_lora(raw_lora)
-    elif monoline:
-        raw_lora = dict(cfg.get("lora") or {})
+    elif profile is not None:
+        raw_lora = (
+            dict(cfg.get("lora") or {})
+            if preset == profile["expected_preset"]
+            else {}
+        )
         if not str(raw_lora.get("name") or "").strip():
-            raw_lora["name"] = DEFAULT_MONOLINE_LORA
-        strength = override if override is not None else monoline_strength
+            raw_lora["name"] = profile["name"]
+        strength = override if override is not None else profile["strength"]
         raw_lora["strength_model"] = strength
         raw_lora["strength_clip"] = strength
-        raw_lora["model_only"] = True
-        raw_lora.setdefault("trigger", DEFAULT_MONOLINE_LORA_TRIGGER)
+        raw_lora["model_only"] = bool(profile["model_only"])
+        raw_lora.setdefault("trigger", profile["trigger"])
         primary = _validate_lora(raw_lora)
     else:
         primary = _validate_lora(cfg.get("lora"))
@@ -797,23 +1010,29 @@ def _lora_nodes(
     return model, clip, nodes
 
 
-def _prepend_monoline_trigger(prompt: str, trigger: str) -> str:
-    """모노라인 트리거 토큰을 멱등하게 선두에 붙인다."""
+def _prepend_trigger(prompt: str, trigger: str) -> str:
+    """LoRA 트리거 토큰을 멱등하게 선두에 붙인다."""
     pattern = rf"(?<![A-Za-z0-9_]){re.escape(trigger)}(?![A-Za-z0-9_])"
     if re.search(pattern, prompt):
         return prompt
     return f"{trigger}, {prompt}" if prompt else trigger
 
 
-def _reinforce_monoline_negative(negative: str) -> str:
-    """모노라인 네거티브에 2D·로고/텍스트 차단 가드레일을 멱등하게 보강한다."""
-    if MONOLINE_NEGATIVE_REINFORCEMENT in negative:
+_prepend_monoline_trigger = _prepend_trigger
+
+
+def _reinforce_negative(negative: str, reinforcement: str) -> str:
+    """네거티브 프롬프트에 필수 가드레일을 멱등하게 보강한다."""
+    if reinforcement in negative:
         return negative
     return (
-        f"{negative}, {MONOLINE_NEGATIVE_REINFORCEMENT}".strip(", ")
-        if negative
-        else MONOLINE_NEGATIVE_REINFORCEMENT
+        f"{negative}, {reinforcement}".strip(", ") if negative else reinforcement
     )
+
+
+def _reinforce_monoline_negative(negative: str) -> str:
+    """모노라인 네거티브에 2D·로고/텍스트 차단 가드레일을 멱등하게 보강한다."""
+    return _reinforce_negative(negative, MONOLINE_NEGATIVE_REINFORCEMENT)
 
 
 def _ipadapter_nodes(
@@ -898,7 +1117,9 @@ def build_workflows(
         raise VisualHybridError(
             f"모드를 알 수 없다: {mode!r} (가능: {', '.join(MODES)})"
         )
-    effective_control_type = "scribble" if mode == "scribble-monoline" else control_type
+    effective_control_type = (
+        "scribble" if mode in SCRIBBLE_MODES else control_type
+    )
     if effective_control_type not in UNION_CONTROL_TYPES:
         raise VisualHybridError(
             f"control_type을 알 수 없다: {effective_control_type!r} "
@@ -917,14 +1138,34 @@ def build_workflows(
         lora_strength=lora_strength,
         no_lora=no_lora,
     )
-    monoline_mode = mode == "scribble-monoline" or preset == "monoline-illustration"
+    doodle_mode = mode == "scribble-doodle" or (
+        mode != "scribble-monoline" and preset == "doodle-illustration"
+    )
+    monoline_mode = (
+        not doodle_mode
+        and (mode == "scribble-monoline" or preset == "monoline-illustration")
+    )
     pos_prompt = f"{prompt}, {cfg['pos_suffix']}".strip(", ")
-    if primary_lora and primary_lora.get("model_only"):
-        trigger = str(primary_lora.get("trigger") or DEFAULT_MONOLINE_LORA_TRIGGER)
-        pos_prompt = _prepend_monoline_trigger(pos_prompt, trigger)
+    if primary_lora and primary_lora.get("trigger"):
+        pos_prompt = _prepend_trigger(pos_prompt, str(primary_lora["trigger"]))
+    elif primary_lora and primary_lora.get("model_only"):
+        fallback_trigger = (
+            DEFAULT_DOODLE_LORA_TRIGGER
+            if doodle_mode
+            else DEFAULT_MONOLINE_LORA_TRIGGER
+        )
+        pos_prompt = _prepend_trigger(pos_prompt, fallback_trigger)
     neg_prompt = cfg["neg"]
-    if monoline_mode:
+    if doodle_mode:
+        neg_prompt = _reinforce_negative(neg_prompt, DOODLE_NEGATIVE_REINFORCEMENT)
+    elif monoline_mode:
         neg_prompt = _reinforce_monoline_negative(neg_prompt)
+    elif preset == "object3d-minimal":
+        neg_prompt = _reinforce_negative(
+            neg_prompt, OBJECT3D_NEGATIVE_REINFORCEMENT
+        )
+    elif preset == "podium-unmanned":
+        neg_prompt = _reinforce_negative(neg_prompt, PODIUM_NEGATIVE_REINFORCEMENT)
     actual_denoise = _effective_denoise(mode, cfg, denoise)
     model_ref, clip_ref, lora_nodes = _lora_nodes(loras, ["1", 0], ["1", 1])
 
@@ -1210,7 +1451,7 @@ def build_workflows(
         workflow.update(ip_nodes)
         return [workflow]
 
-    # guided-generate / scribble-monoline: 가이드(Depth/Lineart/Canny/Scribble) 위에 생성
+    # guided-generate / scribble-monoline / scribble-doodle: 가이드 위에 생성
     workflow = {
         "1": {
             "class_type": "CheckpointLoaderSimple",
@@ -1243,9 +1484,27 @@ def build_workflows(
                 "negative": ["3", 0],
                 "control_net": ["6", 0],
                 "image": ["4", 0],
-                "strength": (MONOLINE_CONTROLNET_STRENGTH if monoline_mode else 0.78),
-                "start_percent": (MONOLINE_CONTROLNET_START if monoline_mode else 0.0),
-                "end_percent": MONOLINE_CONTROLNET_END if monoline_mode else 0.82,
+                "strength": (
+                    DOODLE_CONTROLNET_STRENGTH
+                    if doodle_mode
+                    else MONOLINE_CONTROLNET_STRENGTH
+                    if monoline_mode
+                    else 0.78
+                ),
+                "start_percent": (
+                    DOODLE_CONTROLNET_START
+                    if doodle_mode
+                    else MONOLINE_CONTROLNET_START
+                    if monoline_mode
+                    else 0.0
+                ),
+                "end_percent": (
+                    DOODLE_CONTROLNET_END
+                    if doodle_mode
+                    else MONOLINE_CONTROLNET_END
+                    if monoline_mode
+                    else 0.82
+                ),
                 "vae": ["1", 2],
             },
         },
@@ -1283,7 +1542,9 @@ def build_workflows(
             "class_type": "SaveImage",
             "inputs": {
                 "filename_prefix": (
-                    "hybrid_monoline"
+                    "hybrid_doodle"
+                    if mode == "scribble-doodle"
+                    else "hybrid_monoline"
                     if mode == "scribble-monoline"
                     else "hybrid_guided"
                 ),
@@ -1328,11 +1589,7 @@ def build_plan(
             f"모드를 알 수 없다: {mode!r} (가능: {', '.join(MODES)})"
         )
     if preset is None:
-        preset = (
-            "monoline-illustration"
-            if mode == "scribble-monoline"
-            else "d2c-product-studio"
-        )
+        preset = default_preset_for_mode(mode)
     weight = _validate_style_weight(style_weight)
     grow = _validate_inpaint_grow(inpaint_grow)
     cfg = load_preset(preset)
@@ -1374,7 +1631,9 @@ def build_plan(
         lora_strength=lora_strength,
         no_lora=no_lora,
     )
-    effective_control_type = "scribble" if mode == "scribble-monoline" else control_type
+    effective_control_type = (
+        "scribble" if mode in SCRIBBLE_MODES else control_type
+    )
     return {
         "mode": mode,
         "preset": preset,
@@ -1585,10 +1844,10 @@ def grade_asset(
 ) -> Dict[str, Any]:
     """Stage 3 후처리.
 
-    사진 프리셋은 `photocraft-cli` 색보정 → paper_grain → 크기 정렬 → 판별 →
-    픽셀 게이트 순으로 돈다. `monoline-illustration` 프리셋 또는
-    `scribble-monoline` 모드는 사진형 웜 그레이딩·종이 그레인을 건너뛰고
-    순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
+    사진·3D 프리셋은 `photocraft-cli` 색보정 → paper_grain → 크기 정렬 → 판별 →
+    픽셀 게이트 순으로 돈다. `monoline-illustration`·`doodle-illustration` 프리셋 또는
+    `scribble-monoline`·`scribble-doodle` 모드는 사진형 웜 그레이딩·종이 그레인을
+    건너뛰고 순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
     """
     paths = paths or VisualPaths()
     runner = _runner(runner)
@@ -1742,8 +2001,11 @@ def grade_asset(
 
 
 def _is_monoline_clean(mode: Optional[str], preset: str) -> bool:
-    """사진형 색보정·종이 그레인을 건너뛰는 순백 선화 경로인가."""
-    return mode == "scribble-monoline" or preset == "monoline-illustration"
+    """사진형 색보정·종이 그레인을 건너뛰는 순백 선화(모노라인·두들) 경로인가."""
+    return (
+        mode in PURE_WHITE_LINEART_MODES
+        or preset in PURE_WHITE_LINEART_PRESETS
+    )
 
 
 def _clean_monoline_white(
@@ -1947,11 +2209,7 @@ def run(
             f"모드를 알 수 없다: {mode!r} (가능: {', '.join(MODES)})"
         )
     if preset is None:
-        preset = (
-            "monoline-illustration"
-            if mode == "scribble-monoline"
-            else "d2c-product-studio"
-        )
+        preset = default_preset_for_mode(mode)
     if not input_path or not output_path:
         raise VisualHybridError("input_path와 output_path가 필요하다")
     input_path = Path(input_path)
@@ -2394,6 +2652,7 @@ def _prepare_input(
         "inpaint-composite",
         "style-lock",
         "scribble-monoline",
+        "scribble-doodle",
     ):
         work_w, work_h = _diffusion_size(width, height, target_width)
     else:
