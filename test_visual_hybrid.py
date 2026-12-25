@@ -641,10 +641,11 @@ def test_new_modes_and_monoline_preset_registered():
     cfg = visual_hybrid.load_preset("monoline-illustration")
     assert cfg["checkpoint"] == "zavychromaxl_v80.safetensors"
     assert cfg["grain"] == 0.0
-    assert cfg["lora"]["name"] == (
-        "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors"
-    )
-    assert cfg["lora"]["strength_model"] == 0.85
+    assert cfg["lora"]["name"] == "mndl_monoline_sdxl_v1.safetensors"
+    assert cfg["lora"]["name"] == visual_hybrid.DEFAULT_MONOLINE_LORA
+    assert cfg["lora"]["strength_model"] == 1.15
+    assert cfg["lora"]["model_only"] is True
+    assert cfg["lora"]["trigger"] == visual_hybrid.DEFAULT_MONOLINE_LORA_TRIGGER
     neg = cfg["neg"]
     for token in (
         "no text",
@@ -652,6 +653,14 @@ def test_new_modes_and_monoline_preset_registered():
         "no words",
         "no typography",
         "no watermark",
+        "no logo",
+        "photograph",
+        "photorealistic",
+        "shading",
+        "shadows",
+        "color",
+        "grey",
+        "gradient",
     ):
         assert token in neg
 
@@ -728,9 +737,10 @@ def test_scribble_monoline_plan_workflow_and_preset():
     _assert_link_integrity(plan)
     assert plan["preset"] == "monoline-illustration"
     assert plan["control_type"] == "scribble"
-    assert plan["lora"]["name"] == (
-        "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors"
-    )
+    assert plan["lora"]["name"] == "mndl_monoline_sdxl_v1.safetensors"
+    assert plan["lora"]["strength_model"] == 1.15
+    assert plan["lora_name"] == "mndl_monoline_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 1.15
     assert plan["postprocess"]["vectorize_svg"] is True
     assert plan["fast_8step"] is True
     wf = plan["workflows"][0]
@@ -739,14 +749,32 @@ def test_scribble_monoline_plan_workflow_and_preset():
     assert wf["5"]["inputs"]["control_net_name"] == (
         "xinsir-controlnet-union-sdxl-1.0-promax.safetensors"
     )
-    loras = [node for node in wf.values() if node["class_type"] == "LoraLoader"]
+    assert wf["7"]["inputs"]["strength"] == 0.65
+    assert wf["7"]["inputs"]["start_percent"] == 0.0
+    assert wf["7"]["inputs"]["end_percent"] == 0.80
+    # 모노라인 LoRA는 LoraLoaderModelOnly, 8-step LoRA는 기존 LoraLoader로 체이닝.
+    assert wf["90"]["class_type"] == "LoraLoaderModelOnly"
+    assert wf["90"]["inputs"]["lora_name"] == ("mndl_monoline_sdxl_v1.safetensors")
+    assert wf["90"]["inputs"]["strength_model"] == 1.15
+    assert wf["90"]["inputs"]["model"] == ["1", 0]
+    assert "clip" not in wf["90"]["inputs"]
+    assert wf["91"]["class_type"] == "LoraLoader"
+    assert wf["91"]["inputs"]["lora_name"] == ("Hyper-SDXL-8steps-CFG-lora.safetensors")
+    assert wf["91"]["inputs"]["model"] == ["90", 0]
+    assert wf["9"]["inputs"]["model"] == ["91", 0]
+    loras = [
+        node
+        for node in wf.values()
+        if node["class_type"] in ("LoraLoader", "LoraLoaderModelOnly")
+    ]
     names = [node["inputs"]["lora_name"] for node in loras]
     assert names == [
-        "ColoringBookRedmond-ColoringBook-ColoringBookAF.safetensors",
+        "mndl_monoline_sdxl_v1.safetensors",
         "Hyper-SDXL-8steps-CFG-lora.safetensors",
     ]
     assert wf["9"]["inputs"]["steps"] == 8
     assert wf["9"]["inputs"]["cfg"] <= 2.0
+    assert "LoraLoaderModelOnly" in _class_types(plan)
     assert "LoraLoader" in _class_types(plan)
 
 
@@ -759,9 +787,15 @@ def test_lora_override_replaces_monoline_default():
     names = [
         node["inputs"]["lora_name"]
         for node in plan["workflows"][0].values()
-        if node["class_type"] == "LoraLoader"
+        if node["class_type"] in ("LoraLoader", "LoraLoaderModelOnly")
     ]
     assert names == ["custom-line.safetensors"]
+    node = next(
+        node
+        for node in plan["workflows"][0].values()
+        if node["class_type"] == "LoraLoaderModelOnly"
+    )
+    assert node["inputs"]["strength_model"] == 0.7
 
 
 def test_style_ref_chains_on_existing_and_new_modes():
@@ -936,6 +970,8 @@ def test_run_scribble_monoline_fast_and_vectorize_mock(
     assert manifest["mode"] == "scribble-monoline"
     assert manifest["control_type"] == "scribble"
     assert manifest["fast_8step"] is True
+    assert manifest["lora_name"] == "mndl_monoline_sdxl_v1.safetensors"
+    assert manifest["lora_strength"] == 1.15
     assert manifest["grain"] == 0.0
     assert manifest["grading"]["monoline_clean"] is True
     assert manifest["grading"]["photo_grading"] is False
@@ -1310,3 +1346,321 @@ def test_run_scribble_manifest_records_potrace_fallback(
     assert saved["postprocess"]["backend"] == "potrace"
     assert saved["postprocess"]["svg"] == post["svg"]
     assert rec.stop_calls()
+
+
+# ---------------------------------------------------------------------------
+# 10. 커스텀 모노라인 LoRA(mndl_monoline_sdxl_v1) 기본 배선 회귀
+# ---------------------------------------------------------------------------
+
+MONOLINE_REQUIRED_NEGATIVE_TOKENS = (
+    "no logo",
+    "no text",
+    "letters",
+    "logo",
+    "signature",
+    "photograph",
+    "photorealistic",
+    "realistic",
+    "3d render",
+    "shading",
+    "shadows",
+    "soft lighting",
+    "studio photo",
+    "color",
+    "grey",
+    "gradient",
+    "ceramic sheen",
+    "specular highlight",
+    "reflection",
+    "table",
+    "background blur",
+    "depth of field",
+    "watermark",
+)
+
+
+def _lora_loader_nodes(workflow):
+    return [
+        (node_id, node)
+        for node_id, node in workflow.items()
+        if node["class_type"] in ("LoraLoader", "LoraLoaderModelOnly")
+    ]
+
+
+@pytest.mark.parametrize(
+    "mode,preset",
+    [
+        ("scribble-monoline", "monoline-illustration"),
+        ("guided-generate", "monoline-illustration"),
+    ],
+)
+def test_monoline_default_injects_model_only_lora_trigger_and_negative(mode, preset):
+    plan = visual_hybrid.build_plan(
+        mode, preset, prompt="steaming espresso mug on a ceramic cup"
+    )
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert len(loaders) == 1
+    node_id, node = loaders[0]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "mndl_monoline_sdxl_v1.safetensors"
+    assert node["inputs"]["strength_model"] == 1.15
+    assert node["inputs"]["model"] == ["1", 0]
+    assert "clip" not in node["inputs"]
+    assert wf["9"]["inputs"]["model"] == [node_id, 0]
+    # positive prompt: trigger 선두 + 프롬프트 + 프리셋 접미사
+    positive = wf["2"]["inputs"]["text"]
+    assert positive.startswith("mndl_monoline, ")
+    assert "steaming espresso mug on a ceramic cup" in positive
+    assert positive.count("mndl_monoline") == 1
+    negative = wf["3"]["inputs"]["text"]
+    for token in MONOLINE_REQUIRED_NEGATIVE_TOKENS:
+        assert token in negative
+    assert wf["7"]["inputs"]["strength"] == 0.65
+    assert wf["7"]["inputs"]["end_percent"] == 0.80
+    assert plan["lora_name"] == "mndl_monoline_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 1.15
+
+
+def test_monoline_trigger_injection_is_idempotent():
+    plan = visual_hybrid.build_plan(
+        "scribble-monoline",
+        "monoline-illustration",
+        prompt="mndl_monoline espresso mug line art",
+    )
+    positive = plan["workflows"][0]["2"]["inputs"]["text"]
+    assert positive.startswith("mndl_monoline espresso mug line art")
+    assert positive.count("mndl_monoline") == 1
+
+
+def test_monoline_lora_strength_depends_on_checkpoint(monkeypatch):
+    assert (
+        visual_hybrid.default_monoline_lora_strength("zavychromaxl_v80.safetensors")
+        == 1.15
+    )
+    assert (
+        visual_hybrid.default_monoline_lora_strength("sd_xl_base_1.0.safetensors")
+        == 1.10
+    )
+    monkeypatch.setitem(
+        visual_hybrid.PRESETS,
+        "monoline-illustration",
+        {
+            **visual_hybrid.PRESETS["monoline-illustration"],
+            "checkpoint": "sd_xl_base_1.0.safetensors",
+        },
+    )
+    plan = visual_hybrid.build_plan(
+        "scribble-monoline", "monoline-illustration", prompt="mug"
+    )
+    node = plan["workflows"][0]["90"]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["strength_model"] == 1.10
+    assert plan["lora_strength"] == 1.10
+
+
+def test_monoline_standard_20step_has_only_model_lora():
+    plan = visual_hybrid.build_plan(
+        "scribble-monoline", "monoline-illustration", prompt="mug"
+    )
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert [node["inputs"]["lora_name"] for _, node in loaders] == [
+        "mndl_monoline_sdxl_v1.safetensors"
+    ]
+    assert all(node["class_type"] == "LoraLoaderModelOnly" for _, node in loaders)
+    assert wf["9"]["inputs"]["steps"] == 24
+    assert wf["9"]["inputs"]["model"] == ["90", 0]
+
+
+def test_monoline_no_lora_omits_loader_and_trigger_but_keeps_guardrails():
+    plan = visual_hybrid.build_plan(
+        "scribble-monoline",
+        "monoline-illustration",
+        prompt="steaming mug",
+        no_lora=True,
+    )
+    wf = plan["workflows"][0]
+    assert _lora_loader_nodes(wf) == []
+    assert plan["lora"] is None
+    assert plan["lora_name"] is None
+    assert plan["lora_strength"] is None
+    assert plan["loras"] == []
+    assert wf["9"]["inputs"]["model"] == ["1", 0]
+    positive = wf["2"]["inputs"]["text"]
+    assert "mndl_monoline" not in positive
+    assert positive.startswith("steaming mug")
+    negative = wf["3"]["inputs"]["text"]
+    for token in MONOLINE_REQUIRED_NEGATIVE_TOKENS:
+        assert token in negative
+
+
+def test_monoline_custom_lora_name_and_strength_overrides(tmp_path, assets_dir):
+    plan = visual_hybrid.build_plan(
+        "scribble-monoline",
+        "monoline-illustration",
+        prompt="mug",
+        lora_name="custom_monoline.safetensors",
+        lora_strength=0.9,
+    )
+    node = plan["workflows"][0]["90"]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "custom_monoline.safetensors"
+    assert node["inputs"]["strength_model"] == 0.9
+    assert plan["lora_name"] == "custom_monoline.safetensors"
+    assert plan["lora_strength"] == 0.9
+
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="scribble-monoline",
+        preset="monoline-illustration",
+        input_path=_make_png(tmp_path / "scribble.png"),
+        output_path=tmp_path / "out.png",
+        target_width=640,
+        lora_name="custom_monoline.safetensors",
+        lora_strength=0.9,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["lora_name"] == "custom_monoline.safetensors"
+    assert manifest["lora_strength"] == 0.9
+    saved = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert saved["lora_name"] == "custom_monoline.safetensors"
+    assert saved["lora_strength"] == 0.9
+    assert rec.stop_calls()
+
+
+def test_monoline_no_lora_manifest_records_null_and_no_trigger(tmp_path, assets_dir):
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="scribble-monoline",
+        preset="monoline-illustration",
+        input_path=_make_png(tmp_path / "scribble.png"),
+        output_path=tmp_path / "out.png",
+        target_width=640,
+        no_lora=True,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["lora"] is None
+    assert manifest["lora_name"] is None
+    assert manifest["lora_strength"] is None
+    assert manifest["loras"] == []
+    wf = result["plan"]["workflows"][0]
+    assert _lora_loader_nodes(wf) == []
+    assert "mndl_monoline" not in wf["2"]["inputs"]["text"]
+    assert rec.stop_calls()
+
+
+@pytest.mark.parametrize(
+    "mode,preset",
+    [
+        ("inpaint-composite", "d2c-product-studio"),
+        ("style-lock", "editorial-brand"),
+        ("guided-generate", "care-interior"),
+        ("refine-tile", "b2b-tech-object"),
+    ],
+)
+def test_non_monoline_presets_do_not_attach_monoline_lora(mode, preset):
+    plan = visual_hybrid.build_plan(
+        mode,
+        preset,
+        prompt="product photograph",
+        style_ref=Path("ref.png") if mode == "style-lock" else None,
+    )
+    _assert_link_integrity(plan)
+    assert plan["lora"] is None
+    assert plan["lora_name"] is None
+    assert plan["lora_strength"] is None
+    assert plan["loras"] == []
+    for wf in plan["workflows"]:
+        assert _lora_loader_nodes(wf) == []
+        assert "mndl_monoline" not in json.dumps(wf)
+        assert "ceramic sheen" not in json.dumps(wf)
+
+
+def test_non_monoline_accepts_explicit_lora_name_override():
+    plan = visual_hybrid.build_plan(
+        "guided-generate",
+        "care-interior",
+        prompt="interior",
+        lora_name="editorial-ink.safetensors",
+        lora_strength=0.85,
+    )
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert len(loaders) == 1
+    node = loaders[0][1]
+    assert node["class_type"] == "LoraLoader"
+    assert node["inputs"]["lora_name"] == "editorial-ink.safetensors"
+    assert node["inputs"]["strength_model"] == 0.85
+    assert node["inputs"]["strength_clip"] == 0.85
+    assert "mndl_monoline" not in wf["2"]["inputs"]["text"]
+    assert "mndl_monoline" not in json.dumps(plan["workflows"])
+    assert plan["lora_name"] == "editorial-ink.safetensors"
+    assert plan["lora_strength"] == 0.85
+
+
+def test_no_lora_conflicts_with_lora_override_flags():
+    with pytest.raises(visual_hybrid.VisualHybridError, match="no-lora"):
+        visual_hybrid.build_plan(
+            "scribble-monoline",
+            "monoline-illustration",
+            no_lora=True,
+            lora_name="other.safetensors",
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="no-lora"):
+        visual_hybrid.build_plan(
+            "scribble-monoline",
+            "monoline-illustration",
+            no_lora=True,
+            lora_strength=1.0,
+        )
+
+
+def test_cli_monoline_lora_override_and_no_lora_flags(capsys):
+    from scripts import visual_hybrid as cli
+
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "scribble-monoline",
+                "--lora-name",
+                "custom.safetensors",
+                "--lora-strength",
+                "0.95",
+            ]
+        )
+        == 0
+    )
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["lora_name"] == "custom.safetensors"
+    assert plan["lora_strength"] == 0.95
+    node = plan["workflows"][0]["90"]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "custom.safetensors"
+    assert node["inputs"]["strength_model"] == 0.95
+
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "scribble-monoline",
+                "--no-lora",
+                "--prompt",
+                "mug",
+            ]
+        )
+        == 0
+    )
+    no_lora_plan = json.loads(capsys.readouterr().out)
+    assert no_lora_plan["lora"] is None
+    assert no_lora_plan["lora_name"] is None
+    assert _lora_loader_nodes(no_lora_plan["workflows"][0]) == []
+    assert "mndl_monoline" not in no_lora_plan["workflows"][0]["2"]["inputs"]["text"]

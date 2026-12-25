@@ -29,6 +29,8 @@ GPU도 SSH도 건드리지 않는다.
     python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
         --preset monoline-illustration --control-type scribble \
         --fast-8step --vectorize-svg
+    python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
+        --no-lora --prompt "steaming mug"   # 모노라인 LoRA A/B 기준선
 
     # 기존 모드에 스타일 고정 체이닝
     python3 scripts/visual_hybrid.py --plan --mode refine-tile \
@@ -124,6 +126,22 @@ def main(argv: list[str] | None = None) -> int:
         help="장르 LoRA 슬롯: <파일>.safetensors[:강도] (scribble-monoline 기본 LoRA 오버라이드)",
     )
     parser.add_argument(
+        "--no-lora",
+        action="store_true",
+        help="모노라인 기본 LoRA 비활성화(트리거·LoRA 노드 제외, A/B 기준선용)",
+    )
+    parser.add_argument(
+        "--lora-name",
+        default=None,
+        help="모노라인 LoRA 파일 오버라이드(기본 mndl_monoline_sdxl_v1.safetensors)",
+    )
+    parser.add_argument(
+        "--lora-strength",
+        type=float,
+        default=None,
+        help="LoRA strength_model 오버라이드(기본 ZavyChromaXL 1.15, SDXL Base 1.10)",
+    )
+    parser.add_argument(
         "--mask",
         type=Path,
         default=None,
@@ -203,6 +221,9 @@ def main(argv: list[str] | None = None) -> int:
                 style_weight=args.style_weight,
                 fast_8step=args.fast_8step,
                 vectorize_svg=args.vectorize_svg,
+                lora_name=args.lora_name,
+                lora_strength=args.lora_strength,
+                no_lora=args.no_lora,
             )
         except visual_hybrid.VisualHybridError as exc:
             print(f"계획 실패: {exc}", file=sys.stderr)
@@ -234,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
             style_weight=args.style_weight,
             fast_8step=args.fast_8step,
             vectorize_svg=args.vectorize_svg,
+            lora_name=args.lora_name,
+            lora_strength=args.lora_strength,
+            no_lora=args.no_lora,
         )
     except visual_hybrid.GpuBusyError as exc:
         print(f"GPU 가드: {exc}", file=sys.stderr)
