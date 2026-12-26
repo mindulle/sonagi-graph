@@ -58,6 +58,9 @@ GPU 가드·LoRA 주입·503 폴백·`finally: stop`을 검증한다. 실 GPU를
                              fast_8step=True, vectorize_svg=True)
     visual_hybrid.build_plan("guided-generate", "object3d-minimal")
     visual_hybrid.build_plan("guided-generate", "podium-unmanned")
+    visual_hybrid.build_plan(
+        "guided-generate", "gouache-editorial", width=1152, height=896
+    )
 """
 
 from __future__ import annotations
@@ -123,6 +126,13 @@ PODIUM_LORA = DEFAULT_PODIUM_LORA
 DEFAULT_PODIUM_LORA_TRIGGER = "mndl_podium"
 DEFAULT_PODIUM_LORA_STRENGTH = 0.95
 
+#: GP66에서 학습·검증한 커스텀 에디토리얼 구아슈(5th Mindulle, --enable_bucket) LoRA.
+#: 6컷 ComfyUI 실측(1024x1024 정물 & 1152x896 4:3 리소 풍경 A+, str=1.10 부유물).
+DEFAULT_GOUACHE_LORA = "mndl_gouache_sdxl_v1.safetensors"
+GOUACHE_LORA = DEFAULT_GOUACHE_LORA
+DEFAULT_GOUACHE_LORA_TRIGGER = "mndl_gouache"
+DEFAULT_GOUACHE_LORA_STRENGTH = 0.95
+
 FAST_8STEP_LORA = "Hyper-SDXL-8steps-CFG-lora.safetensors"
 #: ControlNet-Union Scribble 검증 캘리브레이션(GP66 16+4장 머그컵 실측).
 MONOLINE_CONTROLNET_STRENGTH = 0.65
@@ -161,6 +171,13 @@ PODIUM_NEGATIVE_REINFORCEMENT = (
     "person, people, hand, hands, clutter, props, "
     "text, letters, logo, watermark, signature"
 )
+#: 에디토리얼 구아슈 2D 화풍을 지키고 실사·3D·애니·네온·해부학 왜곡·텍스트 차단.
+GOUACHE_NEGATIVE_REINFORCEMENT = (
+    "photograph, photorealistic, realistic photo, 3d render, glossy plastic, "
+    "cgi, anime, manga, neon colors, oversaturated, harsh digital airbrush, "
+    "extra arms, extra hands, extra fingers, deformed hands, mutated limbs, "
+    "watermark, text, letters, logo, signature, blurry, lowres"
+)
 #: 원격 input/ 에 고정 파일명으로 밀어올린다(계획 JSON의 placeholder와 동일).
 MASK_REMOTE_NAME = "mask.png"
 STYLE_REF_REMOTE_NAME = "style_ref.png"
@@ -193,6 +210,7 @@ MODES = (
 )
 SCRIBBLE_MODES = ("scribble-monoline", "scribble-doodle")
 FAST_8STEP_MODES = ("scribble-monoline", "scribble-doodle")
+FAST_8STEP_GUIDED_PRESETS = ("gouache-editorial",)
 PURE_WHITE_LINEART_PRESETS = ("monoline-illustration", "doodle-illustration")
 PURE_WHITE_LINEART_MODES = ("scribble-monoline", "scribble-doodle")
 CONTROL_TYPES = tuple(UNION_CONTROL_TYPES)
@@ -201,6 +219,10 @@ CONTROL_TYPES = tuple(UNION_CONTROL_TYPES)
 MAX_DIFFUSION_WIDTH = 1280
 MIN_DIFFUSION_WIDTH = 1024
 GRID_ALIGN = 64
+#: 명시적 width/height(--enable_bucket SDXL 버킷: 1024x1024, 1152x896, 1248x832 등).
+MIN_EXPLICIT_DIM = 512
+MAX_EXPLICIT_DIM = MAX_DIFFUSION_WIDTH
+EXPLICIT_DIM_ALIGN = 32
 
 #: Stage 3 픽셀 게이트 기본값. `mockups.verify_png`가 소비한다.
 DEFAULT_GATE: Dict[str, Any] = {
@@ -485,6 +507,34 @@ PRESETS: Dict[str, Dict[str, Any]] = {
             "trigger": DEFAULT_PODIUM_LORA_TRIGGER,
         },
     },
+    "gouache-editorial": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "flat matte gouache editorial illustration on textured cotton paper, "
+            "warm restrained risograph-inspired palette, gentle hand-painted "
+            "brushwork, calm balanced editorial composition, generous breathing "
+            "room, crisp 2d shapes"
+        ),
+        "neg": "no text, no logo, " + GOUACHE_NEGATIVE_REINFORCEMENT,
+        "denoise": 0.26,
+        "tile_strength": 0.80,
+        "color_balance": {
+            "shadows": [0, 0, 1],
+            "midtones": [2, 1, -2],
+            "highlights": [2, 0, -2],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": -3, "lightness": 1},
+        "bright_contrast": {"brightness": 1, "contrast": 1},
+        "grain": 0.025,
+        "lora": {
+            "name": DEFAULT_GOUACHE_LORA,
+            "strength_model": DEFAULT_GOUACHE_LORA_STRENGTH,
+            "strength_clip": DEFAULT_GOUACHE_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_GOUACHE_LORA_TRIGGER,
+        },
+    },
 }
 
 #: AI 시연물 고지 문구. `manifest.ai_disclosure`에 그대로 남긴다.
@@ -751,6 +801,44 @@ def _diffusion_size(width: int, height: int, target_width: int) -> Tuple[int, in
     return work_w, work_h
 
 
+def _validate_explicit_dim(raw: Any, label: str) -> int:
+    if isinstance(raw, bool):
+        raise VisualHybridError(f"{label}는 정수여야 한다: {raw!r}")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise VisualHybridError(f"{label}는 정수여야 한다: {raw!r}") from exc
+    if isinstance(raw, float) and not float(raw).is_integer():
+        raise VisualHybridError(f"{label}는 정수여야 한다: {raw!r}")
+    if not (MIN_EXPLICIT_DIM <= value <= MAX_EXPLICIT_DIM):
+        raise VisualHybridError(
+            f"{label}는 {MIN_EXPLICIT_DIM}..{MAX_EXPLICIT_DIM} 범위여야 한다: {value}"
+        )
+    if value % EXPLICIT_DIM_ALIGN != 0:
+        raise VisualHybridError(
+            f"{label}는 {EXPLICIT_DIM_ALIGN} 배수여야 한다: {value}"
+        )
+    return value
+
+
+def _resolve_work_size(
+    source_size: Tuple[int, int],
+    target_width: int,
+    *,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
+) -> Tuple[int, int]:
+    """작업 해상도를 결정한다. width/height 지정 시 SDXL 버킷 크기를 그대로 쓴다."""
+    if width is None and height is None:
+        return _diffusion_size(source_size[0], source_size[1], target_width)
+    if width is None or height is None:
+        raise VisualHybridError("width와 height는 함께 지정해야 한다")
+    return (
+        _validate_explicit_dim(width, "width"),
+        _validate_explicit_dim(height, "height"),
+    )
+
+
 def _validate_style_weight(style_weight: Any) -> float:
     try:
         weight = float(style_weight)
@@ -847,6 +935,14 @@ def _preset_lora_profile(
             "model_only": True,
             "expected_preset": "podium-unmanned",
         }
+    if preset == "gouache-editorial":
+        return {
+            "name": DEFAULT_GOUACHE_LORA,
+            "strength": DEFAULT_GOUACHE_LORA_STRENGTH,
+            "trigger": DEFAULT_GOUACHE_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "gouache-editorial",
+        }
     return None
 
 
@@ -896,9 +992,13 @@ def _resolve_loras(
     no_lora: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """명시 LoRA가 없으면 모드·프리셋 기본 LoRA를 쓰고, 8-step이면 체이닝한다."""
-    if fast_8step and mode not in FAST_8STEP_MODES:
+    fast_8step_allowed = mode in FAST_8STEP_MODES or (
+        mode == "guided-generate" and preset in FAST_8STEP_GUIDED_PRESETS
+    )
+    if fast_8step and not fast_8step_allowed:
         raise VisualHybridError(
-            "--fast-8step은 scribble-monoline/scribble-doodle 모드 전용이다"
+            "--fast-8step은 scribble-monoline/scribble-doodle 모드 또는 "
+            "guided-generate gouache-editorial 프리셋 전용이다"
         )
     if no_lora and (lora is not None or lora_name or lora_strength is not None):
         raise VisualHybridError(
@@ -1166,6 +1266,8 @@ def build_workflows(
         )
     elif preset == "podium-unmanned":
         neg_prompt = _reinforce_negative(neg_prompt, PODIUM_NEGATIVE_REINFORCEMENT)
+    elif preset == "gouache-editorial":
+        neg_prompt = _reinforce_negative(neg_prompt, GOUACHE_NEGATIVE_REINFORCEMENT)
     actual_denoise = _effective_denoise(mode, cfg, denoise)
     model_ref, clip_ref, lora_nodes = _lora_nodes(loras, ["1", 0], ["1", 1])
 
@@ -1567,6 +1669,8 @@ def build_plan(
     denoise: Optional[float] = None,
     target_width: int = 1920,
     source_size: Tuple[int, int] = (1024, 1024),
+    width: Optional[int] = None,
+    height: Optional[int] = None,
     lora: Optional[Mapping[str, Any]] = None,
     mask_path: Optional[Path] = None,
     inpaint_grow: int = DEFAULT_INPAINT_GROW,
@@ -1603,7 +1707,9 @@ def build_plan(
         lora_strength=lora_strength,
         no_lora=no_lora,
     )
-    work_w, work_h = _diffusion_size(source_size[0], source_size[1], target_width)
+    work_w, work_h = _resolve_work_size(
+        source_size, target_width, width=width, height=height
+    )
     style_ref_name = (
         STYLE_REF_REMOTE_NAME
         if (mode == "style-lock" or style_ref is not None)
@@ -2128,6 +2234,7 @@ def build_manifest(
     fast_8step: bool = False,
     postprocess: Optional[Mapping[str, Any]] = None,
     grading: Optional[Mapping[str, Any]] = None,
+    work_size: Optional[Sequence[int]] = None,
 ) -> Dict[str, Any]:
     """출처를 남긴다. `origin="generated"` + AI 고지는 필수다."""
     cfg = load_preset(preset)
@@ -2160,6 +2267,8 @@ def build_manifest(
         "grading": dict(grading) if grading else None,
         "postprocess": dict(postprocess) if postprocess else {"vectorize_svg": False},
     }
+    if work_size is not None:
+        manifest["work_size"] = [int(work_size[0]), int(work_size[1])]
     if source is not None:
         manifest["source"] = str(source)
     return manifest
@@ -2177,6 +2286,8 @@ def run(
     prompt: str = "",
     control_type: str = "depth",
     target_width: int = 1920,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
     denoise: Optional[float] = None,
     seed: int = DEFAULT_SEED,
     draft_source: str = "local",
@@ -2221,6 +2332,8 @@ def run(
     _validate_style_weight(style_weight)
     _validate_inpaint_grow(inpaint_grow)
     _validate_lora(lora)
+    if width is not None or height is not None:
+        _resolve_work_size((1024, 1024), target_width, width=width, height=height)
     cfg = load_preset(preset)
     _resolve_loras(
         mode,
@@ -2270,7 +2383,14 @@ def run(
             if draft.used and draft.path is not None:
                 stage_source = draft.path
 
-        work = _prepare_input(stage_source, mode, target_width, work_dir=work_dir)
+        work = _prepare_input(
+            stage_source,
+            mode,
+            target_width,
+            work_dir=work_dir,
+            width=width,
+            height=height,
+        )
         mask_prepared: Optional[Path] = None
         if mode == "inpaint-composite" and mask_path is not None:
             mask_prepared = _prepare_mask(
@@ -2289,6 +2409,8 @@ def run(
             denoise=denoise,
             target_width=target_width,
             source_size=(work["width"], work["height"]),
+            width=width,
+            height=height,
             lora=lora,
             mask_path=mask_path,
             inpaint_grow=inpaint_grow,
@@ -2371,6 +2493,7 @@ def run(
         fast_8step=fast_8step,
         postprocess=postprocess,
         grading=graded.get("grading"),
+        work_size=plan.get("work_size"),
     )
     manifest_path = output_path.with_name("manifest.json")
     manifest_path.write_text(
@@ -2642,10 +2765,12 @@ def _prepare_input(
     target_width: int,
     *,
     work_dir: Optional[Path] = None,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Stage 2 입력을 8GB 예산(≤1280px 폭, 64 배수)으로 줄인다."""
+    """Stage 2 입력을 8GB 예산(≤1280px 폭, 64 배수 또는 명시 버킷)으로 맞춘다."""
     stats = mockups.pixel_stats(source)
-    width, height = stats["width"], stats["height"]
+    src_w, src_h = stats["width"], stats["height"]
     if mode in (
         "refine-tile",
         "guided-generate",
@@ -2654,10 +2779,12 @@ def _prepare_input(
         "scribble-monoline",
         "scribble-doodle",
     ):
-        work_w, work_h = _diffusion_size(width, height, target_width)
+        work_w, work_h = _resolve_work_size(
+            (src_w, src_h), target_width, width=width, height=height
+        )
     else:
-        work_w, work_h = width, height
-    if (work_w, work_h) == (width, height):
+        work_w, work_h = src_w, src_h
+    if (work_w, work_h) == (src_w, src_h):
         return {"path": source, "width": work_w, "height": work_h}
     # Pillow는 이미 mockups가 쓰는 의존성이다(별도 바이너리 없음).
     from PIL import Image

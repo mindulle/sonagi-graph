@@ -33,7 +33,7 @@ Stage 1 (선택)  클라우드 1K 초안 ──503/타임아웃──▶ 즉시 
 Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
       │         check_gpu_idle → ondemand.sh start
       │         → ZavyChromaXL v8.0 + ControlNet Union(tile/depth/canny/lineart/scribble)
-      │           [+ 장르 LoRA / Mindulle 4종 LoRA(monoline·doodle·object3d·podium)]
+      │           [+ 장르 LoRA / Mindulle 5종 LoRA(monoline·doodle·object3d·podium·gouache)]
       │         → OmniSR_X2 또는 4x_NMKD 업스케일 → POST /free
       │         → ondemand.sh stop (finally)
 Stage 3 (후처리) photocraft-cli 색보정 → paper_grain → artwork_classifier
@@ -130,8 +130,8 @@ soft lighting, studio photo, color, grey, gradient, halftone, paper texture, spe
 highlight, reflection, table background, watermark, text, letters, logo, signature`)을
 자동 보강한다.
 LoRA가 활성인 Mindulle 프리셋 생성에서는 긍정 프롬프트 선두에 해당 트리거 토큰
-(`mndl_monoline`, `mndl_doodle`, `mndl_object3d`, `mndl_podium`)을 멱등하게 자동
-추가한다(사용자 프롬프트에 이미 있으면 중복하지 않음).
+(`mndl_monoline`, `mndl_doodle`, `mndl_object3d`, `mndl_podium`, `mndl_gouache`)을
+멱등하게 자동 추가한다(사용자 프롬프트에 이미 있으면 중복하지 않음).
 `--vectorize-svg`는 계획에
 `postprocess.vectorize_svg: true`를 남기고, 실행 시 `vtracer` → `potrace` →
 `inkscape` 순으로 자동 폴백해 `.svg`를 동시 출력하고 사용된 백엔드와 경로를
@@ -145,10 +145,10 @@ LoRA가 활성인 Mindulle 프리셋 생성에서는 긍정 프롬프트 선두�
 후처리는 사진형 웜 그레이딩·종이 그레인(`grain: 0.0`)을 건너뛰고 순백(`#FFFFFF`)
 배경 대비 클린업만 적용한다.
 
-### 3.6. GP66 커스텀 Mindulle SDXL LoRA 4종
+### 3.6. GP66 커스텀 Mindulle SDXL LoRA 5종
 
 GP66(`/home/mindulle/comfyui-ondemand/models/loras/`)에서 학습·검증한 커스텀 SDXL
-LoRA 4종을 프리셋·모드 기본값으로 배선한다. 모두 ComfyUI에서 `LoraLoaderModelOnly`로
+LoRA 5종을 프리셋·모드 기본값으로 배선한다. 모두 ComfyUI에서 `LoraLoaderModelOnly`로
 MODEL만 갱신하며, 트리거 토큰은 멱등하게 프롬프트 선두에 주입한다.
 
 | 프리셋 / 모드 | LoRA 파일 | 트리거 | 기본 `strength_model` | 후처리 / 가드레일 |
@@ -157,12 +157,27 @@ MODEL만 갱신하며, 트리거 토큰은 멱등하게 프롬프트 선두에 �
 | `doodle-illustration` / `scribble-doodle` (Pack D · sonagi-draw) | `mndl_doodle_sdxl_v1.safetensors` | `mndl_doodle` | `1.15` (ZavyChromaXL) / `1.10` (SDXL Base) | 순백 `#FFFFFF` 클린업(`grain=0.0`), `--vectorize-svg` 폴백, 2D 두들 네거티브(`halftone`/`paper texture` 차단 포함) |
 | `object3d-minimal` (Pack C) | `mndl_object3d_sdxl_v1.safetensors` | `mndl_object3d` | `0.95` | 스튜디오 그레이딩(`grain=0.015`), 네온·저가 플라스틱·잡다한 배경·인물·텍스트/로고 차단 |
 | `podium-unmanned` (Pack B) | `mndl_podium_sdxl_v1.safetensors` | `mndl_podium` | `0.95` | 스튜디오 그레이딩(`grain=0.018`), 제품·병·화장품·인물·손·소품·텍스트/로고 차단 |
+| `gouache-editorial` (5th · 에디토리얼 구아슈) | `mndl_gouache_sdxl_v1.safetensors` | `mndl_gouache` | `0.95` (ZavyChromaXL 6컷 실측; `1.10`은 부유물 발생) | 에디토리얼 매트 그레이딩(`grain=0.025`), 2D 구아슈 네거티브(실사·3D·애니·네온·에어브러시·해부학 왜곡·텍스트 차단), `--enable_bucket` 정방·가로 해상도 지원 |
 
 - 모노라인·두들은 체크포인트에 따라 `default_monoline_lora_strength()` /
   `default_doodle_lora_strength()`가 `zavychromaxl_v80.safetensors`=`1.15`,
   `sd_xl_base_1.0.safetensors`=`1.10`을 자동 판정한다.
-- `--fast-8step`은 `scribble-monoline`과 `scribble-doodle`에서
-  `Hyper-SDXL-8steps-CFG-lora.safetensors`(8 steps/low CFG)를 유지하면서
+- `gouache-editorial`은 `--enable_bucket`으로 학습되어 정방(`1024×1024`)뿐 아니라
+  가로(`1152×896` 4:3, `1248×832` 3:2) 에디토리얼 구도도 깨끗하게 지원한다.
+  `--width`/`--height`(512..1280, 32 배수, 쌍으로 지정)를 넘기면 해당 버킷 크기가
+  `EmptyLatentImage`와 입력 준비에 그대로 반영된다. GP66 6컷 ComfyUI 평가에서
+  `zavychromaxl_v80.safetensors` + `str=0.95`가 1024×1024 정물과 1152×896 4:3 리소
+  풍경 모두 A+를 기록했으며 `str=1.10`은 부유 오브젝트 아티팩트를 유발해 `0.95`로
+  고정한다.
+- **로컬 SDXL 에디토리얼 인물 프롬프트 가이드**: `gouache-editorial` 등 로컬 SDXL로
+  에디토리얼 인물을 그릴 때는 역동적 동작이나 복잡한 손 제스처 대신 **차분한 정적
+  포즈**(앉아 독서, 찻잔 곁에 머무르기, 창가 측면·정면 실루엣 등)로 구성한다.
+  강화된 해부학 네거티브(`extra arms`, `extra hands`, `extra fingers`,
+  `deformed hands`, `mutated limbs`)와 정적 포즈 조합이 손·사지 변형을 안정적으로
+  억제한다.
+- `--fast-8step`은 `scribble-monoline`·`scribble-doodle` 및 `guided-generate`의
+  `gouache-editorial` 프리셋에서 `Hyper-SDXL-8steps-CFG-lora.safetensors`
+  (8 steps/low CFG)를 유지하면서
   `ckpt → Mindulle LoRA(LoraLoaderModelOnly) → Hyper-SDXL(LoraLoader)`로 체이닝한다.
   표준 24-step 경로에는 Mindulle LoRA만 붙는다.
 - ControlNet-Union Scribble은 `scribble-monoline`·`scribble-doodle` 모두
@@ -172,8 +187,8 @@ MODEL만 갱신하며, 트리거 토큰은 멱등하게 프롬프트 선두에 �
 - CLI 오버라이드: `--lora-name <파일>.safetensors`, `--lora-strength <float>`,
   `--no-lora`(기본 LoRA·트리거 주입을 끄는 A/B 기준선). `--no-lora`는
   `--lora`/`--lora-name`/`--lora-strength`와 함께 쓸 수 없다.
-- 결과 `manifest.json`에는 `lora_name`·`lora_strength`와 기존 `lora`/`loras`가 함께
-  기록된다. `inpaint-composite`·`style-lock`·기존 사진 프리셋은 `--lora-name`을
+- 결과 `manifest.json`에는 `lora_name`·`lora_strength`·`work_size`와 기존 `lora`/`loras`가
+  함께 기록된다. `inpaint-composite`·`style-lock`·기존 사진 프리셋은 `--lora-name`을
   명시하지 않는 한 LoRA·트리거·가드레일이 100% 기존 경로 그대로다.
 
 ```bash
@@ -189,6 +204,12 @@ python3 scripts/visual_hybrid.py --plan --mode guided-generate \
   --preset object3d-minimal --prompt "matte ceramic geometric arch"
 python3 scripts/visual_hybrid.py --plan --mode guided-generate \
   --preset podium-unmanned --prompt "travertine display plinth"
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --preset gouache-editorial --width 1152 --height 896 \
+  --prompt "calm coastal village at dusk, riso gouache landscape"
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --preset gouache-editorial --width 1248 --height 832 --fast-8step \
+  --prompt "quiet reader seated by a sunlit window, calm static pose"
 python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
   --no-lora --prompt "steaming mug"
 python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \

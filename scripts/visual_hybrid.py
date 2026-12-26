@@ -35,6 +35,9 @@ GPU도 SSH도 건드리지 않는다.
         --preset object3d-minimal --prompt "matte ceramic arch"
     python3 scripts/visual_hybrid.py --plan --mode guided-generate \
         --preset podium-unmanned --prompt "travertine display plinth"
+    python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+        --preset gouache-editorial --width 1152 --height 896 \
+        --prompt "calm coastal village at dusk, riso gouache landscape"
     python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
         --no-lora --prompt "steaming mug"   # 모노라인 LoRA A/B 기준선
 
@@ -118,6 +121,24 @@ def main(argv: list[str] | None = None) -> int:
         help="guided-generate의 ControlNet 타입",
     )
     parser.add_argument("--target-width", type=int, default=1920)
+    parser.add_argument(
+        "--width",
+        type=int,
+        default=None,
+        help=(
+            "명시적 확산 폭(512..1280, 32 배수; --height와 함께 지정, "
+            "예: 1024/1152/1248)"
+        ),
+    )
+    parser.add_argument(
+        "--height",
+        type=int,
+        default=None,
+        help=(
+            "명시적 확산 높이(512..1280, 32 배수; --width와 함께 지정, "
+            "예: 1024/896/832)"
+        ),
+    )
     parser.add_argument("--denoise", type=float, default=None)
     parser.add_argument("--seed", type=int, default=visual_hybrid.DEFAULT_SEED)
     parser.add_argument(
@@ -139,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--lora-name",
         default=None,
-        help="LoRA 파일 오버라이드(모노라인·두들·3D 오브제·포디움 기본값 대체)",
+        help="LoRA 파일 오버라이드(모노라인·두들·3D 오브제·포디움·구아슈 기본값 대체)",
     )
     parser.add_argument(
         "--lora-strength",
@@ -147,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "LoRA strength_model 오버라이드(기본 모노라인/두들 ZavyChromaXL 1.15 · "
-            "SDXL Base 1.10, object3d/podium 0.95)"
+            "SDXL Base 1.10, object3d/podium/gouache 0.95)"
         ),
     )
     parser.add_argument(
@@ -178,8 +199,8 @@ def main(argv: list[str] | None = None) -> int:
         "--fast-8step",
         action="store_true",
         help=(
-            "scribble-monoline/scribble-doodle에 Hyper-SDXL 8-step LoRA 체이닝 + "
-            "8 steps/low CFG 적용"
+            "scribble-monoline/scribble-doodle 또는 guided-generate "
+            "gouache-editorial에 Hyper-SDXL 8-step LoRA 체이닝 + 8 steps/low CFG 적용"
         ),
     )
     parser.add_argument(
@@ -222,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
                 seed=args.seed,
                 denoise=args.denoise,
                 target_width=args.target_width,
+                width=args.width,
+                height=args.height,
                 lora=lora,
                 mask_path=args.mask,
                 inpaint_grow=args.inpaint_grow,
@@ -253,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
             prompt=args.prompt,
             control_type=args.control_type,
             target_width=args.target_width,
+            width=args.width,
+            height=args.height,
             denoise=args.denoise,
             seed=args.seed,
             draft_source=args.draft_source,

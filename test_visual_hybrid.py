@@ -2180,3 +2180,386 @@ def test_cli_new_modes_and_presets_plan_flags(capsys):
     assert podium_plan["lora"] is None
     assert podium_plan["lora_name"] is None
     assert "mndl_podium" not in podium_plan["workflows"][0]["2"]["inputs"]["text"]
+
+
+# ---------------------------------------------------------------------------
+# 12. 5th Mindulle LoRA(gouache-editorial · mndl_gouache_sdxl_v1) 회귀
+# ---------------------------------------------------------------------------
+
+GOUACHE_REQUIRED_NEGATIVE_TOKENS = (
+    "photograph",
+    "photorealistic",
+    "realistic photo",
+    "3d render",
+    "glossy plastic",
+    "cgi",
+    "anime",
+    "manga",
+    "neon colors",
+    "oversaturated",
+    "harsh digital airbrush",
+    "extra arms",
+    "extra hands",
+    "extra fingers",
+    "deformed hands",
+    "mutated limbs",
+    "watermark",
+    "text",
+    "letters",
+    "logo",
+    "signature",
+    "blurry",
+    "lowres",
+)
+
+
+def test_gouache_editorial_preset_registered_with_calibrated_defaults():
+    assert "gouache-editorial" in visual_hybrid.list_presets()
+    assert visual_hybrid.DEFAULT_GOUACHE_LORA == "mndl_gouache_sdxl_v1.safetensors"
+    assert visual_hybrid.DEFAULT_GOUACHE_LORA_TRIGGER == "mndl_gouache"
+    assert visual_hybrid.DEFAULT_GOUACHE_LORA_STRENGTH == 0.95
+
+    cfg = visual_hybrid.load_preset("gouache-editorial")
+    assert cfg["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert 0.0 < cfg["denoise"] < 0.5
+    assert 0.0 < cfg["grain"] < 0.1
+    assert cfg["lora"]["name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert cfg["lora"]["strength_model"] == 0.95
+    assert cfg["lora"]["model_only"] is True
+    assert cfg["lora"]["trigger"] == "mndl_gouache"
+    for token in GOUACHE_REQUIRED_NEGATIVE_TOKENS:
+        assert token in cfg["neg"]
+
+
+@pytest.mark.parametrize("mode", ["guided-generate", "refine-tile"])
+def test_gouache_editorial_wires_model_only_lora_idempotent_trigger_and_negative(mode):
+    plan = visual_hybrid.build_plan(
+        mode,
+        "gouache-editorial",
+        prompt="quiet ceramic teacup and figs on warm linen table",
+    )
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert len(loaders) == 1
+    node_id, node = loaders[0]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert node["inputs"]["strength_model"] == 0.95
+    assert node["inputs"]["model"] == ["1", 0]
+    assert "clip" not in node["inputs"]
+    assert wf["9"]["inputs"]["model"] == [node_id, 0]
+
+    positive = wf["2"]["inputs"]["text"]
+    assert positive.startswith("mndl_gouache, ")
+    assert positive.count("mndl_gouache") == 1
+    for other in ("mndl_monoline", "mndl_doodle", "mndl_object3d", "mndl_podium"):
+        assert other not in positive
+
+    negative = wf["3"]["inputs"]["text"]
+    for token in GOUACHE_REQUIRED_NEGATIVE_TOKENS:
+        assert token in negative
+
+    assert plan["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 0.95
+
+    # 트리거 멱등성: 이미 포함돼 있으면 중복 주입하지 않는다.
+    idem = visual_hybrid.build_plan(
+        mode,
+        "gouache-editorial",
+        prompt="mndl_gouache quiet ceramic teacup and figs",
+    )
+    idem_pos = idem["workflows"][0]["2"]["inputs"]["text"]
+    assert idem_pos.startswith("mndl_gouache quiet ceramic teacup and figs")
+    assert idem_pos.count("mndl_gouache") == 1
+
+
+@pytest.mark.parametrize(
+    "width,height",
+    [
+        (1024, 1024),
+        (1152, 896),  # 4:3 riso landscape
+        (1248, 832),  # 3:2 editorial landscape
+    ],
+)
+def test_gouache_editorial_supports_square_and_landscape_bucket_dimensions(
+    width, height
+):
+    plan = visual_hybrid.build_plan(
+        "guided-generate",
+        "gouache-editorial",
+        prompt="calm harbor village at dusk, risograph gouache landscape",
+        width=width,
+        height=height,
+    )
+    _assert_link_integrity(plan)
+    assert plan["work_size"] == [width, height]
+    wf = plan["workflows"][0]
+    assert wf["8"]["class_type"] == "EmptyLatentImage"
+    assert wf["8"]["inputs"]["width"] == width
+    assert wf["8"]["inputs"]["height"] == height
+    assert plan["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 0.95
+
+
+def test_explicit_dimensions_fail_closed_in_plan_and_run_before_gpu(tmp_path):
+    with pytest.raises(visual_hybrid.VisualHybridError, match="함께"):
+        visual_hybrid.build_plan(
+            "guided-generate", "gouache-editorial", width=1152
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="함께"):
+        visual_hybrid.build_plan(
+            "guided-generate", "gouache-editorial", height=896
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="32 배수"):
+        visual_hybrid.build_plan(
+            "guided-generate", "gouache-editorial", width=1150, height=896
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="범위"):
+        visual_hybrid.build_plan(
+            "guided-generate", "gouache-editorial", width=1536, height=1024
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="정수"):
+        visual_hybrid.build_plan(
+            "guided-generate", "gouache-editorial", width=True, height=1024
+        )
+
+    rec = Recorder(gpu_lines="[]")
+    with pytest.raises(visual_hybrid.VisualHybridError, match="32 배수"):
+        visual_hybrid.run(
+            mode="guided-generate",
+            preset="gouache-editorial",
+            input_path=_make_png(tmp_path / "guide.png"),
+            output_path=tmp_path / "out.png",
+            width=1150,
+            height=896,
+            runner=rec,
+            paths=visual_hybrid.VisualPaths(assets_dir=tmp_path),
+        )
+    # GPU 가드·ComfyUI 기동 전에 차단되어야 한다.
+    assert rec.calls == []
+
+
+def test_gouache_editorial_fast_8step_chains_hyper_lora_and_keeps_other_guards():
+    plan = visual_hybrid.build_plan(
+        "guided-generate",
+        "gouache-editorial",
+        prompt="quiet reader seated by a window, calm static pose",
+        width=1152,
+        height=896,
+        fast_8step=True,
+    )
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    assert wf["90"]["class_type"] == "LoraLoaderModelOnly"
+    assert wf["90"]["inputs"]["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert wf["90"]["inputs"]["strength_model"] == 0.95
+    assert wf["90"]["inputs"]["model"] == ["1", 0]
+    assert wf["91"]["class_type"] == "LoraLoader"
+    assert wf["91"]["inputs"]["lora_name"] == "Hyper-SDXL-8steps-CFG-lora.safetensors"
+    assert wf["91"]["inputs"]["model"] == ["90", 0]
+    assert wf["91"]["inputs"]["clip"] == ["1", 1]
+    assert wf["9"]["inputs"]["model"] == ["91", 0]
+    assert wf["2"]["inputs"]["clip"] == ["91", 1]
+    assert wf["9"]["inputs"]["steps"] == 8
+    assert wf["9"]["inputs"]["cfg"] <= 2.0
+    assert plan["fast_8step"] is True
+    assert plan["work_size"] == [1152, 896]
+
+    # refine-tile 또는 기존 비-scribble 프리셋은 여전히 fast-8step을 거부한다.
+    with pytest.raises(visual_hybrid.VisualHybridError, match="fast-8step"):
+        visual_hybrid.build_plan(
+            "refine-tile", "gouache-editorial", fast_8step=True
+        )
+    with pytest.raises(visual_hybrid.VisualHybridError, match="fast-8step"):
+        visual_hybrid.build_plan(
+            "guided-generate", "object3d-minimal", fast_8step=True
+        )
+
+
+def test_gouache_editorial_supports_lora_overrides_and_no_lora():
+    # --lora-name + --lora-strength 오버라이드
+    over = visual_hybrid.build_plan(
+        "guided-generate",
+        "gouache-editorial",
+        prompt="warm botanical still life",
+        lora_name="custom_gouache_v2.safetensors",
+        lora_strength=0.85,
+    )
+    node = over["workflows"][0]["90"]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "custom_gouache_v2.safetensors"
+    assert node["inputs"]["strength_model"] == 0.85
+    assert over["lora_name"] == "custom_gouache_v2.safetensors"
+    assert over["lora_strength"] == 0.85
+
+    # --lora-strength 단독 오버라이드
+    tuned = visual_hybrid.build_plan(
+        "guided-generate",
+        "gouache-editorial",
+        prompt="warm botanical still life",
+        lora_strength=0.90,
+    )
+    assert tuned["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert tuned["lora_strength"] == 0.90
+    assert tuned["workflows"][0]["90"]["inputs"]["strength_model"] == 0.90
+
+    # --no-lora: LoRA 노드·트리거 제외, 2D 구아슈 가드레일 유지
+    disabled = visual_hybrid.build_plan(
+        "guided-generate",
+        "gouache-editorial",
+        prompt="warm botanical still life",
+        no_lora=True,
+    )
+    wf = disabled["workflows"][0]
+    assert _lora_loader_nodes(wf) == []
+    assert disabled["lora"] is None
+    assert disabled["lora_name"] is None
+    assert disabled["lora_strength"] is None
+    assert disabled["loras"] == []
+    assert "mndl_gouache" not in wf["2"]["inputs"]["text"]
+    negative = wf["3"]["inputs"]["text"]
+    for token in GOUACHE_REQUIRED_NEGATIVE_TOKENS:
+        assert token in negative
+
+    with pytest.raises(visual_hybrid.VisualHybridError, match="no-lora"):
+        visual_hybrid.build_plan(
+            "guided-generate",
+            "gouache-editorial",
+            no_lora=True,
+            lora_name="conflict.safetensors",
+        )
+
+
+def test_gouache_editorial_run_records_manifest_and_work_size(tmp_path, assets_dir):
+    rec = Recorder(gpu_lines="[]")
+    result = visual_hybrid.run(
+        mode="guided-generate",
+        preset="gouache-editorial",
+        input_path=_make_png(tmp_path / "guide.png"),
+        output_path=tmp_path / "gouache_out.png",
+        prompt="sunlit coastal pines and terracotta roofs",
+        target_width=640,
+        width=1152,
+        height=896,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    manifest = result["manifest"]
+    assert manifest["preset"] == "gouache-editorial"
+    assert manifest["mode"] == "guided-generate"
+    assert manifest["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert manifest["lora_strength"] == 0.95
+    assert manifest["work_size"] == [1152, 896]
+    assert manifest["grading"]["monoline_clean"] is False
+    assert manifest["grading"]["photo_grading"] is True
+    assert manifest["grading"]["paper_grain"] is True
+    assert any("photocraft-cli" in j for j in rec.joined)
+    assert any("image_postprocess.py" in j for j in rec.joined)
+    assert rec.stop_calls()
+    saved = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert saved["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert saved["lora_strength"] == 0.95
+    assert saved["work_size"] == [1152, 896]
+
+
+def test_cli_gouache_editorial_plan_dimensions_fast8step_and_overrides(capsys):
+    from scripts import visual_hybrid as cli
+
+    assert cli.main(["--list-presets"]) == 0
+    listed = capsys.readouterr().out
+    assert "gouache-editorial" in listed
+
+    # 4:3 landscape plan
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "gouache-editorial",
+                "--width",
+                "1152",
+                "--height",
+                "896",
+                "--prompt",
+                "quiet harbor town at sunset",
+            ]
+        )
+        == 0
+    )
+    plan_43 = json.loads(capsys.readouterr().out)
+    assert plan_43["preset"] == "gouache-editorial"
+    assert plan_43["lora_name"] == "mndl_gouache_sdxl_v1.safetensors"
+    assert plan_43["lora_strength"] == 0.95
+    assert plan_43["work_size"] == [1152, 896]
+    assert plan_43["workflows"][0]["8"]["inputs"]["width"] == 1152
+    assert plan_43["workflows"][0]["8"]["inputs"]["height"] == 896
+    assert plan_43["workflows"][0]["2"]["inputs"]["text"].startswith("mndl_gouache, ")
+
+    # 3:2 landscape + fast-8step + strength override
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "gouache-editorial",
+                "--width",
+                "1248",
+                "--height",
+                "832",
+                "--fast-8step",
+                "--lora-strength",
+                "0.9",
+            ]
+        )
+        == 0
+    )
+    plan_32 = json.loads(capsys.readouterr().out)
+    assert plan_32["work_size"] == [1248, 832]
+    assert plan_32["lora_strength"] == 0.9
+    assert plan_32["fast_8step"] is True
+    assert plan_32["workflows"][0]["91"]["inputs"]["lora_name"] == (
+        "Hyper-SDXL-8steps-CFG-lora.safetensors"
+    )
+
+    # --no-lora on gouache-editorial
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "gouache-editorial",
+                "--no-lora",
+                "--prompt",
+                "botanical still life",
+            ]
+        )
+        == 0
+    )
+    no_lora_plan = json.loads(capsys.readouterr().out)
+    assert no_lora_plan["lora"] is None
+    assert no_lora_plan["lora_name"] is None
+    assert "mndl_gouache" not in no_lora_plan["workflows"][0]["2"]["inputs"]["text"]
+
+    # --width 단독 지정은 계획 실패(exit 1)
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "gouache-editorial",
+                "--width",
+                "1152",
+            ]
+        )
+        == 1
+    )
+    capsys.readouterr()
