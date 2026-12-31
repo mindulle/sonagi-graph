@@ -260,9 +260,9 @@ def test_presets_cover_genre_hybrid_presets():
     for name in visual_hybrid.list_presets():
         cfg = visual_hybrid.load_preset(name)
         assert cfg["checkpoint"].endswith(".safetensors")
-        # 8GB VRAM 예산 안의 denoise·grain (모노라인·두들은 순백 배경이라 grain 0 고정)
+        # 8GB VRAM 예산 안의 denoise·grain (순백 배경 프리셋은 grain 0 고정)
         assert 0.0 < cfg["denoise"] < 0.5
-        if name in visual_hybrid.PURE_WHITE_LINEART_PRESETS:
+        if name in visual_hybrid.PURE_WHITE_PRESETS:
             assert cfg["grain"] == 0.0
         else:
             assert 0.0 < cfg["grain"] < 0.1
@@ -1041,9 +1041,9 @@ def test_run_scribble_vectorize_without_vtracer_is_recorded(
 def test_monoline_preset_grain_is_zero():
     cfg = visual_hybrid.load_preset("monoline-illustration")
     assert cfg["grain"] == 0.0
-    # 기존 사진·3D 프리셋의 grain은 그대로 유지된다(하위 호환).
+    # 기존 사진·3D·스토리북 프리셋의 grain은 그대로 유지된다(하위 호환).
     for name in visual_hybrid.list_presets():
-        if name in visual_hybrid.PURE_WHITE_LINEART_PRESETS:
+        if name in visual_hybrid.PURE_WHITE_PRESETS:
             continue
         assert 0.0 < visual_hybrid.load_preset(name)["grain"] < 0.1
 
@@ -2563,3 +2563,655 @@ def test_cli_gouache_editorial_plan_dimensions_fast8step_and_overrides(capsys):
         == 1
     )
     capsys.readouterr()
+
+
+# ---------------------------------------------------------------------------
+# 13. 6th~8th Mindulle LoRA(watercolor-botanical · storybook-scenes · clean3d-icon)
+# ---------------------------------------------------------------------------
+
+WATERCOLOR_REQUIRED_NEGATIVE_TOKENS = (
+    "no text",
+    "no logo",
+    "photograph",
+    "photorealistic",
+    "3d render",
+    "paper texture",
+    "textured background",
+    "beige background",
+    "busy background",
+    "vignette",
+    "watermark",
+    "text",
+    "logo",
+)
+
+SCENES_REQUIRED_NEGATIVE_TOKENS = (
+    "no text",
+    "no logo",
+    "photograph",
+    "photorealistic",
+    "3d render",
+    "anime",
+    "manga",
+    "neon colors",
+    "cold fluorescent lighting",
+    "extra arms",
+    "deformed hands",
+    "watermark",
+    "text",
+    "logo",
+)
+
+CLEAN3D_REQUIRED_NEGATIVE_TOKENS = (
+    "no text",
+    "no digits",
+    "no numbers",
+    "no logo",
+    "garbled text",
+    "gibberish text",
+    "distorted text",
+    "numbers",
+    "digits",
+    "numerals",
+    "letters",
+    "label",
+    "neon",
+    "glossy plastic",
+    "busy background",
+    "paper texture",
+    "watermark",
+)
+
+ALL_MINDULLE_TRIGGERS = (
+    "mndl_monoline",
+    "mndl_doodle",
+    "mndl_object3d",
+    "mndl_podium",
+    "mndl_gouache",
+    "mndl_watercolor",
+    "mndl_scenes",
+    "mndl_clean3d",
+)
+
+
+def _make_pastel_on_pure_white_png(
+    path: Path, size=(640, 480), *, rgba: bool = False
+) -> Path:
+    """순백(#FFFFFF) 플랫 배경 위에 옅은 수채·파스텔 컬러 피사체를 그린 픽스처."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = "RGBA" if rgba else "RGB"
+    bg = (255, 255, 255, 0) if rgba else (255, 255, 255)
+    image = Image.new(mode, size, bg)
+    draw = ImageDraw.Draw(image)
+    # 옅은 파스텔 하이라이트(명도 > 215 — 모노라인 white_point=215이면 날아갈 색)
+    pastel_pink = (242, 224, 230, 255) if rgba else (242, 224, 230)
+    pastel_mint = (224, 240, 234, 255) if rgba else (224, 240, 234)
+    width, height = size
+    cx, cy = width // 2, height // 2
+    draw.ellipse([cx - 140, cy - 140, cx + 140, cy + 140], fill=pastel_pink)
+    draw.ellipse([cx - 40, cy - 110, cx + 125, cy + 65], fill=pastel_mint)
+    # 중앙 피사체 내부에 세밀한 수채 워시 결을 채워 min_bytes/min_colors/min_stddev 통과
+    pixels = image.load()
+    for dy in range(-95, 95):
+        for dx in range(-95, 95):
+            if dx * dx + dy * dy <= 90 * 90:
+                grain = ((dx * 37 + dy * 91) % 31) - 15
+                r = max(40, min(245, 165 + (dx // 2) + grain))
+                g = max(40, min(245, 145 + (dy // 2) - (grain // 2)))
+                b = max(40, min(245, 175 + ((dx * 3 + dy * 5) % 45)))
+                color = (r, g, b, 255) if rgba else (r, g, b)
+                pixels[cx + dx, cy + dy] = color
+    # 파스텔 하이라이트 보존 검증용 패치(명도 ~230 > MONOLINE_WHITE_POINT=215)
+    draw.rectangle([cx - 125, cy - 15, cx - 95, cy + 15], fill=pastel_pink)
+    image.save(path)
+    return path
+
+
+def test_loras_6_7_8_constants_and_presets_registered():
+    assert visual_hybrid.DEFAULT_WATERCOLOR_LORA == "mndl_watercolor_sdxl_v1.safetensors"
+    assert visual_hybrid.WATERCOLOR_LORA == "mndl_watercolor_sdxl_v1.safetensors"
+    assert visual_hybrid.DEFAULT_WATERCOLOR_LORA_TRIGGER == "mndl_watercolor"
+    assert visual_hybrid.DEFAULT_WATERCOLOR_LORA_STRENGTH == 0.95
+
+    assert visual_hybrid.DEFAULT_SCENES_LORA == "mndl_scenes_sdxl_v1.safetensors"
+    assert visual_hybrid.SCENES_LORA == "mndl_scenes_sdxl_v1.safetensors"
+    assert visual_hybrid.DEFAULT_SCENES_LORA_TRIGGER == "mndl_scenes"
+    assert visual_hybrid.DEFAULT_SCENES_LORA_STRENGTH == 0.95
+
+    assert visual_hybrid.DEFAULT_CLEAN3D_LORA == "mndl_clean3d_sdxl_v1.safetensors"
+    assert visual_hybrid.CLEAN3D_LORA == "mndl_clean3d_sdxl_v1.safetensors"
+    assert visual_hybrid.DEFAULT_CLEAN3D_LORA_TRIGGER == "mndl_clean3d"
+    assert visual_hybrid.DEFAULT_CLEAN3D_LORA_STRENGTH == 0.95
+
+    presets = set(visual_hybrid.list_presets())
+    assert {"watercolor-botanical", "storybook-scenes", "clean3d-icon"} <= presets
+    assert {"watercolor-botanical", "clean3d-icon"} == set(
+        visual_hybrid.PURE_WHITE_FLAT_PRESETS
+    )
+
+    wc = visual_hybrid.load_preset("watercolor-botanical")
+    assert wc["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert wc["grain"] == 0.0
+    assert wc["lora"]["name"] == "mndl_watercolor_sdxl_v1.safetensors"
+    assert wc["lora"]["strength_model"] == 0.95
+    assert wc["lora"]["model_only"] is True
+    assert wc["lora"]["trigger"] == "mndl_watercolor"
+    assert "#FFFFFF" in wc["pos_suffix"]
+    for token in WATERCOLOR_REQUIRED_NEGATIVE_TOKENS:
+        assert token in wc["neg"]
+
+    scenes = visual_hybrid.load_preset("storybook-scenes")
+    assert scenes["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert 0.0 < scenes["grain"] < 0.1
+    assert scenes["lora"]["name"] == "mndl_scenes_sdxl_v1.safetensors"
+    assert scenes["lora"]["strength_model"] == 0.95
+    assert scenes["lora"]["model_only"] is True
+    assert scenes["lora"]["trigger"] == "mndl_scenes"
+    for token in SCENES_REQUIRED_NEGATIVE_TOKENS:
+        assert token in scenes["neg"]
+
+    c3d = visual_hybrid.load_preset("clean3d-icon")
+    assert c3d["checkpoint"] == "zavychromaxl_v80.safetensors"
+    assert c3d["grain"] == 0.0
+    assert c3d["lora"]["name"] == "mndl_clean3d_sdxl_v1.safetensors"
+    assert c3d["lora"]["strength_model"] == 0.95
+    assert c3d["lora"]["model_only"] is True
+    assert c3d["lora"]["trigger"] == "mndl_clean3d"
+    # 깨진 텍스트/숫자 방지 긍정 가드레일(blank surface / without any text or digits)
+    assert "blank unmarked surface" in c3d["pos_suffix"]
+    assert "without any text or digits" in c3d["pos_suffix"]
+    for token in CLEAN3D_REQUIRED_NEGATIVE_TOKENS:
+        assert token in c3d["neg"]
+
+
+@pytest.mark.parametrize(
+    "preset,lora_file,trigger,sample_prompt,neg_tokens",
+    [
+        (
+            "watercolor-botanical",
+            "mndl_watercolor_sdxl_v1.safetensors",
+            "mndl_watercolor",
+            "chamomile flower stem and glass bottle",
+            WATERCOLOR_REQUIRED_NEGATIVE_TOKENS,
+        ),
+        (
+            "storybook-scenes",
+            "mndl_scenes_sdxl_v1.safetensors",
+            "mndl_scenes",
+            "cozy sunlit bakery corner with wooden shelves",
+            SCENES_REQUIRED_NEGATIVE_TOKENS,
+        ),
+        (
+            "clean3d-icon",
+            "mndl_clean3d_sdxl_v1.safetensors",
+            "mndl_clean3d",
+            "soft pastel mint calendar icon",
+            CLEAN3D_REQUIRED_NEGATIVE_TOKENS,
+        ),
+    ],
+)
+@pytest.mark.parametrize("mode", ["guided-generate", "refine-tile"])
+def test_loras_6_7_8_wire_model_only_lora_idempotent_trigger_and_negative(
+    mode, preset, lora_file, trigger, sample_prompt, neg_tokens
+):
+    plan = visual_hybrid.build_plan(mode, preset, prompt=sample_prompt)
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    loaders = _lora_loader_nodes(wf)
+    assert len(loaders) == 1
+    node_id, node = loaders[0]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == lora_file
+    assert node["inputs"]["strength_model"] == 0.95
+    assert node["inputs"]["model"] == ["1", 0]
+    assert "clip" not in node["inputs"]
+    assert wf["9"]["inputs"]["model"] == [node_id, 0]
+
+    positive = wf["2"]["inputs"]["text"]
+    assert positive.startswith(f"{trigger}, ")
+    assert positive.count(trigger) == 1
+    for other in ALL_MINDULLE_TRIGGERS:
+        if other != trigger:
+            assert other not in positive
+
+    negative = wf["3"]["inputs"]["text"]
+    for token in neg_tokens:
+        assert token in negative
+
+    assert plan["lora_name"] == lora_file
+    assert plan["lora_strength"] == 0.95
+
+    # 트리거 멱등성: 사용자 프롬프트에 이미 있으면 중복 주입하지 않는다.
+    idem = visual_hybrid.build_plan(mode, preset, prompt=f"{trigger} {sample_prompt}")
+    idem_pos = idem["workflows"][0]["2"]["inputs"]["text"]
+    assert idem_pos.startswith(f"{trigger} {sample_prompt}")
+    assert idem_pos.count(trigger) == 1
+
+
+@pytest.mark.parametrize(
+    "width,height",
+    [
+        (1024, 1024),  # 1:1
+        (1152, 896),  # 4:3 storybook interior
+        (1248, 832),  # 3:2 editorial scene
+        (1280, 704),  # 16:9 widescreen storybook scene
+    ],
+)
+def test_storybook_scenes_supports_widescreen_and_43_bucket_dimensions(width, height):
+    plan = visual_hybrid.build_plan(
+        "guided-generate",
+        "storybook-scenes",
+        prompt="warm sunlit reading room interior with tea kettle",
+        width=width,
+        height=height,
+    )
+    _assert_link_integrity(plan)
+    assert plan["work_size"] == [width, height]
+    wf = plan["workflows"][0]
+    assert wf["8"]["class_type"] == "EmptyLatentImage"
+    assert wf["8"]["inputs"]["width"] == width
+    assert wf["8"]["inputs"]["height"] == height
+    assert plan["lora_name"] == "mndl_scenes_sdxl_v1.safetensors"
+    assert plan["lora_strength"] == 0.95
+
+
+@pytest.mark.parametrize(
+    "preset,lora_file",
+    [
+        ("watercolor-botanical", "mndl_watercolor_sdxl_v1.safetensors"),
+        ("storybook-scenes", "mndl_scenes_sdxl_v1.safetensors"),
+        ("clean3d-icon", "mndl_clean3d_sdxl_v1.safetensors"),
+    ],
+)
+def test_loras_6_7_8_fast_8step_chains_hyper_lora_and_rejects_refine_tile(
+    preset, lora_file
+):
+    plan = visual_hybrid.build_plan(
+        "guided-generate",
+        preset,
+        prompt="botanical study",
+        fast_8step=True,
+    )
+    _assert_link_integrity(plan)
+    wf = plan["workflows"][0]
+    assert wf["90"]["class_type"] == "LoraLoaderModelOnly"
+    assert wf["90"]["inputs"]["lora_name"] == lora_file
+    assert wf["90"]["inputs"]["strength_model"] == 0.95
+    assert wf["90"]["inputs"]["model"] == ["1", 0]
+    assert wf["91"]["class_type"] == "LoraLoader"
+    assert wf["91"]["inputs"]["lora_name"] == "Hyper-SDXL-8steps-CFG-lora.safetensors"
+    assert wf["91"]["inputs"]["model"] == ["90", 0]
+    assert wf["91"]["inputs"]["clip"] == ["1", 1]
+    assert wf["9"]["inputs"]["model"] == ["91", 0]
+    assert wf["2"]["inputs"]["clip"] == ["91", 1]
+    assert wf["9"]["inputs"]["steps"] == 8
+    assert wf["9"]["inputs"]["cfg"] <= 2.0
+    assert plan["fast_8step"] is True
+
+    with pytest.raises(visual_hybrid.VisualHybridError, match="fast-8step"):
+        visual_hybrid.build_plan("refine-tile", preset, fast_8step=True)
+
+
+@pytest.mark.parametrize(
+    "preset,lora_file,trigger,neg_tokens",
+    [
+        (
+            "watercolor-botanical",
+            "mndl_watercolor_sdxl_v1.safetensors",
+            "mndl_watercolor",
+            WATERCOLOR_REQUIRED_NEGATIVE_TOKENS,
+        ),
+        (
+            "storybook-scenes",
+            "mndl_scenes_sdxl_v1.safetensors",
+            "mndl_scenes",
+            SCENES_REQUIRED_NEGATIVE_TOKENS,
+        ),
+        (
+            "clean3d-icon",
+            "mndl_clean3d_sdxl_v1.safetensors",
+            "mndl_clean3d",
+            CLEAN3D_REQUIRED_NEGATIVE_TOKENS,
+        ),
+    ],
+)
+def test_loras_6_7_8_support_overrides_and_no_lora(
+    preset, lora_file, trigger, neg_tokens
+):
+    # lora_name + lora_strength 오버라이드
+    over = visual_hybrid.build_plan(
+        "guided-generate",
+        preset,
+        prompt="minimal study",
+        lora_name="custom_v2.safetensors",
+        lora_strength=0.82,
+    )
+    node = over["workflows"][0]["90"]
+    assert node["class_type"] == "LoraLoaderModelOnly"
+    assert node["inputs"]["lora_name"] == "custom_v2.safetensors"
+    assert node["inputs"]["strength_model"] == 0.82
+    assert over["lora_name"] == "custom_v2.safetensors"
+    assert over["lora_strength"] == 0.82
+    assert over["workflows"][0]["2"]["inputs"]["text"].startswith(f"{trigger}, ")
+
+    # lora_strength 단독 오버라이드
+    tuned = visual_hybrid.build_plan(
+        "guided-generate",
+        preset,
+        prompt="minimal study",
+        lora_strength=0.88,
+    )
+    assert tuned["lora_name"] == lora_file
+    assert tuned["lora_strength"] == 0.88
+    assert tuned["workflows"][0]["90"]["inputs"]["strength_model"] == 0.88
+
+    # 명시 lora dict 오버라이드
+    explicit = visual_hybrid.build_plan(
+        "guided-generate",
+        preset,
+        prompt="minimal study",
+        lora={"name": "explicit_alt.safetensors", "strength_model": 0.77},
+    )
+    assert explicit["lora_name"] == "explicit_alt.safetensors"
+    assert explicit["lora_strength"] == 0.77
+    assert explicit["workflows"][0]["90"]["class_type"] == "LoraLoaderModelOnly"
+
+    # --no-lora: LoRA 노드·트리거 제외, 네거티브 가드레일은 유지
+    disabled = visual_hybrid.build_plan(
+        "guided-generate",
+        preset,
+        prompt="minimal study",
+        no_lora=True,
+    )
+    wf = disabled["workflows"][0]
+    assert _lora_loader_nodes(wf) == []
+    assert disabled["lora"] is None
+    assert disabled["lora_name"] is None
+    assert disabled["lora_strength"] is None
+    assert disabled["loras"] == []
+    assert trigger not in wf["2"]["inputs"]["text"]
+    negative = wf["3"]["inputs"]["text"]
+    for token in neg_tokens:
+        assert token in negative
+
+    with pytest.raises(visual_hybrid.VisualHybridError, match="no-lora"):
+        visual_hybrid.build_plan(
+            "guided-generate",
+            preset,
+            no_lora=True,
+            lora_name="conflict.safetensors",
+        )
+
+
+@pytest.mark.parametrize("preset", ["watercolor-botanical", "clean3d-icon"])
+def test_grade_asset_flat_white_presets_skip_photo_grading_and_preserve_pastels(
+    tmp_path, assets_dir, preset
+):
+    rec = Recorder(gpu_lines="[]")
+    raw = _make_pastel_on_pure_white_png(tmp_path / f"raw_{preset}.png")
+    out = tmp_path / f"out_{preset}.png"
+    result = visual_hybrid.grade_asset(
+        raw,
+        out,
+        preset,
+        mode="guided-generate",
+        target_width=640,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    # 순백 플랫 배경 보존: photocraft-cli·paper_grain을 절대 호출하지 않는다.
+    assert not any("photocraft-cli" in j for j in rec.joined)
+    assert not any("image_postprocess.py" in j for j in rec.joined)
+    assert result["grading"]["monoline_clean"] is False
+    assert result["grading"]["flat_white_clean"] is True
+    assert result["grading"]["photo_grading"] is False
+    assert result["grading"]["paper_grain"] is False
+    assert result["grading"]["background"] == "#FFFFFF"
+    assert result["grading"]["cleanup"]["cleanup"] == "flat_white_preserve"
+    assert result["gate"]["min_edge_stddev"] == 0.0
+    assert result["gate"]["min_content"] == (
+        visual_hybrid.FLAT_WHITE_GATE_OVERRIDES["min_content"]
+    )
+    assert result["gate"]["min_colors"] == visual_hybrid.DEFAULT_GATE["min_colors"]
+
+    image = Image.open(out).convert("RGB")
+    width, height = image.size
+    # 모서리는 순백(#FFFFFF) 유지
+    for corner in (
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ):
+        assert image.getpixel(corner) == (255, 255, 255)
+    # 옅은 파스텔 하이라이트(명도 > 215)가 순백으로 날아가지 않고 정확히 보존된다.
+    pastel_sample = image.getpixel((width // 2 - 110, height // 2))
+    assert pastel_sample == (242, 224, 230)
+
+
+def test_grade_asset_flat_white_composites_rgba_onto_pure_white(tmp_path, assets_dir):
+    rec = Recorder(gpu_lines="[]")
+    raw = _make_pastel_on_pure_white_png(tmp_path / "raw_rgba.png", rgba=True)
+    out = tmp_path / "out_rgba.png"
+    result = visual_hybrid.grade_asset(
+        raw,
+        out,
+        "watercolor-botanical",
+        mode="guided-generate",
+        target_width=320,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+    )
+    image = Image.open(out).convert("RGB")
+    assert image.size == (320, 240)
+    assert image.getpixel((0, 0)) == (255, 255, 255)
+    assert result["grading"]["cleanup"]["resized"] is True
+
+
+@pytest.mark.parametrize(
+    "preset,expected_lora,expect_flat_white",
+    [
+        ("watercolor-botanical", "mndl_watercolor_sdxl_v1.safetensors", True),
+        ("storybook-scenes", "mndl_scenes_sdxl_v1.safetensors", False),
+        ("clean3d-icon", "mndl_clean3d_sdxl_v1.safetensors", True),
+    ],
+)
+def test_loras_6_7_8_run_records_manifest_and_postprocessing_mode(
+    tmp_path, assets_dir, preset, expected_lora, expect_flat_white
+):
+    rec = Recorder(gpu_lines="[]")
+    kwargs = {}
+    if preset == "storybook-scenes":
+        kwargs = {"width": 1280, "height": 704}
+    result = visual_hybrid.run(
+        mode="guided-generate",
+        preset=preset,
+        input_path=_make_png(tmp_path / "guide.png"),
+        output_path=tmp_path / f"{preset}.png",
+        prompt="mindulle studio test subject",
+        target_width=640,
+        runner=rec,
+        paths=visual_hybrid.VisualPaths(assets_dir=assets_dir),
+        **kwargs,
+    )
+    manifest = result["manifest"]
+    assert manifest["preset"] == preset
+    assert manifest["lora_name"] == expected_lora
+    assert manifest["lora_strength"] == 0.95
+    assert manifest["grading"]["monoline_clean"] is False
+    assert manifest["grading"]["flat_white_clean"] is expect_flat_white
+    assert manifest["grading"]["photo_grading"] is (not expect_flat_white)
+    assert manifest["grading"]["paper_grain"] is (not expect_flat_white)
+    if expect_flat_white:
+        assert manifest["grain"] == 0.0
+        assert manifest["grading"]["background"] == "#FFFFFF"
+        assert not any("photocraft-cli" in j for j in rec.joined)
+        assert not any("image_postprocess.py" in j for j in rec.joined)
+    else:
+        assert manifest["grain"] > 0.0
+        assert manifest["work_size"] == [1280, 704]
+        assert any("photocraft-cli" in j for j in rec.joined)
+        assert any("image_postprocess.py" in j for j in rec.joined)
+    assert rec.stop_calls()
+
+
+def test_existing_loras_1_to_5_no_regression():
+    expected = [
+        (
+            "scribble-monoline",
+            "monoline-illustration",
+            "mndl_monoline_sdxl_v1.safetensors",
+            "mndl_monoline",
+            1.15,
+            0.0,
+        ),
+        (
+            "scribble-doodle",
+            "doodle-illustration",
+            "mndl_doodle_sdxl_v1.safetensors",
+            "mndl_doodle",
+            1.15,
+            0.0,
+        ),
+        (
+            "guided-generate",
+            "object3d-minimal",
+            "mndl_object3d_sdxl_v1.safetensors",
+            "mndl_object3d",
+            0.95,
+            0.015,
+        ),
+        (
+            "guided-generate",
+            "podium-unmanned",
+            "mndl_podium_sdxl_v1.safetensors",
+            "mndl_podium",
+            0.95,
+            0.018,
+        ),
+        (
+            "guided-generate",
+            "gouache-editorial",
+            "mndl_gouache_sdxl_v1.safetensors",
+            "mndl_gouache",
+            0.95,
+            0.025,
+        ),
+    ]
+    for mode, preset, lora_file, trigger, strength, grain in expected:
+        cfg = visual_hybrid.load_preset(preset)
+        assert cfg["grain"] == grain
+        plan = visual_hybrid.build_plan(mode, preset, prompt="regression check")
+        _assert_link_integrity(plan)
+        assert plan["lora_name"] == lora_file
+        assert plan["lora_strength"] == strength
+        pos = plan["workflows"][0]["2"]["inputs"]["text"]
+        assert pos.startswith(f"{trigger}, ")
+        assert "mndl_watercolor" not in pos
+        assert "mndl_scenes" not in pos
+        assert "mndl_clean3d" not in pos
+
+
+def test_cli_loras_6_7_8_plan_flags_and_list_presets(capsys):
+    from scripts import visual_hybrid as cli
+
+    assert cli.main(["--list-presets"]) == 0
+    listed = capsys.readouterr().out
+    for name in ("watercolor-botanical", "storybook-scenes", "clean3d-icon"):
+        assert name in listed
+
+    # #6 watercolor-botanical
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "watercolor-botanical",
+                "--prompt",
+                "delicate lavender sprig",
+            ]
+        )
+        == 0
+    )
+    wc_plan = json.loads(capsys.readouterr().out)
+    assert wc_plan["preset"] == "watercolor-botanical"
+    assert wc_plan["lora_name"] == "mndl_watercolor_sdxl_v1.safetensors"
+    assert wc_plan["lora_strength"] == 0.95
+    assert wc_plan["workflows"][0]["2"]["inputs"]["text"].startswith(
+        "mndl_watercolor, "
+    )
+
+    # #7 storybook-scenes 16:9 + fast-8step
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "storybook-scenes",
+                "--width",
+                "1280",
+                "--height",
+                "704",
+                "--fast-8step",
+                "--prompt",
+                "sunlit tea house interior",
+            ]
+        )
+        == 0
+    )
+    sc_plan = json.loads(capsys.readouterr().out)
+    assert sc_plan["preset"] == "storybook-scenes"
+    assert sc_plan["lora_name"] == "mndl_scenes_sdxl_v1.safetensors"
+    assert sc_plan["work_size"] == [1280, 704]
+    assert sc_plan["fast_8step"] is True
+    assert sc_plan["workflows"][0]["91"]["inputs"]["lora_name"] == (
+        "Hyper-SDXL-8steps-CFG-lora.safetensors"
+    )
+
+    # #8 clean3d-icon + --lora-strength override + --no-lora
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "clean3d-icon",
+                "--lora-strength",
+                "0.9",
+                "--prompt",
+                "pastel lavender alarm clock",
+            ]
+        )
+        == 0
+    )
+    c3d_plan = json.loads(capsys.readouterr().out)
+    assert c3d_plan["preset"] == "clean3d-icon"
+    assert c3d_plan["lora_name"] == "mndl_clean3d_sdxl_v1.safetensors"
+    assert c3d_plan["lora_strength"] == 0.9
+    assert "garbled text" in c3d_plan["workflows"][0]["3"]["inputs"]["text"]
+
+    assert (
+        cli.main(
+            [
+                "--plan",
+                "--mode",
+                "guided-generate",
+                "--preset",
+                "clean3d-icon",
+                "--no-lora",
+                "--prompt",
+                "pastel teacup",
+            ]
+        )
+        == 0
+    )
+    no_lora_plan = json.loads(capsys.readouterr().out)
+    assert no_lora_plan["lora"] is None
+    assert no_lora_plan["lora_name"] is None
+    assert "mndl_clean3d" not in no_lora_plan["workflows"][0]["2"]["inputs"]["text"]
+    assert "no digits" in no_lora_plan["workflows"][0]["3"]["inputs"]["text"]

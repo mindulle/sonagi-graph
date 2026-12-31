@@ -38,6 +38,15 @@ GPU도 SSH도 건드리지 않는다.
     python3 scripts/visual_hybrid.py --plan --mode guided-generate \
         --preset gouache-editorial --width 1152 --height 896 \
         --prompt "calm coastal village at dusk, riso gouache landscape"
+    python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+        --preset watercolor-botanical \
+        --prompt "delicate olive branch and ceramic vial on pure white background"
+    python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+        --preset storybook-scenes --width 1280 --height 704 \
+        --prompt "cozy sunlit tea room interior with wooden bookshelves"
+    python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+        --preset clean3d-icon \
+        --prompt "soft pastel matte mint alarm clock icon, blank face, no digits"
     python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
         --no-lora --prompt "steaming mug"   # 모노라인 LoRA A/B 기준선
 
@@ -160,7 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--lora-name",
         default=None,
-        help="LoRA 파일 오버라이드(모노라인·두들·3D 오브제·포디움·구아슈 기본값 대체)",
+        help=(
+            "LoRA 파일 오버라이드(모노라인·두들·3D 오브제·포디움·구아슈·"
+            "수채화·스토리북 장면·클린3D 아이콘 기본값 대체)"
+        ),
     )
     parser.add_argument(
         "--lora-strength",
@@ -168,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "LoRA strength_model 오버라이드(기본 모노라인/두들 ZavyChromaXL 1.15 · "
-            "SDXL Base 1.10, object3d/podium/gouache 0.95)"
+            "SDXL Base 1.10, object3d/podium/gouache/watercolor/scenes/clean3d 0.95)"
         ),
     )
     parser.add_argument(
@@ -200,7 +212,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "scribble-monoline/scribble-doodle 또는 guided-generate "
-            "gouache-editorial에 Hyper-SDXL 8-step LoRA 체이닝 + 8 steps/low CFG 적용"
+            "gouache-editorial/watercolor-botanical/storybook-scenes/clean3d-icon에 "
+            "Hyper-SDXL 8-step LoRA 체이닝 + 8 steps/low CFG 적용"
         ),
     )
     parser.add_argument(
