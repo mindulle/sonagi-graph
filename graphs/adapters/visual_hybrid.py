@@ -16,8 +16,9 @@ Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
                   (scribble-monoline · scribble-doodle)
                 + OmniSR_X2 또는 4x_NMKD 업스케일 → /free → ondemand.sh stop
       │
-Stage 3 (후처리) 사진/3D 프리셋: photocraft-cli 색보정 + paper_grain
-                모노라인·두들: 사진 그레이딩·그레인 생략 + 순백(#FFFFFF) 클린업만
+Stage 3 (후처리) 사진/3D/스토리북 프리셋: photocraft-cli 색보정 + paper_grain
+                모노라인·두들: 사진 그레이딩·그레인 생략 + 순백(#FFFFFF) 대비 클린업
+                수채화·클린3D 아이콘: 사진 그레이딩·그레인 생략 + 순백(#FFFFFF) 플랫 배경 보존
                 + artwork_classifier + mockups.verify_png
                 + --vectorize-svg: vtracer → potrace → inkscape 자동 폴백
                 + manifest.json(출처·프리셋·시드·AI 고지·벡터 백엔드)
@@ -61,6 +62,11 @@ GPU 가드·LoRA 주입·503 폴백·`finally: stop`을 검증한다. 실 GPU를
     visual_hybrid.build_plan(
         "guided-generate", "gouache-editorial", width=1152, height=896
     )
+    visual_hybrid.build_plan("guided-generate", "watercolor-botanical")
+    visual_hybrid.build_plan(
+        "guided-generate", "storybook-scenes", width=1280, height=704
+    )
+    visual_hybrid.build_plan("guided-generate", "clean3d-icon")
 """
 
 from __future__ import annotations
@@ -133,6 +139,24 @@ GOUACHE_LORA = DEFAULT_GOUACHE_LORA
 DEFAULT_GOUACHE_LORA_TRIGGER = "mndl_gouache"
 DEFAULT_GOUACHE_LORA_STRENGTH = 0.95
 
+#: GP66에서 학습·검증한 커스텀 순백 보태니컬 수채화(6th Mindulle, zavychromaxl_v80, 82MB) LoRA.
+DEFAULT_WATERCOLOR_LORA = "mndl_watercolor_sdxl_v1.safetensors"
+WATERCOLOR_LORA = DEFAULT_WATERCOLOR_LORA
+DEFAULT_WATERCOLOR_LORA_TRIGGER = "mndl_watercolor"
+DEFAULT_WATERCOLOR_LORA_STRENGTH = 0.95
+
+#: GP66에서 학습·검증한 커스텀 스토리북 장면·인테리어(7th Mindulle, 16:9/4:3 대응, 82MB) LoRA.
+DEFAULT_SCENES_LORA = "mndl_scenes_sdxl_v1.safetensors"
+SCENES_LORA = DEFAULT_SCENES_LORA
+DEFAULT_SCENES_LORA_TRIGGER = "mndl_scenes"
+DEFAULT_SCENES_LORA_STRENGTH = 0.95
+
+#: GP66에서 학습·검증한 커스텀 한국형 소프트 파스텔 클린 3D 아이콘(8th Mindulle, 82MB) LoRA.
+DEFAULT_CLEAN3D_LORA = "mndl_clean3d_sdxl_v1.safetensors"
+CLEAN3D_LORA = DEFAULT_CLEAN3D_LORA
+DEFAULT_CLEAN3D_LORA_TRIGGER = "mndl_clean3d"
+DEFAULT_CLEAN3D_LORA_STRENGTH = 0.95
+
 FAST_8STEP_LORA = "Hyper-SDXL-8steps-CFG-lora.safetensors"
 #: ControlNet-Union Scribble 검증 캘리브레이션(GP66 16+4장 머그컵 실측).
 MONOLINE_CONTROLNET_STRENGTH = 0.65
@@ -178,6 +202,34 @@ GOUACHE_NEGATIVE_REINFORCEMENT = (
     "extra arms, extra hands, extra fingers, deformed hands, mutated limbs, "
     "watermark, text, letters, logo, signature, blurry, lowres"
 )
+#: 보태니컬 수채화 순백(#FFFFFF) 플랫 배경을 지키고 실사·3D·배경 오염·종이 텍스처·텍스트 차단.
+WATERCOLOR_NEGATIVE_REINFORCEMENT = (
+    "no text, no logo, "
+    "photograph, photorealistic, realistic photo, 3d render, cgi, glossy plastic, "
+    "paper texture, textured background, beige background, cream background, "
+    "grey background, busy background, cluttered background, table, vignette, "
+    "border, frame, neon colors, oversaturated, harsh digital airbrush, "
+    "watermark, text, letters, logo, signature, blurry, lowres"
+)
+#: 따뜻한 스토리북 수채·구아슈 장면·인테리어 화풍을 지키고 실사·3D·애니·네온·해부학 왜곡·텍스트 차단.
+SCENES_NEGATIVE_REINFORCEMENT = (
+    "no text, no logo, "
+    "photograph, photorealistic, realistic photo, 3d render, cgi, glossy plastic, "
+    "anime, manga, neon colors, cold fluorescent lighting, oversaturated, "
+    "harsh digital airbrush, extra arms, extra hands, extra fingers, "
+    "deformed hands, mutated limbs, watermark, text, letters, logo, signature, "
+    "blurry, lowres"
+)
+#: 한국형 소프트 파스텔 클린 3D 아이콘에서 깨진 텍스트·숫자·라벨·네온·잡다한 배경 차단.
+CLEAN3D_NEGATIVE_REINFORCEMENT = (
+    "no text, no digits, no numbers, no letters, no typography, no logo, "
+    "garbled text, gibberish text, distorted text, numbers, digits, numerals, "
+    "letters, words, caption, label, watermark, signature, "
+    "neon, neon glow, harsh specular, glossy plastic, cheap plastic, metallic glare, "
+    "dark background, busy background, cluttered background, paper texture, "
+    "film grain, vignette, photorealistic photo, people, person, human, hand, "
+    "blurry, lowres, deformed"
+)
 #: 원격 input/ 에 고정 파일명으로 밀어올린다(계획 JSON의 placeholder와 동일).
 MASK_REMOTE_NAME = "mask.png"
 STYLE_REF_REMOTE_NAME = "style_ref.png"
@@ -210,9 +262,16 @@ MODES = (
 )
 SCRIBBLE_MODES = ("scribble-monoline", "scribble-doodle")
 FAST_8STEP_MODES = ("scribble-monoline", "scribble-doodle")
-FAST_8STEP_GUIDED_PRESETS = ("gouache-editorial",)
+FAST_8STEP_GUIDED_PRESETS = (
+    "gouache-editorial",
+    "watercolor-botanical",
+    "storybook-scenes",
+    "clean3d-icon",
+)
 PURE_WHITE_LINEART_PRESETS = ("monoline-illustration", "doodle-illustration")
 PURE_WHITE_LINEART_MODES = ("scribble-monoline", "scribble-doodle")
+PURE_WHITE_FLAT_PRESETS = ("watercolor-botanical", "clean3d-icon")
+PURE_WHITE_PRESETS = PURE_WHITE_LINEART_PRESETS + PURE_WHITE_FLAT_PRESETS
 CONTROL_TYPES = tuple(UNION_CONTROL_TYPES)
 
 #: 8GB VRAM(WSL2 7.8GB RAM) 예산. 실측: 1280px 폭까지 스왑 스래싱 없음.
@@ -249,6 +308,14 @@ MONOLINE_GATE_OVERRIDES: Dict[str, Any] = {
     "min_stddev": 2.0,
     "min_colors": 2,
     "min_content": 0.005,
+    "min_edge_stddev": 0.0,
+}
+
+#: 순백(#FFFFFF) 플랫 배경 위 컬러 수채화·소프트 파스텔 3D 아이콘은 테두리가 순백이라
+#: `edge_band_max == 0.0`이고 피사체 면적이 사진보다 작을 수 있다. 컬러 풍부도
+#: (`min_stddev`, `min_colors`)는 유지하고 테두리·콘텐츠 하한만 완화한다.
+FLAT_WHITE_GATE_OVERRIDES: Dict[str, Any] = {
+    "min_content": 0.02,
     "min_edge_stddev": 0.0,
 }
 
@@ -533,6 +600,92 @@ PRESETS: Dict[str, Dict[str, Any]] = {
             "strength_clip": DEFAULT_GOUACHE_LORA_STRENGTH,
             "model_only": True,
             "trigger": DEFAULT_GOUACHE_LORA_TRIGGER,
+        },
+    },
+    "watercolor-botanical": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "delicate watercolor and colored pencil botanical object illustration, "
+            "isolated on pure white #FFFFFF flat background, translucent hand-painted "
+            "washes, fine botanical pencil outlines, generous clean white margin, "
+            "crisp editorial botanical plate"
+        ),
+        "neg": WATERCOLOR_NEGATIVE_REINFORCEMENT,
+        "denoise": 0.26,
+        "tile_strength": 0.80,
+        "color_balance": {
+            "shadows": [0, 0, 0],
+            "midtones": [0, 0, 0],
+            "highlights": [0, 0, 0],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": 0, "lightness": 0},
+        "bright_contrast": {"brightness": 0, "contrast": 0},
+        # 순백(#FFFFFF) 플랫 배경을 유지한다 — 사진 색보정·종이 그레인 생략.
+        "grain": 0.0,
+        "lora": {
+            "name": DEFAULT_WATERCOLOR_LORA,
+            "strength_model": DEFAULT_WATERCOLOR_LORA_STRENGTH,
+            "strength_clip": DEFAULT_WATERCOLOR_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_WATERCOLOR_LORA_TRIGGER,
+        },
+    },
+    "storybook-scenes": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "warm natural-light storybook watercolor and gouache editorial scene, "
+            "cozy sunlit interior atmosphere, soft dappled window daylight, gentle "
+            "hand-painted brushwork, harmonious warm palette, rich narrative depth, "
+            "calm balanced widescreen composition"
+        ),
+        "neg": SCENES_NEGATIVE_REINFORCEMENT,
+        "denoise": 0.26,
+        "tile_strength": 0.80,
+        "color_balance": {
+            "shadows": [0, 0, 1],
+            "midtones": [3, 1, -3],
+            "highlights": [2, 0, -2],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": -3, "lightness": 1},
+        "bright_contrast": {"brightness": 1, "contrast": 1},
+        "grain": 0.024,
+        "lora": {
+            "name": DEFAULT_SCENES_LORA,
+            "strength_model": DEFAULT_SCENES_LORA_STRENGTH,
+            "strength_clip": DEFAULT_SCENES_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_SCENES_LORA_TRIGGER,
+        },
+    },
+    "clean3d-icon": {
+        "checkpoint": DEFAULT_CHECKPOINT,
+        "pos_suffix": (
+            "Korean soft pastel matte clean 3d icon object render, smooth clay-like "
+            "soft-touch matte surfaces, gentle rounded geometry, blank unmarked "
+            "surface without any text or digits, soft diffused studio lighting, "
+            "isolated centered on pure white #FFFFFF flat background, clean minimal shadow"
+        ),
+        "neg": CLEAN3D_NEGATIVE_REINFORCEMENT,
+        "denoise": 0.24,
+        "tile_strength": 0.82,
+        "color_balance": {
+            "shadows": [0, 0, 0],
+            "midtones": [0, 0, 0],
+            "highlights": [0, 0, 0],
+            "preserveLuminosity": True,
+        },
+        "hue_sat": {"hue": 0, "saturation": 0, "lightness": 0},
+        "bright_contrast": {"brightness": 0, "contrast": 0},
+        # 순백(#FFFFFF) 플랫 배경 + 소프트 파스텔 유지 — 사진 색보정·종이 그레인 생략.
+        "grain": 0.0,
+        "lora": {
+            "name": DEFAULT_CLEAN3D_LORA,
+            "strength_model": DEFAULT_CLEAN3D_LORA_STRENGTH,
+            "strength_clip": DEFAULT_CLEAN3D_LORA_STRENGTH,
+            "model_only": True,
+            "trigger": DEFAULT_CLEAN3D_LORA_TRIGGER,
         },
     },
 }
@@ -943,6 +1096,30 @@ def _preset_lora_profile(
             "model_only": True,
             "expected_preset": "gouache-editorial",
         }
+    if preset == "watercolor-botanical":
+        return {
+            "name": DEFAULT_WATERCOLOR_LORA,
+            "strength": DEFAULT_WATERCOLOR_LORA_STRENGTH,
+            "trigger": DEFAULT_WATERCOLOR_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "watercolor-botanical",
+        }
+    if preset == "storybook-scenes":
+        return {
+            "name": DEFAULT_SCENES_LORA,
+            "strength": DEFAULT_SCENES_LORA_STRENGTH,
+            "trigger": DEFAULT_SCENES_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "storybook-scenes",
+        }
+    if preset == "clean3d-icon":
+        return {
+            "name": DEFAULT_CLEAN3D_LORA,
+            "strength": DEFAULT_CLEAN3D_LORA_STRENGTH,
+            "trigger": DEFAULT_CLEAN3D_LORA_TRIGGER,
+            "model_only": True,
+            "expected_preset": "clean3d-icon",
+        }
     return None
 
 
@@ -996,9 +1173,10 @@ def _resolve_loras(
         mode == "guided-generate" and preset in FAST_8STEP_GUIDED_PRESETS
     )
     if fast_8step and not fast_8step_allowed:
+        allowed_presets = "/".join(FAST_8STEP_GUIDED_PRESETS)
         raise VisualHybridError(
             "--fast-8step은 scribble-monoline/scribble-doodle 모드 또는 "
-            "guided-generate gouache-editorial 프리셋 전용이다"
+            f"guided-generate {allowed_presets} 프리셋 전용이다"
         )
     if no_lora and (lora is not None or lora_name or lora_strength is not None):
         raise VisualHybridError(
@@ -1268,6 +1446,14 @@ def build_workflows(
         neg_prompt = _reinforce_negative(neg_prompt, PODIUM_NEGATIVE_REINFORCEMENT)
     elif preset == "gouache-editorial":
         neg_prompt = _reinforce_negative(neg_prompt, GOUACHE_NEGATIVE_REINFORCEMENT)
+    elif preset == "watercolor-botanical":
+        neg_prompt = _reinforce_negative(
+            neg_prompt, WATERCOLOR_NEGATIVE_REINFORCEMENT
+        )
+    elif preset == "storybook-scenes":
+        neg_prompt = _reinforce_negative(neg_prompt, SCENES_NEGATIVE_REINFORCEMENT)
+    elif preset == "clean3d-icon":
+        neg_prompt = _reinforce_negative(neg_prompt, CLEAN3D_NEGATIVE_REINFORCEMENT)
     actual_denoise = _effective_denoise(mode, cfg, denoise)
     model_ref, clip_ref, lora_nodes = _lora_nodes(loras, ["1", 0], ["1", 1])
 
@@ -1950,10 +2136,13 @@ def grade_asset(
 ) -> Dict[str, Any]:
     """Stage 3 후처리.
 
-    사진·3D 프리셋은 `photocraft-cli` 색보정 → paper_grain → 크기 정렬 → 판별 →
-    픽셀 게이트 순으로 돈다. `monoline-illustration`·`doodle-illustration` 프리셋 또는
-    `scribble-monoline`·`scribble-doodle` 모드는 사진형 웜 그레이딩·종이 그레인을
-    건너뛰고 순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
+    사진·3D·스토리북 프리셋은 `photocraft-cli` 색보정 → paper_grain → 크기 정렬 →
+    판별 → 픽셀 게이트 순으로 돈다. `monoline-illustration`·`doodle-illustration`
+    프리셋 또는 `scribble-monoline`·`scribble-doodle` 모드는 사진형 웜 그레이딩·
+    종이 그레인을 건너뛰고 순백(`#FFFFFF`) 배경 대비 클린업만 적용한다.
+    `watercolor-botanical`·`clean3d-icon` 프리셋은 순백(`#FFFFFF`) 플랫 배경과
+    옅은 수채·파스텔 톤을 훼손하지 않도록 색보정·종이 그레인·대비 크러시를 모두
+    건너뛰고 원본 색을 보존한다.
     """
     paths = paths or VisualPaths()
     runner = _runner(runner)
@@ -1962,13 +2151,16 @@ def grade_asset(
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     monoline_clean = _is_monoline_clean(mode, preset)
+    flat_white_clean = (not monoline_clean) and _is_flat_white_clean(preset)
+    skip_photo_grading = monoline_clean or flat_white_clean
     grading: Dict[str, Any] = {
         "preset": preset,
         "mode": mode,
         "monoline_clean": monoline_clean,
-        "photo_grading": not monoline_clean,
-        "paper_grain": not monoline_clean,
-        "background": "#FFFFFF" if monoline_clean else None,
+        "flat_white_clean": flat_white_clean,
+        "photo_grading": not skip_photo_grading,
+        "paper_grain": not skip_photo_grading,
+        "background": "#FFFFFF" if skip_photo_grading else None,
     }
 
     with tempfile.TemporaryDirectory(prefix="visual-hybrid-") as td:
@@ -1976,6 +2168,11 @@ def grade_asset(
         if monoline_clean:
             # 사진 색보정·종이 그레인 호출 없이 살균 순백 배경만 남긴다.
             grading["cleanup"] = _clean_monoline_white(
+                raw_png, out_path, target_width=target_width
+            )
+        elif flat_white_clean:
+            # 순백 플랫 배경 + 옅은 수채·파스텔 톤 보존(색보정·그레인·대비 크러시 생략).
+            grading["cleanup"] = _preserve_flat_white(
                 raw_png, out_path, target_width=target_width
             )
         else:
@@ -2085,6 +2282,8 @@ def grade_asset(
     resolved_gate: Dict[str, Any] = dict(DEFAULT_GATE)
     if monoline_clean:
         resolved_gate.update(MONOLINE_GATE_OVERRIDES)
+    elif flat_white_clean:
+        resolved_gate.update(FLAT_WHITE_GATE_OVERRIDES)
     resolved_gate["width"] = stats["width"]
     resolved_gate["height"] = stats["height"]
     if gate:
@@ -2112,6 +2311,57 @@ def _is_monoline_clean(mode: Optional[str], preset: str) -> bool:
         mode in PURE_WHITE_LINEART_MODES
         or preset in PURE_WHITE_LINEART_PRESETS
     )
+
+
+def _is_flat_white_clean(preset: str) -> bool:
+    """순백(#FFFFFF) 플랫 배경 위 컬러 에셋(수채화·클린3D) 보존 경로인가."""
+    return preset in PURE_WHITE_FLAT_PRESETS
+
+
+def _preserve_flat_white(
+    raw_png: Path,
+    out_path: Path,
+    *,
+    target_width: int = 0,
+) -> Dict[str, Any]:
+    """순백(#FFFFFF) 플랫 배경 컬러 에셋 보존 — 색보정·그레인·대비 스트레치 없음.
+
+    보태니컬 수채화(`watercolor-botanical`)와 소프트 파스텔 3D(`clean3d-icon`)는
+    옅은 워시·파스텔 하이라이트 명도가 높아 모노라인 대비 클린업(`white_point=215`)을
+    쓰면 하이라이트가 날아간다. 투명 채널이 있으면 순백 위에 합성하고, 목표 폭이
+    다를 때만 LANCZOS로 리샘플한다.
+    """
+    from PIL import Image
+
+    raw_png = Path(raw_png)
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(raw_png) as source:
+        if source.mode in ("RGBA", "LA") or (
+            source.mode == "P" and "transparency" in source.info
+        ):
+            rgba = source.convert("RGBA")
+            canvas = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            canvas.alpha_composite(rgba)
+            rgb = canvas.convert("RGB")
+        else:
+            rgb = source.convert("RGB")
+    width, height = rgb.size
+    resized = False
+    if target_width and target_width > 0 and width != int(target_width):
+        target_w = int(target_width)
+        target_h = _even(round(height * target_w / width))
+        rgb = rgb.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        width, height = rgb.size
+        resized = True
+    rgb.save(out_path)
+    return {
+        "cleanup": "flat_white_preserve",
+        "background": "#FFFFFF",
+        "resized": resized,
+        "width": width,
+        "height": height,
+    }
 
 
 def _clean_monoline_white(

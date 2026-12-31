@@ -33,7 +33,7 @@ Stage 1 (선택)  클라우드 1K 초안 ──503/타임아웃──▶ 즉시 
 Stage 2 (로컬)  mindulle-gp66 WSL2 온디맨드 ComfyUI
       │         check_gpu_idle → ondemand.sh start
       │         → ZavyChromaXL v8.0 + ControlNet Union(tile/depth/canny/lineart/scribble)
-      │           [+ 장르 LoRA / Mindulle 5종 LoRA(monoline·doodle·object3d·podium·gouache)]
+      │           [+ 장르 LoRA / Mindulle 8종 LoRA(monoline·doodle·object3d·podium·gouache·watercolor·scenes·clean3d)]
       │         → OmniSR_X2 또는 4x_NMKD 업스케일 → POST /free
       │         → ondemand.sh stop (finally)
 Stage 3 (후처리) photocraft-cli 색보정 → paper_grain → artwork_classifier
@@ -130,7 +130,8 @@ soft lighting, studio photo, color, grey, gradient, halftone, paper texture, spe
 highlight, reflection, table background, watermark, text, letters, logo, signature`)을
 자동 보강한다.
 LoRA가 활성인 Mindulle 프리셋 생성에서는 긍정 프롬프트 선두에 해당 트리거 토큰
-(`mndl_monoline`, `mndl_doodle`, `mndl_object3d`, `mndl_podium`, `mndl_gouache`)을
+(`mndl_monoline`, `mndl_doodle`, `mndl_object3d`, `mndl_podium`, `mndl_gouache`,
+`mndl_watercolor`, `mndl_scenes`, `mndl_clean3d`)을
 멱등하게 자동 추가한다(사용자 프롬프트에 이미 있으면 중복하지 않음).
 `--vectorize-svg`는 계획에
 `postprocess.vectorize_svg: true`를 남기고, 실행 시 `vtracer` → `potrace` →
@@ -143,12 +144,15 @@ LoRA가 활성인 Mindulle 프리셋 생성에서는 긍정 프롬프트 선두�
 조회를 통과한 경우에만 사용).
 `monoline-illustration`/`scribble-monoline`과 `doodle-illustration`/`scribble-doodle`
 후처리는 사진형 웜 그레이딩·종이 그레인(`grain: 0.0`)을 건너뛰고 순백(`#FFFFFF`)
-배경 대비 클린업만 적용한다.
+배경 대비 클린업만 적용한다. `watercolor-botanical`과 `clean3d-icon` 후처리 역시
+순백(`#FFFFFF`) 플랫 배경을 유지하기 위해 사진 색보정·종이 그레인(`grain: 0.0`)을
+건너뛰되, 옅은 수채 워시·소프트 파스텔 하이라이트가 날아가지 않도록 모노라인 대비
+스트레치 대신 원본 색을 보존하는 플랫 화이트 경로(`flat_white_preserve`)를 쓴다.
 
-### 3.6. GP66 커스텀 Mindulle SDXL LoRA 5종
+### 3.6. GP66 커스텀 Mindulle SDXL LoRA 8종
 
 GP66(`/home/mindulle/comfyui-ondemand/models/loras/`)에서 학습·검증한 커스텀 SDXL
-LoRA 5종을 프리셋·모드 기본값으로 배선한다. 모두 ComfyUI에서 `LoraLoaderModelOnly`로
+LoRA 8종을 프리셋·모드 기본값으로 배선한다. 모두 ComfyUI에서 `LoraLoaderModelOnly`로
 MODEL만 갱신하며, 트리거 토큰은 멱등하게 프롬프트 선두에 주입한다.
 
 | 프리셋 / 모드 | LoRA 파일 | 트리거 | 기본 `strength_model` | 후처리 / 가드레일 |
@@ -158,6 +162,9 @@ MODEL만 갱신하며, 트리거 토큰은 멱등하게 프롬프트 선두에 �
 | `object3d-minimal` (Pack C) | `mndl_object3d_sdxl_v1.safetensors` | `mndl_object3d` | `0.95` | 스튜디오 그레이딩(`grain=0.015`), 네온·저가 플라스틱·잡다한 배경·인물·텍스트/로고 차단 |
 | `podium-unmanned` (Pack B) | `mndl_podium_sdxl_v1.safetensors` | `mndl_podium` | `0.95` | 스튜디오 그레이딩(`grain=0.018`), 제품·병·화장품·인물·손·소품·텍스트/로고 차단 |
 | `gouache-editorial` (5th · 에디토리얼 구아슈) | `mndl_gouache_sdxl_v1.safetensors` | `mndl_gouache` | `0.95` (ZavyChromaXL 6컷 실측; `1.10`은 부유물 발생) | 에디토리얼 매트 그레이딩(`grain=0.025`), 2D 구아슈 네거티브(실사·3D·애니·네온·에어브러시·해부학 왜곡·텍스트 차단), `--enable_bucket` 정방·가로 해상도 지원 |
+| `watercolor-botanical` (6th · 순백 보태니컬 수채화) | `mndl_watercolor_sdxl_v1.safetensors` | `mndl_watercolor` | `0.95` (ZavyChromaXL v8.0, 82MB) | 순백 `#FFFFFF` 플랫 배경 보존(`grain=0.0`, 사진 그레이딩·그레인·대비 크러시 생략), 2D 수채화·색연필 네거티브(배경 오염·종이 텍스처·실사·3D·텍스트 차단) |
+| `storybook-scenes` (7th · 따뜻한 스토리북 장면·인테리어) | `mndl_scenes_sdxl_v1.safetensors` | `mndl_scenes` | `0.95` (ZavyChromaXL v8.0, 82MB) | 에디토리얼 매트 그레이딩(`grain=0.024`), 16:9(`1280×704`)·4:3(`1152×896`) 버킷 대응, 따뜻한 자연광 수채·구아슈 네거티브(실사·3D·애니·차가운 형광등·해부학 왜곡·텍스트 차단) |
+| `clean3d-icon` (8th · 한국형 소프트 파스텔 클린 3D 아이콘) | `mndl_clean3d_sdxl_v1.safetensors` | `mndl_clean3d` | `0.95` (ZavyChromaXL v8.0, 82MB) | 순백 `#FFFFFF` 플랫 배경 보존(`grain=0.0`, 파스텔 하이라이트 보존), 무표기 표면(`blank unmarked surface`) 가드 + 깨진 텍스트·숫자(`garbled text`/`digits`/`numbers`/`label`) 강력 차단 |
 
 - 모노라인·두들은 체크포인트에 따라 `default_monoline_lora_strength()` /
   `default_doodle_lora_strength()`가 `zavychromaxl_v80.safetensors`=`1.15`,
@@ -176,10 +183,19 @@ MODEL만 갱신하며, 트리거 토큰은 멱등하게 프롬프트 선두에 �
   `deformed hands`, `mutated limbs`)와 정적 포즈 조합이 손·사지 변형을 안정적으로
   억제한다.
 - `--fast-8step`은 `scribble-monoline`·`scribble-doodle` 및 `guided-generate`의
-  `gouache-editorial` 프리셋에서 `Hyper-SDXL-8steps-CFG-lora.safetensors`
+  `gouache-editorial`·`watercolor-botanical`·`storybook-scenes`·`clean3d-icon`
+  프리셋에서 `Hyper-SDXL-8steps-CFG-lora.safetensors`
   (8 steps/low CFG)를 유지하면서
   `ckpt → Mindulle LoRA(LoraLoaderModelOnly) → Hyper-SDXL(LoraLoader)`로 체이닝한다.
   표준 24-step 경로에는 Mindulle LoRA만 붙는다.
+- `watercolor-botanical`과 `clean3d-icon`은 순백(`#FFFFFF`) 플랫 배경 위 컬러
+  일러스트·소프트 파스텔 3D 오브제이므로 Stage 3에서 `photocraft-cli` 색보정과
+  `paper_grain`을 생략하고(`grain=0.0`), 모노라인 대비 스트레치 없이 원본 파스텔·워시
+  톤을 그대로 유지한다. `clean3d-icon`은 시계·달력·배지 등에 깨진 글자·숫자가
+  생기지 않도록 긍정 접미사에 `blank unmarked surface without any text or digits`를
+  포함하고 네거티브에 `garbled text`·`digits`·`numbers`·`label` 차단을 자동 보강한다.
+- `storybook-scenes`는 따뜻한 자연광 수채·구아슈 장면 및 아늑한 인테리어에 맞춰
+  16:9(`1280×704`)·4:3(`1152×896`)·3:2(`1248×832`) 가로 버킷을 지원한다.
 - ControlNet-Union Scribble은 `scribble-monoline`·`scribble-doodle` 모두
   `xinsir-controlnet-union-sdxl-1.0-promax.safetensors` +
   `SetUnionControlNetType("hed/pidi/scribble/ted")`, `strength=0.65`,
@@ -210,6 +226,15 @@ python3 scripts/visual_hybrid.py --plan --mode guided-generate \
 python3 scripts/visual_hybrid.py --plan --mode guided-generate \
   --preset gouache-editorial --width 1248 --height 832 --fast-8step \
   --prompt "quiet reader seated by a sunlit window, calm static pose"
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --preset watercolor-botanical \
+  --prompt "delicate chamomile sprig and glass perfume vial"
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --preset storybook-scenes --width 1280 --height 704 \
+  --prompt "warm sunlit tea room with oak bookshelves and window light"
+python3 scripts/visual_hybrid.py --plan --mode guided-generate \
+  --preset clean3d-icon \
+  --prompt "soft pastel mint desk clock icon, blank smooth dial"
 python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
   --no-lora --prompt "steaming mug"
 python3 scripts/visual_hybrid.py --plan --mode scribble-monoline \
